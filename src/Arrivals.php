@@ -1,0 +1,257 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use Closure;
+use DateTimeImmutable;
+use DateTimeZone;
+use Exception;
+
+final class Arrivals
+{
+    private int $minAltitude;
+    private int $maxDistance;
+    private int $etaBuffer;
+
+    public function __construct(
+        private ?Vamsys $vamsys,
+        private Vatsim $vatsim,
+        private Hoppie $hoppie,
+        private Settings $settings,
+        private DeliveryState $delivery,
+        Config $config,
+        private array $routes,
+        private ?Ukcp $ukcp,
+        private Closure $report,
+        private ?OpsLog $ops = null,
+        private ?Airports $airports = null,
+        private ?Ivao $ivao = null,
+    ) {
+        $this->minAltitude = $config->number('ARRIVAL_MIN_ALTITUDE_FT', 10000, 0, 60000);
+        $this->maxDistance = $config->number('ARRIVAL_MAX_DISTANCE_NM', 150, 1, 2000);
+        $this->etaBuffer = $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120);
+    }
+
+    public function run(array $availableStations, ?array $flights = null): array|ApiFailure|null
+    {
+        if ($availableStations === []) {
+            return null;
+        }
+        $policy = $this->settings->aircraftPolicy();
+        if (!$policy['active'] || !$this->settings->telexEnabled('arrival_info')) {
+            return null;
+        }
+        try {
+            $flights ??= $this->vamsys?->flights() ?? [];
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+            return $error;
+        }
+
+        $network = $this->hoppie->network();
+        $bookingNetwork = $network === Hoppie::IVAO ? 'IVAO' : 'VATSIM';
+        foreach ($flights as $flight) {
+            $booking = $flight['booking'] ?? [];
+            $progress = $flight['progress'] ?? [];
+            $aircraft = $flight['aircraft'] ?? [];
+            $registration = strtoupper(telexField($aircraft['registration'] ?? null, ''));
+            $options = $policy['aircraft'][$registration] ?? [];
+            $altitude = $progress['altitude'] ?? $booking['altitude'] ?? null;
+            $distance = $progress['distanceRemaining'] ?? null;
+            if (strtoupper((string) ($booking['network'] ?? '')) !== $bookingNetwork || ($policy['enabled'] && empty($options['selected']))) {
+                continue;
+            }
+            $inRange = is_numeric($altitude) && $altitude > $this->minAltitude
+                && is_numeric($distance) && $distance >= 0 && $distance < $this->maxDistance;
+
+            $callsign = $booking['callsign'] ?? '';
+            $id = $flight['bookingId'] ?? null;
+            $icao = icaoCode($flight['arrivalAirport']['icao'] ?? null);
+            if (!is_string($callsign) || !preg_match(Hoppie::STATION_PATTERN, $callsign)
+                || !validBookingId($id) || $icao === null) {
+                if ($inRange) {
+                    ($this->report)('vAMSYS flight map: eligible flight has invalid routing data.', null, 'vAMSYS flight map');
+                }
+                continue;
+            }
+            $id = (string) $id;
+            $station = Config::stationForCallsign($callsign, $this->routes);
+            if ($station === null || !in_array($station, $availableStations, true)
+                || $this->delivery->arrivalStatus($id) !== null) {
+                continue;
+            }
+
+            $key = ($network === Hoppie::IVAO ? 'arrival:ivao:' : 'arrival:') . $id;
+            $pending = $this->ops?->deferredAutomatic($key);
+            if ($pending !== null) {
+                if ($pending['status'] === 'pending' && $pending['station'] === $station && $pending['aircraft'] === $callsign) {
+                    if ($this->hasLanded($flight, $callsign, $icao)) {
+                        $this->ops->setStatus($pending['id'], 'rejected', 'The aircraft landed before ARRINFO could be sent.');
+                    } elseif ($this->delivery->reserveArrival($id)) {
+                        $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report);
+                        if ($status !== 'unknown') {
+                            $this->delivery->finishArrival($id, $status === 'sent');
+                        }
+                    }
+                }
+                continue;
+            }
+            if (!$inRange) {
+                continue;
+            }
+            try {
+                $unavailable = $this->hoppie->unavailableReason($station, $callsign);
+            } catch (ApiFailure $error) {
+                ($this->report)($error->getMessage(), $error);
+                break;
+            }
+            if ($unavailable !== null) {
+                $this->ops?->deferAutomatic($key, $station, $callsign, 'automatic_out',
+                    $this->message($station, $callsign, $icao, $flight, !empty($options['single_line'])), $unavailable, $network);
+                continue;
+            }
+            $text = $this->message($station, $callsign, $icao, $flight, !empty($options['single_line']));
+            if (!$this->delivery->reserveArrival($id)) {
+                continue;
+            }
+            try {
+                $sent = $this->hoppie->send($station, $callsign, $text, automatic: true);
+            } catch (ApiFailure $error) {
+                $this->ops?->record($station, $callsign, 'automatic_out', $text, 'unknown', network: $network, error: $error->getMessage());
+                ($this->report)("Arrival {$id}: acceptance unknown. " . $error->getMessage(), $error);
+                break;
+            }
+            $this->delivery->finishArrival($id, $sent);
+            if (!$sent && $this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
+                $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection(), $network);
+                continue;
+            }
+            $this->ops?->record($station, $callsign, 'automatic_out', $text, $sent ? 'sent' : 'rejected',
+                network: $network, error: $this->hoppie->rejection());
+            if (!$sent) {
+                ($this->report)("Arrival {$id}: Hoppie rejected the TELEX. Will re-evaluate next run.", null, 'Hoppie telex ' . $station);
+            }
+        }
+        return $flights;
+    }
+
+    private function hasLanded(array $flight, string $callsign, string $icao): bool
+    {
+        $phase = strtolower(FlightPhase::vamsys($flight) ?? '');
+        if (!empty($flight['progress']['ata']) || in_array($phase, ['landed', 'taxiing to gate', 'arrived', 'on blocks'], true)) {
+            return true;
+        }
+        if ($this->airports === null) {
+            return false;
+        }
+        try {
+            $pilots = $this->hoppie->network() === Hoppie::IVAO ? ($this->ivao?->flights() ?? []) : $this->vatsim->data()['pilots'];
+            foreach ($pilots as $pilot) {
+                $speed = $pilot['groundspeed'] ?? null;
+                if ($pilot['callsign'] === $callsign && $pilot['arrival'] === $icao && is_numeric($speed) && $speed >= 0 && $speed <= 40) {
+                    return $this->airports->onGround($icao, $pilot['latitude'] ?? null, $pilot['longitude'] ?? null, $pilot['altitude'] ?? null);
+                }
+            }
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+        }
+        return false;
+    }
+
+    public function message(string $station, string $callsign, string $icao, array $flight, bool $singleLine = false): string
+    {
+        $booking = $flight['booking'] ?? [];
+        $progress = $flight['progress'] ?? [];
+        $aircraft = $flight['aircraft'] ?? [];
+        $atis = null;
+        $position = 'BY ATC';
+        $runways = 'BY ATC';
+        try {
+            if ($this->hoppie->network() === Hoppie::VATSIM) {
+                $atis = $this->vatsim->atis($icao, 'arr');
+                $position = $atis === null ? 'Y/D' : 'BY ATC';
+                $runways = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'arr');
+                if ($atis !== null && $this->ukcp !== null) {
+                    $position = $this->ukcp->stand($icao, $callsign);
+                }
+            }
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+        }
+        $metar = '';
+        try {
+            $metar = $this->vatsim->metar($icao);
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+        }
+        $arrivalEstimate = FlightPhase::estimatedArrival($progress['distanceRemaining'] ?? null, $progress['groundSpeed'] ?? null, time());
+        $eta = $arrivalEstimate === null ? '----Z' : gmdate('Hi', $arrivalEstimate + $this->etaBuffer * 60) . 'Z';
+        $sta = '----Z';
+        $rawSta = $progress['sta'] ?? '';
+        if (is_string($rawSta) && preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/', $rawSta)) {
+            try {
+                $utc = new DateTimeZone('UTC');
+                $sta = (new DateTimeImmutable($rawSta, $utc))->setTimezone($utc)->format('Hi') . 'Z';
+            } catch (Exception) {
+                // An invalid schedule leaves the STA placeholder in place.
+            }
+        }
+        $label = ($booking['type'] ?? '') === 'cargo' ? 'STAND ' : 'GATE  ';
+        $acft = telexField($aircraft['code'] ?? null);
+        $lines = [
+            "FLT   {$callsign}", "ACFT  {$acft}", "STA   {$sta}",
+            "ETA   {$eta}", ...telexLabelLines('RWY', strlen($runways) > 36 ? 'BY ATC' : $runways),
+            ...telexLabelLines(trim($label), telexField($position, 'BY ATC')),
+        ];
+        if (is_numeric($booking['passengers'] ?? null) && $booking['passengers'] > 10) {
+            $lines[] = 'BELT  ' . random_int(1, 9);
+        }
+        return telexWithWeather($station, 'ARRINFO', $lines, telexField($metar, "{$icao} N/A"),
+            $this->settings->telexText('arr_remark'), $singleLine);
+    }
+}
+
+function validBookingId(mixed $id): bool
+{
+    return (is_int($id) || is_string($id)) && preg_match('/^[1-9][0-9]{0,19}$/D', (string) $id) === 1;
+}
+
+function telexField(mixed $value, string $fallback = 'N/A'): string
+{
+    $clean = is_string($value) ? trim(preg_replace('/[^\x20-\x7e]+/', ' ', $value)) : '';
+    return $clean === '' ? $fallback : $clean;
+}
+
+function telexLabelLines(string $label, string $text): array
+{
+    if ($text === '') {
+        return [];
+    }
+    $lines = explode("\n", wordwrap($text, 18, "\n", true));
+    foreach ($lines as $index => &$line) {
+        $line = ($index === 0 ? str_pad($label, 6) : '      ') . $line;
+    }
+    return $lines;
+}
+
+function telexWithWeather(string $station, string $type, array $lines, string $weather, string $remark, bool $singleLine): string
+{
+    $separator = $singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n";
+    $wrapField = static fn (string $field): string => $singleLine ? $field
+        : implode("\n", array_map('trim', explode("\n", wordwrap($field, 24, "\n", true))));
+    if ($singleLine) {
+        $lines = array_map(static fn (string $line): string => preg_replace('/^([A-Z]+) {2,}/', '$1 ', trim($line)), $lines);
+    }
+    $weatherLabel = $singleLine ? 'WX ' : 'WX    ';
+    $remarkLabel = $singleLine ? 'RMK ' : 'RMK   ';
+    $body = implode($separator, [...$lines, $wrapField($weatherLabel . $weather)]);
+    if ($remark !== '') {
+        $withRemark = frameTelex($station, $body . $separator . $wrapField($remarkLabel . $remark), $type, $singleLine);
+        if (strlen($withRemark) <= Hoppie::TELEX_MAX_LENGTH) {
+            return $withRemark;
+        }
+    }
+    return frameTelex($station, $body, $type, $singleLine);
+}

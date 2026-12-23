@@ -1,0 +1,223 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+final class Vamsys
+{
+    private const BASE_URL = 'https://vamsys.io';
+    private const FLEET_MAX_AGE = 86400;
+    private const FLEET_COOLDOWN = 60;
+    private const FLEET_REFRESH_LEASE = 600;
+
+    public function __construct(
+        private Http $http,
+        private Cache $cache,
+        private string $clientId,
+        private string $secret,
+        private string $scope
+    ) {
+    }
+
+    public function flights(): array
+    {
+        $response = $this->get('vAMSYS flight map', '/flight-map');
+        if (!is_array($response['data'] ?? null) || !array_is_list($response['data'])) {
+            throw new ApiFailure('vAMSYS flight map: missing flight list.', service: 'vAMSYS flight map');
+        }
+        return $response['data'];
+    }
+
+    public function activities(): iterable
+    {
+        return $this->pages('vAMSYS activities', '/activities', ['filter[visible]' => 'true']);
+    }
+
+    public function pilot(string $id): ?array
+    {
+        try {
+            $response = $this->get('vAMSYS Operations pilot', '/pilots/' . rawurlencode($id));
+        } catch (ApiFailure $error) {
+            if ($error->status === 404) {
+                return null;
+            }
+            throw $error;
+        }
+        $pilot = $response['data'] ?? null;
+        $returnedId = $pilot['id'] ?? $pilot['pilot_id'] ?? null;
+        if (!is_array($pilot) || (!is_int($returnedId) && !is_string($returnedId)) || (string) $returnedId !== $id) {
+            throw new ApiFailure('vAMSYS Operations pilot: invalid pilot record.');
+        }
+        return $pilot;
+    }
+
+    public function aircraft(bool $refresh = false, ?\Closure $report = null): array
+    {
+        $key = 'vamsys-fleet-catalog:' . $this->clientId;
+        $cached = $this->cache->cached($key);
+        if ($cached !== null) {
+            $this->cache->retain($key);
+        }
+        if (!$refresh && $cached !== null && time() - $cached['loaded_at'] < self::FLEET_MAX_AGE) {
+            return $cached['aircraft'];
+        }
+        $cooldown = $key . ':cooldown';
+        if (!$this->cache->claim($cooldown, self::FLEET_REFRESH_LEASE)) {
+            if (!$refresh && $cached !== null) {
+                return $cached['aircraft'];
+            }
+            throw new ApiFailure('The fleet was refreshed recently or a refresh is in progress. Try again shortly.', 429);
+        }
+        try {
+            $aircraft = $this->fetchAircraft();
+            $this->cache->store($key, ['loaded_at' => time(), 'aircraft' => $aircraft]);
+            return $aircraft;
+        } catch (ApiFailure $error) {
+            if (!$refresh && $cached !== null) {
+                if ($report !== null) {
+                    $report($error->getMessage(), $error);
+                }
+                return $cached['aircraft'];
+            }
+            throw $error;
+        } finally {
+            $this->cache->store($cooldown, ['until' => time() + self::FLEET_COOLDOWN], self::FLEET_COOLDOWN);
+        }
+    }
+
+    public function pilotName(string $username): string
+    {
+        if (!preg_match('/^[A-Z0-9_-]{1,32}$/D', $username)) {
+            return '';
+        }
+        $key = 'vamsys-pilot-name-' . $username;
+        $cached = $this->cache->cached($key);
+        if ($cached !== null) {
+            return $cached['name'];
+        }
+        $response = $this->get('vAMSYS Operations pilots', '/pilots', ['filter[username]' => $username]);
+        $name = '';
+        foreach ($response['data'] ?? [] as $pilot) {
+            if (($pilot['username'] ?? null) === $username && is_string($pilot['name'] ?? null)) {
+                $name = trim($pilot['name']);
+                break;
+            }
+        }
+        $this->cache->store($key, ['name' => $name], $name === '' ? 900 : 86400);
+        return $name;
+    }
+
+    public function fleetStatus(): array
+    {
+        $key = 'vamsys-fleet-catalog:' . $this->clientId;
+        $cached = $this->cache->cached($key);
+        $cooldown = $this->cache->cached($key . ':cooldown');
+        return [
+            'loaded_at' => $cached['loaded_at'] ?? null,
+            'retry_in' => max(0, ($cooldown['until'] ?? 0) - time()),
+        ];
+    }
+
+    private function fetchAircraft(): array
+    {
+        $aircraft = [];
+        foreach ($this->pages('vAMSYS fleet', '/fleet') as $fleet) {
+            $id = $fleet['id'] ?? null;
+            if (!is_int($id) || $id < 1) {
+                throw new ApiFailure('vAMSYS fleet: invalid fleet ID.', service: 'vAMSYS fleet');
+            }
+            foreach ($this->pages('vAMSYS fleet', "/fleet/{$id}/aircraft") as $item) {
+                $registration = strtoupper(trim((string) ($item['registration'] ?? '')));
+                if (!preg_match('/^[A-Z0-9-]+$/D', $registration)) {
+                    continue;
+                }
+                $aircraft[$registration] = [
+                    'name' => (string) ($item['name'] ?? ''),
+                    'type' => (string) ($fleet['name'] ?? $fleet['code'] ?? ''),
+                    'code' => (string) ($fleet['code'] ?? ''),
+                ];
+            }
+        }
+        ksort($aircraft, SORT_NATURAL);
+        return $aircraft;
+    }
+
+    private function pages(string $service, string $endpoint, array $query = []): iterable
+    {
+        $query['page[size]'] = 50;
+        $seen = [];
+        do {
+            $page = $this->get($service, $endpoint, $query);
+            if (!is_array($page['data'] ?? null) || !array_is_list($page['data'])) {
+                throw new ApiFailure("{$service}: missing list.", service: $service);
+            }
+            yield from $page['data'];
+            $cursor = $page['meta']['next_cursor'] ?? null;
+            if ($cursor === null) {
+                return;
+            }
+            if (!is_string($cursor) || $cursor === '' || isset($seen[$cursor])) {
+                throw new ApiFailure("{$service}: invalid paging cursor.", service: $service);
+            }
+            $seen[$cursor] = true;
+            $query['page[cursor]'] = $cursor;
+        } while (true);
+    }
+
+    private function get(string $service, string $endpoint, array $query = []): array
+    {
+        $key = 'vamsys-oauth:' . hash('sha256', $this->clientId . "\0" . $this->secret . "\0" . $this->scope);
+        $cached = $this->cache->cached($key);
+        $token = $cached['token'] ?? $this->issueToken($key);
+        try {
+            return $this->request($service, $endpoint, $token, $query);
+        } catch (ApiFailure $error) {
+            if ($error->status !== 401) {
+                throw $error;
+            }
+            $this->cache->expire($key);
+            if ($cached === null) {
+                throw $error;
+            }
+            return $this->request($service, $endpoint, $this->issueToken($key), $query);
+        }
+    }
+
+    private function request(string $service, string $endpoint, string $token, array $query): array
+    {
+        $body = $this->http->request(
+            $service,
+            self::BASE_URL . '/api/v3/operations' . $endpoint,
+            $query,
+            headers: ['Accept: application/json', 'Authorization: Bearer ' . $token]
+        );
+        return jsonResponse($body, $service);
+    }
+
+    private function issueToken(string $key): string
+    {
+        $form = [
+            'grant_type' => 'client_credentials',
+            'client_id' => $this->clientId,
+            'client_secret' => $this->secret,
+        ];
+        if ($this->scope !== '') {
+            $form['scope'] = $this->scope;
+        }
+        $body = $this->http->request(
+            'vAMSYS OAuth',
+            self::BASE_URL . '/oauth/token',
+            form: $form,
+            headers: ['Accept: application/json']
+        );
+        $data = jsonResponse($body, 'vAMSYS OAuth');
+        $token = $data['access_token'] ?? null;
+        $expiresIn = filter_var($data['expires_in'] ?? null, FILTER_VALIDATE_INT);
+        if (!is_string($token) || !preg_match('/^[A-Za-z0-9._~+\/-]+=*$/D', $token) || $expiresIn < 1) {
+            throw new ApiFailure('vAMSYS OAuth: invalid token response.', service: 'vAMSYS OAuth');
+        }
+        $this->cache->store($key, ['token' => $token], max(0, $expiresIn - 60));
+        return $token;
+    }
+}

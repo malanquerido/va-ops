@@ -1,0 +1,29 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use RuntimeException;
+
+function loadRuntime(string $entry): void
+{
+    $core = ['Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'ActiveFlights'];
+    $modules = match ($entry) {
+        'ops' => [...$core, 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
+            'OpsAccess', 'OpsDispatch', 'OpsDashboard', 'FlightInfo'],
+        'cli' => [...$core, 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
+            'Requests', 'Airports', 'Arrivals', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
+            'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck'],
+        'public-flights' => [...$core, 'PublicFlights'],
+        'public-events' => ['PublicEvents'],
+        default => throw new RuntimeException('Unknown application entry point.'),
+    };
+    foreach ($modules as $module) {
+        $path = __DIR__ . '/' . $module . '.php';
+        if (!is_file($path)) {
+            throw new RuntimeException("Application module {$module} is missing.");
+        }
+        require_once $path;
+    }
+}

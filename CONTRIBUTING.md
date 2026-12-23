@@ -1,0 +1,43 @@
+# Contributing to ACARS & OPS
+
+Agree on the scope of substantial changes in an issue or directly with the repository owner before implementation. Describe the affected feature, the expected behavior and any relevant airline configuration using fictional data. Keep each contribution focused and coordinate overlapping work before changing the same files or interfaces.
+
+## Local setup
+
+1. Install PHP 8.2 or newer with the `curl` and `sqlite3` extensions, and a Node.js version that supports `node --test`.
+2. Follow the [setup guide](README.md#setup) and copy `.env.example` to `.env`. Use separate credentials and test stations when exercising live integrations.
+3. Keep `.env`, runtime files in `db/` and `sessions/`, and ACME challenge files out of commits. The two runtime directories contain only `.gitkeep` in Git. Use fictional callsigns and message content in examples and tests.
+
+## Checks
+
+```sh
+php tests/regression.php
+node --test tests/ops-actions.test.js
+php cli.php check
+```
+
+The regression suites run offline. The configuration check reads your local `.env` and initializes SQLite. Run `php cli.php smoke` against a configured environment when you need to verify provider connectivity.
+
+## Pull requests
+
+Create a branch from `main` and open a pull request with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the README for changes to setup or usage. Reuse shared code and document constraints in the code where they matter.
+
+Read the [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) and confirm your acceptance in the pull request. Each contributor must accept before their contribution can be merged. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
+
+Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Coordinate with the owner before any direct push to `main`.
+
+## Releases
+
+Record user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Use **New**, **Changed**, **Removed** and **Fixed** as applicable. Contributors can propose a release type in their pull request. The repository owner decides the final classification and which release includes the change.
+
+| Release type | Example | Scope |
+| --- | --- | --- |
+| Initial | `v1.0.0` | First public release. |
+| Hotfix | `v1.0.0-1` | Urgent fix for an existing release. Increment the suffix for further fixes to that version. |
+| Dot | `v1.0.1` | Smaller fixes or improvements. |
+| Minor | `v1.1.0` | New features or functions. |
+| Major | `v2.0.0` | A substantial UI redesign or rewrite. |
+
+Hotfixes are stable releases in this project. Tools that apply Semantic Versioning can interpret the hyphen suffix as a prerelease and sort it before the base version.
+
+For a release, move the selected entries from **Unreleased** into a heading such as `## v1.0.0`. Set the same version in `VERSION` and in the first comment of `httpdocs/widgets/events.js` and `httpdocs/widgets/flights.js`. After **Merge checks** pass, the repository owner approves tagging the release commit. Push the tag and run **Actions → Publish Release** with that tag. Clear **Latest** when publishing a fix for an older release. The workflow verifies the archive and publishes the matching changelog section with the ZIP. Keep published tags fixed and use a new version for follow-up changes.

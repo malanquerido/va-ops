@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Exception;
+
+final class FlightPhase
+{
+    public static function utcTime(mixed $value): ?string
+    {
+        if (is_string($value) && preg_match('/^([01][0-9]|2[0-3]):?([0-5][0-9])Z?$/D', $value, $match)) {
+            return $match[1] . $match[2] . 'Z';
+        }
+        $timestamp = self::timestamp($value);
+        return $timestamp === null ? null : gmdate('Hi', $timestamp) . 'Z';
+    }
+
+    public static function timestamp(mixed $value): ?int
+    {
+        if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/', $value)) {
+            return null;
+        }
+        try {
+            return (new DateTimeImmutable($value, new DateTimeZone('UTC')))->getTimestamp();
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    public static function estimatedArrival(mixed $distance, mixed $speed, int $now): ?int
+    {
+        if (!is_numeric($speed) || $speed < 1 || !is_numeric($distance) || $distance < 0
+            || !is_finite((float) $speed) || !is_finite((float) $distance)) {
+            return null;
+        }
+        return $now + (int) round($distance / $speed * 3600);
+    }
+
+    public static function vamsysRouteProgress(array $progress, bool $airborne, bool $landed): ?int
+    {
+        if ($landed) {
+            return 100;
+        }
+        $total = $progress['routeDistance'] ?? null;
+        $remaining = $progress['distanceRemaining'] ?? null;
+        if (!is_numeric($total) || !is_numeric($remaining) || $total <= 0 || $remaining < 0
+            || !is_finite((float) $total) || !is_finite((float) $remaining)) {
+            return null;
+        }
+        return $airborne ? (int) round(100 * min(.99, max(0, 1 - $remaining / $total))) : 0;
+    }
+
+    public static function filedArrival(mixed $eobt, mixed $duration): ?string
+    {
+        $time = self::utcTime($eobt);
+        if ($time === null || !is_string($duration) || !preg_match('/^(\d{2})([0-5]\d)$/D', $duration, $match)
+            || $duration === '0000') {
+            return null;
+        }
+        $minutes = ((int) substr($time, 0, 2) + (int) $match[1]) * 60 + (int) substr($time, 2, 2) + (int) $match[2];
+        return sprintf('%02d%02dZ', intdiv($minutes, 60) % 24, $minutes % 60);
+    }
+
+    public static function scheduleDifference(?string $scheduled, ?string $observed): ?int
+    {
+        if ($scheduled === null || $observed === null
+            || !preg_match('/^(?:[01][0-9]|2[0-3])[0-5][0-9]Z$/D', $scheduled)
+            || !preg_match('/^(?:[01][0-9]|2[0-3])[0-5][0-9]Z$/D', $observed)) {
+            return null;
+        }
+        $minutes = static fn (string $time): int => (int) substr($time, 0, 2) * 60 + (int) substr($time, 2, 2);
+        return ($minutes($observed) - $minutes($scheduled) + 2160) % 1440 - 720;
+    }
+
+    public static function vamsys(array $flight): ?string
+    {
+        foreach ([$flight['progress']['currentPhase'] ?? null, $flight['phase'] ?? null] as $value) {
+            if (is_string($value)) {
+                $phase = trim($value);
+                if (preg_match('/^[a-z][a-z0-9 _\/-]{0,47}$/iD', $phase)
+                    && !in_array(strtolower($phase), ['unknown', 'n/a', 'null', 'none'], true)) {
+                    return $phase;
+                }
+            }
+        }
+        return null;
+    }
+
+    public static function vatsim(array $pilot, array $previous, ?Airports $airports, int $now): array
+    {
+        $session = $pilot['logon_time'] ?? null;
+        $stamp = is_string($pilot['last_updated'] ?? null) ? strtotime($pilot['last_updated']) : false;
+        $altitude = $pilot['altitude'] ?? null;
+        $speed = $pilot['groundspeed'] ?? null;
+        if (!is_string($session) || $session === '' || $stamp === false || $now - $stamp > 180 || $stamp > $now + 15
+            || !is_numeric($altitude) || !is_numeric($speed) || $speed < 0) {
+            return [];
+        }
+        $departure = icaoCode($pilot['departure'] ?? null);
+        $arrival = icaoCode($pilot['arrival'] ?? null);
+        $identity = [(int) ($pilot['cid'] ?? 0), $session, $departure, $arrival];
+        if (($previous['identity'] ?? null) !== $identity || $stamp < ($previous['stamp'] ?? 0)) {
+            $previous = [];
+        }
+        if ($stamp === ($previous['stamp'] ?? null)) {
+            return $previous;
+        }
+        $rate = self::verticalRate((float) $altitude, $stamp, $previous);
+        $position = [$pilot['latitude'] ?? null, $pilot['longitude'] ?? null, $altitude];
+        $origin = $departure === null ? null : $airports?->relativePosition($departure, ...$position);
+        $destination = $arrival === null ? null : $airports?->relativePosition($arrival, ...$position);
+        $nearOrigin = ($origin['distance'] ?? INF) <= 8;
+        $nearDestination = ($destination['distance'] ?? INF) <= 35;
+        $groundAtOrigin = ($origin['distance'] ?? INF) <= 3 && abs($origin['height']) <= 150;
+        $groundAtDestination = ($destination['distance'] ?? INF) <= 3 && abs($destination['height']) <= 150;
+        $wasAirborne = $previous['airborne'] ?? false;
+        $airborne = !$groundAtOrigin && !$groundAtDestination && $speed >= 65;
+        $phase = match (true) {
+            $groundAtDestination && $wasAirborne && $speed <= 2
+                && (($previous['stopped'] ?? false) || ($previous['phase'] ?? null) === 'Arrived') => 'Arrived',
+            $groundAtDestination && $wasAirborne && $speed < 45 => 'Taxiing to gate',
+            $groundAtDestination && $wasAirborne => 'Landing',
+            $groundAtOrigin && !$wasAirborne && $speed <= 2 => 'Preflight',
+            $groundAtOrigin && !$wasAirborne && $speed < 45 => 'Taxiing to runway',
+            $groundAtOrigin && !$wasAirborne => 'Departing',
+            !$airborne => null,
+            $rate !== null && $rate >= 250 => $nearOrigin && $origin['height'] < 1800 ? 'Departing' : 'Climbing',
+            $nearDestination && $destination['distance'] <= 4 && $destination['height'] < 800
+                && ($rate !== null && $rate <= -250 || ($previous['phase'] ?? null) === 'Arriving') => 'Landing',
+            $rate !== null && $rate <= -250 => $nearDestination ? 'Arriving' : 'Descending',
+            $rate !== null && abs($rate) < 250 && $altitude >= 10000 => 'Cruising',
+            default => 'Airborne',
+        };
+        $previouslyAtOrigin = $previous['ground_at_origin'] ?? false;
+        $takeoffAt = $previous['takeoff_at'] ?? ($airborne && !$wasAirborne && $previouslyAtOrigin && $nearOrigin ? $stamp : null);
+        $landingAt = $previous['landing_at'] ?? ($groundAtDestination && $wasAirborne && $speed < 45 ? $stamp : null);
+        $progress = null;
+        if ($origin !== null && $destination !== null && $departure !== $arrival) {
+            $distance = $origin['distance'] + $destination['distance'];
+            $progress = match (true) {
+                $landingAt !== null => 100,
+                $groundAtOrigin && !$wasAirborne => 0,
+                ($airborne || $wasAirborne) && $distance > 0 => min(99, (int) round(100 * $origin['distance'] / $distance)),
+                default => null,
+            };
+        }
+        return ['phase' => $phase, 'identity' => $identity, 'stamp' => $stamp, 'altitude' => (float) $altitude,
+            'airborne' => $wasAirborne || $airborne, 'stopped' => $groundAtDestination && $wasAirborne && $speed <= 2,
+            'ground_at_origin' => $groundAtOrigin, 'takeoff_at' => $takeoffAt, 'landing_at' => $landingAt,
+            'distance' => $destination['distance'] ?? null,
+            'route_progress' => $progress,
+            'eta' => $airborne ? self::estimatedArrival($destination['distance'] ?? null, $speed, $stamp) : null];
+    }
+
+    public static function sayIntentions(array $flight, array $previous, int $now): array
+    {
+        $id = $flight['flight_id'] ?? null;
+        $altitude = $flight['altitude'] ?? null;
+        $height = $flight['altitude_agl'] ?? null;
+        if ((!is_int($id) && !is_string($id)) || !is_numeric($altitude) || !is_numeric($height) || $height < 0) {
+            return [];
+        }
+        $identity = [(string) $id, $flight['origin'] ?? null, $flight['final_destination'] ?? null];
+        $rate = ($previous['identity'] ?? null) === $identity ? self::verticalRate((float) $altitude, $now, $previous) : null;
+        $phase = match (true) {
+            $height <= 100 => 'On ground',
+            $rate !== null && $rate >= 250 => 'Climbing',
+            $rate !== null && $rate <= -250 => 'Descending',
+            $rate !== null && abs($rate) < 250 && $altitude >= 10000 => 'Cruising',
+            default => 'Airborne',
+        };
+        $landingAt = $previous['landing_at'] ?? ($height <= 100 && is_numeric($flight['landing_rate'] ?? null)
+            && (float) $flight['landing_rate'] !== 0.0 ? $now : null);
+        return ['identity' => $identity, 'stamp' => $now, 'altitude' => (float) $altitude, 'phase' => $phase,
+            'airborne' => $height > 100, 'landing_at' => $landingAt];
+    }
+
+    private static function verticalRate(float $altitude, int $stamp, array $previous): ?float
+    {
+        $elapsed = $stamp - ($previous['stamp'] ?? 0);
+        return isset($previous['altitude']) && $elapsed >= 20 && $elapsed <= 180
+            ? 60 * ($altitude - $previous['altitude']) / $elapsed : null;
+    }
+}

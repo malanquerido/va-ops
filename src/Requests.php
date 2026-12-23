@@ -1,0 +1,370 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use Closure;
+
+final class Requests
+{
+    private const CPDLC_LOGON_NOTICE = "CPDLC LOGON TO COMPANY\nNOT POSSIBLE. INSTEAD\nSEND *START* VIA TELEX";
+    private const CPDLC_LOGON_COOLDOWN = 900;
+
+    private array $repliedCommands = [];
+
+    public function __construct(
+        private Hoppie $hoppie,
+        private Vatsim $vatsim,
+        private array $prefixes,
+        private Closure $report,
+        private Settings $settings,
+        private Cache $cache,
+        private ?OpsLog $ops = null,
+        private ?Closure $vamsysFlights = null,
+        private ?Closure $sayFlights = null,
+        private ?Arrivals $arrivals = null,
+        private ?Departures $departures = null,
+        private ?Ivao $ivao = null,
+    ) {
+    }
+
+    public function poll(string $station): bool
+    {
+        $network = $this->hoppie->network();
+        try {
+            $messages = $this->hoppie->poll($station);
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+            return false;
+        }
+        if ($this->ops !== null) {
+            foreach ($this->ops->pendingAutomaticReplies($station, $network) as $pending) {
+                retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report, isReply: true);
+            }
+        }
+        foreach ($messages as $message) {
+            $from = $message['from'];
+            if ($from === 'ACARS' || !$this->isCompanyCallsign($from)) {
+                continue;
+            }
+            if ($message['type'] !== 'telex') {
+                $this->ops?->record($station, $from, 'automatic_in', $message['text'], 'received', type: $message['type'],
+                    network: $network);
+                if ($message['type'] === 'cpdlc'
+                    && preg_match('~\A/data2/[0-9]+//Y/REQUEST LOGON\z~i', trim($message['text']))
+                    && $this->settings->telexEnabled('LOGON')
+                    && $this->cache->claim("cpdlc-logon-notice:{$network}:{$station}:{$from}", self::CPDLC_LOGON_COOLDOWN)) {
+                    $this->sendReplies($station, $from, [frameTelex($station, self::CPDLC_LOGON_NOTICE, 'SYSINFO')],
+                        $this->replyUnavailableReason($station, $from));
+                }
+                continue;
+            }
+            $command = strtoupper(trim($message['text']));
+            if ($command === 'LOGIN') {
+                $command = 'LOGON';
+            }
+            $airport = null;
+            if (preg_match('/^METAR\b/', $command)) {
+                $airport = icaoCode(trim(substr($command, 5)));
+                $command = 'METAR';
+            }
+            $automatic = isset(Settings::TELEX_REPLIES[$command]);
+            $this->ops?->record(
+                $station, $from, $automatic ? 'automatic_in' : 'manual_in', $message['text'], 'received', network: $network
+            );
+            if (!$automatic || !$this->settings->telexEnabled($command)) {
+                continue;
+            }
+            $replyKey = ($command === 'START' ? 'LOGON' : $command) . ':' . ($airport ?? '');
+            if (isset($this->repliedCommands[$from][$replyKey])) {
+                continue;
+            }
+            $unavailable = $this->replyUnavailableReason($station, $from);
+            if ($unavailable !== null && $this->ops === null) {
+                continue;
+            }
+            $this->repliedCommands[$from][$replyKey] = true;
+            $reply = match ($command) {
+                'HELP' => $this->help($station),
+                'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
+                'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
+                'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $from)],
+                'METAR' => $this->weather($station, $airport),
+                'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
+            };
+            $this->sendReplies($station, $from, $reply, $unavailable);
+        }
+        return true;
+    }
+
+    private function replyUnavailableReason(string $station, string $recipient): ?string
+    {
+        try {
+            return $this->hoppie->unavailableReason($station, $recipient, receivedFromRecipient: true);
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+            return $error->getMessage();
+        }
+    }
+
+    private function sendReplies(string $station, string $recipient, array $parts, ?string $unavailable): void
+    {
+        foreach ($parts as $part) {
+            if ($unavailable !== null) {
+                $this->ops?->deferAutomatic(null, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
+                continue;
+            }
+            try {
+                $sent = $this->hoppie->send($station, $recipient, $part, automatic: true);
+                if (!$sent && $this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
+                    $unavailable = $this->hoppie->rejection();
+                    $this->ops->deferAutomatic(null, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
+                    continue;
+                }
+                $this->ops?->record($station, $recipient, 'automatic_reply_out', $part, $sent ? 'sent' : 'rejected',
+                    network: $this->hoppie->network(), error: $this->hoppie->rejection());
+                if (!$sent) {
+                    ($this->report)("Hoppie reply from {$station}: TELEX rejected.", null, 'Hoppie telex ' . $station);
+                    break;
+                }
+            } catch (ApiFailure $error) {
+                $this->ops?->record($station, $recipient, 'automatic_reply_out', $part, 'unknown', network: $this->hoppie->network(), error: $error->getMessage());
+                ($this->report)($error->getMessage(), $error);
+                break;
+            }
+        }
+    }
+
+    private function help(string $station): array
+    {
+        $intro = $this->settings->telexText('HELP');
+        $lines = $intro === '' ? [] : [$intro];
+        $commands = [
+            'ARRINFO' => 'ARRINFO - ARRIVAL INFO',
+            'DEPINFO' => 'DEPINFO - DEPARTURE INFO',
+            'FRIENDS' => 'FRIENDS - ALL FLIGHTS',
+            'HELP' => 'HELP - COMMANDS',
+            'IVAO' => 'IVAO - IVAO FLIGHTS',
+            'LOGON' => 'LOGON - ACARS SIGN-IN',
+            'METAR' => 'METAR ICAO - WEATHER',
+            'START' => 'START - ACARS SIGN-IN',
+            'TEST' => 'TEST - ACARS LINK',
+            'VATSIM' => 'VATSIM - VATSIM FLIGHTS',
+        ];
+        if ($this->settings->telexEnabled('LOGON') && $this->settings->telexEnabled('START')) {
+            $commands['LOGON'] = 'LOGON/START - SIGN-IN';
+            unset($commands['START']);
+        }
+        foreach ($commands as $command => $line) {
+            if (!$this->settings->telexEnabled($command) || !$this->flightFeedAvailable($command)) {
+                continue;
+            }
+            $lines[] = $line;
+        }
+        return self::pages($station, 'SYSINFO', 'ACARS COMMANDS', $lines, inlinePageNumber: true);
+    }
+
+    private function weather(string $station, ?string $icao): array
+    {
+        if ($icao === null) {
+            return [frameTelex($station, "USE METAR FOLLOWED BY\nAN ICAO CODE. EG METAR\nEDDF.", 'METAR')];
+        }
+        try {
+            return self::pages($station, 'METAR', 'METAR ' . $icao,
+                explode("\n", wordwrap($this->vatsim->metar($icao), 24, "\n", true)));
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+            return [frameTelex($station, "METAR NOT AVAILABLE\nFOR {$icao}.", 'METAR')];
+        }
+    }
+
+    private function flightFeedAvailable(string $command): bool
+    {
+        return match ($command) {
+            'VATSIM' => $this->vatsim->enabled(),
+            'IVAO' => $this->ivao !== null,
+            default => true,
+        };
+    }
+
+    private function flightList(string $station, string $command): array
+    {
+        if (!$this->flightFeedAvailable($command)) {
+            return [frameTelex($station, "{$command} FEED DISABLED.", 'FLTINFO')];
+        }
+        [$flights, $failed] = $this->flights($command);
+        $columns = match ($command) {
+            'VATSIM' => 'FLIGHT  DEP  ARR  NAME',
+            'FRIENDS' => 'FLIGHT  DEP  ARR  NETW',
+            default => 'FLIGHT  DEP  ARR',
+        };
+        $rows = $failed ? ['SOME DATA UNAVAILABLE.'] : [];
+        if ($flights === []) {
+            $rows[] = $failed ? 'TRY AGAIN LATER.' : 'NO COMPANY FLIGHTS.';
+        }
+        foreach ($flights as $callsign => $flight) {
+            $route = ($flight['departure'] ?? '----') . ' ' . ($flight['arrival'] ?? '----');
+            $label = $command === 'FRIENDS' ? $flight['source'] : ($flight['name'] ?? '');
+            $suffix = $label === '' ? '' : ' ' . $label;
+            if (strlen($callsign) <= 7) {
+                $rows[] = str_pad($callsign, 7) . ' ' . $route . $suffix;
+            } else {
+                $rows[] = $callsign . "\n        " . $route . $suffix;
+            }
+        }
+        return self::pages($station, 'FLTINFO', $columns, $rows);
+    }
+
+    private function flightInfo(string $station, string $command, string $callsign): string
+    {
+        [$flights] = $this->flights($this->hoppie->network() === Hoppie::IVAO ? 'IVAO' : null);
+        $data = $flights[$callsign] ?? [];
+        if ($this->hoppie->network() === Hoppie::IVAO && $this->vamsysFlights !== null) {
+            try {
+                $booking = departureBooking(($this->vamsysFlights)(), $callsign, $data['departure'] ?? null, 'IVAO', $data['arrival'] ?? null);
+                $data['booking'] = $booking;
+                $data['departure'] ??= icaoCode($booking['departureAirport']['icao'] ?? null);
+                $data['arrival'] ??= icaoCode($booking['arrivalAirport']['icao'] ?? null);
+                $data['aircraft'] ??= $booking['aircraft']['code'] ?? null;
+            } catch (ApiFailure $error) {
+                ($this->report)($error->getMessage(), $error);
+            }
+        }
+        $airport = $data[$command === 'ARRINFO' ? 'arrival' : 'departure'] ?? null;
+        if ($airport === null || ($command === 'DEPINFO' && !isset($data['arrival']))) {
+            return frameTelex($station, "{$command} NOT AVAILABLE\nNO ACTIVE FLIGHT PLAN.", $command);
+        }
+        $booking = $data['booking'] ?? [];
+        $registration = strtoupper(telexField($booking['aircraft']['registration'] ?? null, ''));
+        $singleLine = !empty($this->settings->aircraftPolicy()['aircraft'][$registration]['single_line']);
+        return match ($command) {
+            'ARRINFO' => $this->arrivals?->message($station, $callsign, $airport,
+                $booking + ['aircraft' => ['code' => $data['aircraft'] ?? null]], $singleLine)
+                ?? frameTelex($station, 'ARRINFO NOT AVAILABLE.', $command),
+            'DEPINFO' => $this->departures?->message($station, $callsign, $airport, $data, $booking, $singleLine)
+                ?? frameTelex($station, 'DEPINFO NOT AVAILABLE.', $command),
+        };
+    }
+
+    private function flights(?string $command = null): array
+    {
+        $sources = [];
+        if ($command !== 'IVAO' && $this->vatsim->enabled()
+            && ($command !== 'FRIENDS' || $this->settings->telexEnabled('VATSIM'))) {
+            $sources['VATSIM'] = fn (): array => $this->vatsim->data()['pilots'];
+        }
+        if ($this->ivao !== null && ($command === 'IVAO' || ($command === 'FRIENDS' && $this->settings->telexEnabled('IVAO')))) {
+            $sources['IVAO'] = $this->ivao->flights(...);
+        }
+        $allSources = $command === null || $command === 'FRIENDS';
+        if ($allSources && $this->sayFlights !== null) {
+            $sources['SI'] = $this->sayFlights;
+        }
+        if ($allSources && $this->vamsysFlights !== null) {
+            $sources['VAMSYS'] = $this->vamsysFlights;
+        }
+        $flights = [];
+        $failed = false;
+        foreach ($sources as $source => $load) {
+            try {
+                $rows = $load();
+            } catch (ApiFailure $error) {
+                ($this->report)($error->getMessage(), $error, $source === 'IVAO' ? 'IVAO feed' : null);
+                $failed = true;
+                continue;
+            }
+            foreach ($rows as $row) {
+                [$callsign, $departure, $arrival, $aircraft] = match ($source) {
+                    'VATSIM', 'IVAO' => [$row['callsign'] ?? '', $row['departure'] ?? null, $row['arrival'] ?? null, $row['aircraft'] ?? null],
+                    'SI' => [$row['flight_icao'] ?? '', ...SayIntentions::trackerAirports($row), $row['aircraft_icao'] ?? null],
+                    'VAMSYS' => [$row['booking']['callsign'] ?? '', $row['departureAirport']['icao'] ?? null,
+                        $row['arrivalAirport']['icao'] ?? null, $row['aircraft']['code'] ?? null],
+                };
+                $callsign = is_string($callsign) ? strtoupper($callsign) : '';
+                if (!$this->isCompanyCallsign($callsign)) {
+                    continue;
+                }
+                if ($source === 'IVAO' && isset($flights[$callsign])) {
+                    continue;
+                }
+                $entry = &$flights[$callsign];
+                $entry['source'] ??= $source;
+                $departure = icaoCode($departure);
+                $arrival = icaoCode($arrival);
+                $entry['departure'] ??= $departure;
+                if ($departure === $entry['departure']) {
+                    $entry['arrival'] ??= $arrival;
+                }
+                $entry['aircraft'] ??= telexField($aircraft, '') ?: null;
+                if ($source === 'IVAO') {
+                    $entry['eobt'] ??= $row['eobt'] ?? null;
+                }
+                if ($source === 'VATSIM') {
+                    $entry['eobt'] ??= $row['eobt'] ?? null;
+                    $name = telexField(normalizeTelex($row['name'] ?? ''), '');
+                    if ($name !== '' && !preg_match('/^[0-9]+$/D', $name)) {
+                        $entry['name'] ??= rtrim(substr($name, 0, 6));
+                    }
+                }
+                if ($source === 'VAMSYS' && $entry['departure'] === $departure && $entry['arrival'] === $arrival) {
+                    $entry['booking'] ??= $row;
+                }
+                unset($entry);
+            }
+        }
+        ksort($flights, SORT_NATURAL);
+        return [$flights, $failed];
+    }
+
+    private function isCompanyCallsign(string $callsign): bool
+    {
+        if (!preg_match(Hoppie::STATION_PATTERN, $callsign)) {
+            return false;
+        }
+        foreach ($this->prefixes as $prefix) {
+            if (str_starts_with($callsign, $prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function pages(string $station, string $type, string $title, array $lines, bool $inlinePageNumber = false): array
+    {
+        $single = frameTelex($station, implode("\n", [$title, ...$lines]), $type);
+        if (strlen($single) <= Hoppie::TELEX_MAX_LENGTH) {
+            return [$single];
+        }
+        $pages = [];
+        $page = [];
+        $pageTitle = static fn (int $number, int $total): string => match (true) {
+            $inlinePageNumber => "{$title} {$number}/{$total}",
+            $type === 'FLTINFO' => "PAGE {$number}/{$total}\n{$title}",
+            default => "{$title}\nPAGE {$number}/{$total}",
+        };
+        $maxPages = count($lines);
+        $pageOverhead = $inlinePageNumber ? strlen(frameTelex($station, $pageTitle($maxPages, $maxPages), $type))
+            : strlen(frameTelex($station, $title, $type)) + 24;
+        $size = $pageOverhead;
+        foreach ($lines as $line) {
+            $length = strlen($line) + 1;
+            if ($size + $length > Hoppie::TELEX_MAX_LENGTH) {
+                $pages[] = $page;
+                $page = [];
+                $size = $pageOverhead;
+            }
+            $page[] = $line;
+            $size += $length;
+        }
+        $pages[] = $page;
+        return array_map(static fn (array $page, int $index): string =>
+            frameTelex($station, implode("\n", [$pageTitle($index + 1, count($pages)), ...$page]), $type),
+            $pages, array_keys($pages));
+    }
+}
+
+function icaoCode(mixed $value): ?string
+{
+    return is_string($value) && preg_match('/^[A-Z]{4}$/D', $value) ? $value : null;
+}

@@ -1,0 +1,399 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use InvalidArgumentException;
+use SQLite3;
+use SQLite3Result;
+
+final class OpsLog
+{
+    public const AUTOMATIC_WAIT_SECONDS = 600;
+    public const DEPARTURE_KEY_PREFIX = 'departure:';
+    private const WAITS_AT_GATE = "EXISTS (SELECT 1 FROM automatic_messages queued
+        WHERE queued.message_id = m.id AND queued.delivery_key GLOB '" . self::DEPARTURE_KEY_PREFIX . "*')";
+    private const MESSAGE_FIELDS = "m.*, COALESCE(d.type, 'telex') AS type,
+        COALESCE(d.network, 'hoppie') AS network, d.error, a.name AS dispatcher_name,
+        CASE WHEN m.status = 'pending' THEN " . self::WAITS_AT_GATE . ' ELSE 0 END AS waits_at_gate';
+    private const MESSAGE_TABLES = 'messages m LEFT JOIN message_details d ON d.message_id = m.id
+        LEFT JOIN message_dispatchers a ON a.message_id = m.id';
+
+    private SQLite3 $db;
+
+    public function __construct(string $directory)
+    {
+        $this->db = openDatabase($directory, 'acars.sqlite3');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, stamp INTEGER NOT NULL,
+            station TEXT NOT NULL, aircraft TEXT NOT NULL, kind TEXT NOT NULL,
+            body TEXT NOT NULL, status TEXT NOT NULL, actor TEXT
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS messages_status ON messages (status, id)');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS messages_stamp ON messages (stamp)');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS automatic_messages (
+            delivery_key TEXT PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS automatic_message_id ON automatic_messages (message_id)');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS message_submissions (
+            token TEXT PRIMARY KEY, stamp INTEGER NOT NULL
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS submissions_stamp ON message_submissions (stamp)');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS message_dispatches (
+            message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+            submission TEXT NOT NULL REFERENCES message_submissions(token) ON DELETE CASCADE
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS dispatch_submission ON message_dispatches (submission)');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS messages_aircraft ON messages (aircraft, id)');
+        $this->db->exec("CREATE TABLE IF NOT EXISTS message_details (
+            message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+            type TEXT NOT NULL DEFAULT 'telex', network TEXT NOT NULL DEFAULT 'hoppie', error TEXT
+        )");
+        $this->db->exec('CREATE TABLE IF NOT EXISTS message_dispatchers (
+            message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+            name TEXT NOT NULL
+        )');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS sayintentions_deliveries (
+            message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+            account INTEGER NOT NULL, flight_id INTEGER NOT NULL
+        )');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS message_reads (
+            message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            actor TEXT NOT NULL, PRIMARY KEY (message_id, actor)
+        )');
+    }
+
+    public function record(
+        string $station,
+        string $aircraft,
+        string $kind,
+        string $body,
+        string $status,
+        ?string $actor = null,
+        string $type = 'telex',
+        string $network = 'hoppie',
+        ?string $error = null,
+        ?string $dispatcherName = null
+    ): int {
+        $this->query(
+            'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor]
+        );
+        $id = $this->db->lastInsertRowID();
+        if ($type !== 'telex' || $network !== 'hoppie' || $error !== null) {
+            $this->query('INSERT INTO message_details VALUES (?, ?, ?, ?)',
+                [$id, $type, $network, $error]);
+        }
+        if ($dispatcherName !== null) {
+            $this->query('INSERT INTO message_dispatchers (message_id, name) VALUES (?, ?)', [$id, $dispatcherName]);
+        }
+        return $id;
+    }
+
+    public function latest(array $filters = [], string $actor = '', int $limit = 20, int $offset = 0): array
+    {
+        [$where, $parameters] = self::messageCriteria($filters);
+        $order = ($filters['order'] ?? '') === 'asc' ? 'ASC' : 'DESC';
+        return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ", r.actor IS NULL AND m.kind = 'manual_in' AND m.status = 'received' AS unread FROM "
+            . self::MESSAGE_TABLES . ' LEFT JOIN message_reads r ON r.message_id = m.id AND r.actor = ?'
+            . $where . " ORDER BY m.stamp $order, m.id $order LIMIT ? OFFSET ?", [$actor, ...$parameters, $limit, $offset]);
+    }
+
+    public function countMessages(array $filters): int
+    {
+        [$where, $parameters] = self::messageCriteria($filters);
+        $tables = 'messages m' . (($filters['type'] ?? '') === '' ? '' : ' LEFT JOIN message_details d ON d.message_id = m.id');
+        return (int) $this->query('SELECT COUNT(*) FROM ' . $tables . $where, $parameters)->fetchArray(SQLITE3_NUM)[0];
+    }
+
+    private static function messageCriteria(array $filters): array
+    {
+        $conditions = [];
+        $parameters = [];
+        foreach (['station' => 'm.station = ?', 'callsign' => 'instr(m.aircraft, ?) = 1',
+            'type' => "COALESCE(d.type, 'telex') = ?", 'message' => 'instr(lower(m.body), lower(?)) > 0'] as $field => $condition) {
+            if (($filters[$field] ?? '') !== '') {
+                $conditions[] = $condition;
+                $parameters[] = $filters[$field];
+            }
+        }
+        foreach (['from' => '>=', 'to' => '<'] as $field => $operator) {
+            if (isset($filters[$field])) {
+                $conditions[] = "m.stamp $operator ?";
+                $parameters[] = $filters[$field];
+            }
+        }
+        return [$conditions === [] ? '' : ' WHERE ' . implode(' AND ', $conditions), $parameters];
+    }
+
+    public function types(): array
+    {
+        return array_values(array_unique(['telex', ...array_column(
+            $this->rows('SELECT DISTINCT type FROM message_details ORDER BY type'), 'type'
+        )]));
+    }
+
+    public function history(string $aircraft, array $stations, int $limit = Settings::DEFAULT_PAGE_SIZE, int $offset = 0, ?int $through = null,
+        ?string $network = null): array
+    {
+        [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network);
+        return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
+            . $where . ' ORDER BY m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
+    }
+
+    public function countHistory(string $aircraft, array $stations, int $through, ?string $network): int
+    {
+        [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network);
+        $tables = 'messages m' . ($network === null ? '' : ' LEFT JOIN message_details d ON d.message_id = m.id');
+        return (int) $this->query('SELECT COUNT(*) FROM ' . $tables . $where, $parameters)->fetchArray(SQLITE3_NUM)[0];
+    }
+
+    private static function historyCriteria(string $aircraft, array $stations, ?int $through, ?string $network): array
+    {
+        $placeholders = implode(', ', array_fill(0, count($stations), '?'));
+        return [" WHERE m.aircraft = ? AND m.station IN ($placeholders)" . ($through === null ? '' : ' AND m.id <= ?')
+            . ($network === null ? '' : " AND COALESCE(d.network, 'hoppie') = ?"),
+            [$aircraft, ...$stations, ...($through === null ? [] : [$through]), ...($network === null ? [] : [$network])]];
+    }
+
+    public function unread(string $actor): array
+    {
+        return $this->query("SELECT COUNT(*) AS count, COALESCE(MAX(m.id), 0) AS latest FROM messages m
+            WHERE m.status = 'received' AND m.kind = 'manual_in' AND NOT EXISTS (
+                SELECT 1 FROM message_reads r WHERE r.actor = ? AND r.message_id = m.id
+            )", [$actor])->fetchArray(SQLITE3_ASSOC);
+    }
+
+    public function latestMessageId(): int
+    {
+        return (int) $this->db->querySingle('SELECT COALESCE(MAX(id), 0) FROM messages');
+    }
+
+    public function markRead(string $actor, int $id): void
+    {
+        $this->query("INSERT OR IGNORE INTO message_reads SELECT id, ? FROM messages
+            WHERE id = ? AND status = 'received' AND kind = 'manual_in'",
+            [$actor, $id]);
+    }
+
+    public function markUnread(string $actor, int $id): void
+    {
+        $this->query('DELETE FROM message_reads WHERE actor = ? AND message_id = ?', [$actor, $id]);
+    }
+
+    public function replyTarget(int $messageId): ?array
+    {
+        return $this->query(
+            'SELECT m.station, m.aircraft, COALESCE(d.network, \'hoppie\') AS network FROM ' . self::MESSAGE_TABLES
+            . " WHERE m.id = ? AND m.kind = 'manual_in'",
+            [$messageId]
+        )->fetchArray(SQLITE3_ASSOC) ?: null;
+    }
+
+    public function recentAircraft(string $network = Hoppie::VATSIM): array
+    {
+        return array_column($this->rows(
+            "SELECT m.aircraft FROM messages m LEFT JOIN message_details d ON d.message_id = m.id
+            WHERE m.status = 'received' AND m.stamp >= ? AND COALESCE(d.network, 'hoppie') = ?
+            GROUP BY m.aircraft ORDER BY MAX(m.stamp) DESC LIMIT 60",
+            [time() - 1800, $network]
+        ), 'aircraft');
+    }
+
+    public function setStatus(int $id, string $status, ?string $error = null): void
+    {
+        $this->query('UPDATE messages SET status = ? WHERE id = ?', [$status, $id]);
+        if ($error !== null) {
+            $this->query('INSERT INTO message_details (message_id, error) SELECT id, ? FROM messages WHERE id = ?
+                ON CONFLICT(message_id) DO UPDATE SET error = excluded.error', [$error, $id]);
+        } elseif ($status === 'sent') {
+            $this->query('UPDATE message_details SET error = NULL WHERE message_id = ?', [$id]);
+        }
+    }
+
+    public function refreshPendingBody(int $id, string $body): void
+    {
+        $this->query("UPDATE messages SET body = ? WHERE id = ? AND status = 'pending'", [$body, $id]);
+    }
+
+    public function deferAutomatic(?string $key, string $station, string $aircraft, string $kind, string $text, string $reason,
+        string $network = Hoppie::VATSIM): void
+    {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $id = $this->record($station, $aircraft, $kind, $text, 'pending', network: $network, error: $reason);
+            if ($key !== null) {
+                $this->query('INSERT INTO automatic_messages (delivery_key, message_id) VALUES (?, ?)
+                    ON CONFLICT(delivery_key) DO UPDATE SET message_id = excluded.message_id', [$key, $id]);
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $error) {
+            $this->db->exec('ROLLBACK');
+            throw $error;
+        }
+    }
+
+    public function deferredAutomatic(string $key): ?array
+    {
+        return $this->query('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
+            . ' JOIN automatic_messages aqueue ON aqueue.message_id = m.id WHERE aqueue.delivery_key = ?', [$key])
+            ->fetchArray(SQLITE3_ASSOC) ?: null;
+    }
+
+    public function pendingAutomaticReplies(string $station, string $network = Hoppie::VATSIM): array
+    {
+        return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
+            . " WHERE m.kind = 'automatic_reply_out' AND m.status = 'pending' AND m.station = ?
+                AND COALESCE(d.network, 'hoppie') = ? ORDER BY m.id", [$station, $network]);
+    }
+
+    public function expireAutomatic(int $now): void
+    {
+        foreach ($this->rows("SELECT m.id, d.error FROM " . self::MESSAGE_TABLES
+            . " WHERE m.status = 'pending' AND m.stamp <= ? AND NOT " . self::WAITS_AT_GATE,
+            [$now - self::AUTOMATIC_WAIT_SECONDS]) as $message) {
+            $this->setStatus($message['id'], 'rejected', 'Could not send within 10 minutes. ' . $message['error']);
+        }
+    }
+
+    public function deleteMessage(int $id): bool
+    {
+        $this->query('DELETE FROM messages WHERE id = ?', [$id]);
+        return $this->db->changes() === 1;
+    }
+
+    public function pruneHistory(int $cutoff): void
+    {
+        $this->query('DELETE FROM messages WHERE stamp < ?', [$cutoff]);
+        $this->query('DELETE FROM message_submissions WHERE stamp < ?', [$cutoff]);
+    }
+
+    public function prepareDispatch(
+        array $target,
+        string $text,
+        string $actor,
+        string $submission,
+        array $networks = ['hoppie'],
+        ?array $sayRecipient = null,
+        ?string $dispatcherName = null,
+        array $hoppieNetworks = [Hoppie::VATSIM],
+    ): array
+    {
+        $available = $sayRecipient === null ? $hoppieNetworks : [...$hoppieNetworks, 'sayintentions'];
+        if ($networks === [] || array_diff($networks, $available) !== []) {
+            throw new InvalidArgumentException('Select at least one available network.');
+        }
+        $limit = self::manualTelexBodyLimit(in_array('sayintentions', $networks, true), $target['station']);
+        $text = frameTelex($target['station'], self::validateTelex($text, $limit));
+        return $this->submitOnce($submission, $actor, function () use ($networks, $target, $text, $actor, $sayRecipient, $submission, $dispatcherName): void {
+            foreach (array_unique($networks) as $network) {
+                $id = $this->record($target['station'], $target['aircraft'], 'manual_out', $text, 'unknown', $actor,
+                    network: $network, dispatcherName: $dispatcherName);
+                $this->query('INSERT INTO message_dispatches VALUES (?, ?)', [$id, $submission]);
+                if ($network === 'sayintentions') {
+                    $this->query('INSERT INTO sayintentions_deliveries VALUES (?, ?, ?)',
+                        [$id, $sayRecipient['account'], $sayRecipient['flight_id']]);
+                }
+            }
+        });
+    }
+
+    public static function canResend(array $message, array $stations): bool
+    {
+        return in_array($message['kind'], ['automatic_out', 'automatic_reply_out'], true)
+            && isset(Hoppie::LABELS[$message['network']]) && $message['type'] === 'telex'
+            && in_array($message['status'], ['sent', 'rejected', 'unknown', 'expired'], true)
+            && in_array($message['station'], $stations, true)
+            && preg_match(Hoppie::STATION_PATTERN, $message['aircraft']) === 1 && trim($message['body']) !== '';
+    }
+
+    public function prepareResend(
+        int $originalId,
+        array $stations,
+        string $actor,
+        string $submission,
+        ?string $dispatcherName = null,
+        array $hoppieNetworks = [Hoppie::VATSIM],
+    ): array
+    {
+        return $this->submitOnce($submission, $actor, function () use ($originalId, $stations, $actor, $submission, $dispatcherName, $hoppieNetworks): void {
+            $original = $this->query('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
+                . ' WHERE m.id = ?', [$originalId])->fetchArray(SQLITE3_ASSOC);
+            if ($original === false || !self::canResend($original, $stations)) {
+                throw new InvalidArgumentException('This automatic TELEX cannot be resent.');
+            }
+            if (!in_array($original['network'], $hoppieNetworks, true)) {
+                throw new InvalidArgumentException('Set the Hoppie logon for this TELEX route in .env to resend.');
+            }
+            $id = $this->record($original['station'], $original['aircraft'], 'manual_out', $original['body'], 'unknown', $actor,
+                network: $original['network'], dispatcherName: $dispatcherName);
+            $this->query('INSERT INTO message_dispatches VALUES (?, ?)', [$id, $submission]);
+        });
+    }
+
+    private function submitOnce(string $submission, string $actor, \Closure $write): array
+    {
+        if (!preg_match('/^[a-f0-9]{32}$/D', $submission)) {
+            throw new InvalidArgumentException('Reload the conversation before sending this message.');
+        }
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $this->query('INSERT OR IGNORE INTO message_submissions VALUES (?, ?)', [$submission, time()]);
+            $created = $this->db->changes() === 1;
+            if ($created) {
+                $write();
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $error) {
+            $this->db->exec('ROLLBACK');
+            throw $error;
+        }
+        return ['created' => $created, 'messages' => $this->rows('SELECT ' . self::MESSAGE_FIELDS . ', s.flight_id FROM '
+            . self::MESSAGE_TABLES . ' JOIN message_dispatches x ON x.message_id = m.id
+            LEFT JOIN sayintentions_deliveries s ON s.message_id = m.id
+            WHERE x.submission = ? AND m.actor = ? ORDER BY m.id', [$submission, $actor])];
+    }
+
+    public static function manualTelexBodyLimit(bool $sayIntentions, string $station = 'A'): int
+    {
+        return ($sayIntentions ? 128 : Hoppie::TELEX_MAX_LENGTH) - strlen(frameTelex($station, ''));
+    }
+
+    public static function validateTelex(string $text, int $max = 220, bool $allowWrap = false): string
+    {
+        $text = normalizeTelex(trim(str_replace(["\r\n", "\r"], "\n", $text), "\n"));
+        if (trim($text) === '' || strlen($text) > $max || preg_match('/[^\x20-\x7e\n]/', $text)) {
+            throw new InvalidArgumentException("Enter between 1 and {$max} characters using plain ASCII.");
+        }
+        $lineLengths = array_map('strlen', explode("\n", $text));
+        if ($allowWrap) {
+            $breaks = array_sum(array_map(static fn (int $length): int => intdiv(max(0, $length - 1), 24), $lineLengths));
+            if (strlen($text) + $breaks > $max) {
+                throw new InvalidArgumentException("The wrapped message exceeds {$max} characters.");
+            }
+        } elseif (max($lineLengths) > 24) {
+            throw new InvalidArgumentException('Use at most 24 characters per line.');
+        }
+        return $text;
+    }
+
+    private function rows(string $sql, array $parameters = []): array
+    {
+        $result = $this->query($sql, $parameters);
+        $rows = [];
+        while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
+            $rows[] = $row;
+        }
+        return $rows;
+    }
+
+    private function query(string $sql, array $parameters = []): SQLite3Result
+    {
+        $query = $this->db->prepare($sql);
+        foreach ($parameters as $index => $value) {
+            $query->bindValue($index + 1, $value);
+        }
+        return $query->execute();
+    }
+}

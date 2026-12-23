@@ -1,0 +1,14 @@
+/.env
+/.env.*
+!/.env.example
+.well-known/
+
+# Runtime data
+/db/*
+!/db/.gitkeep
+/sessions/*
+!/sessions/.gitkeep
+*.sqlite3
+*.sqlite3-*
+sess_*
+*.log

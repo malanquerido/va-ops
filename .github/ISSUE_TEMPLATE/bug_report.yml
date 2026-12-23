@@ -1,0 +1,19 @@
+name: Bug report
+description: Report a problem in ACARS & OPS.
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Describe the actual and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: Include the affected OPS screen, cron run or integration.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Environment and relevant logs
+      description: Include the build or commit, PHP version, and browser if relevant. Redact credentials, tokens, pilot details and private message content.

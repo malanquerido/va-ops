@@ -1,0 +1,57 @@
+name: Checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    name: Offline checks (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.2', '8.5']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Reject tracked runtime files
+        shell: bash
+        run: |
+          if [[ -n "$(git ls-files --cached --ignored --exclude-from=.gitignore)" ]]; then
+            echo 'Ignored runtime files are tracked. Keep local configuration, databases and caches out of the release.'
+            exit 1
+          fi
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, sqlite3
+          coverage: none
+          tools: none
+      - name: Check syntax
+        shell: bash
+        run: |
+          git ls-files -z -- '*.php' | xargs -0 -n1 php -l
+          git ls-files -z -- '*.js' | xargs -0 -n1 node --check
+      - name: Run offline regression tests
+        run: |
+          php tests/regression.php
+          node --test tests/ops-actions.test.js
+      - name: Check installation from the example configuration
+        env:
+          HOPPIE_LOGON_VATSIM: offline-fixture
+        run: |
+          cp .env.example .env
+          php cli.php check
+
+  merge-check:
+    name: Merge checks
+    runs-on: ubuntu-latest
+    needs: offline
+    if: ${{ always() }}
+    steps:
+      - name: Require all offline checks to pass
+        env:
+          OFFLINE_RESULT: ${{ needs.offline.result }}
+        run: test "$OFFLINE_RESULT" = success

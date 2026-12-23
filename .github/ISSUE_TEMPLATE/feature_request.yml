@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement for ACARS & OPS.
+body:
+  - type: textarea
+    attributes:
+      label: What problem would this solve?
+      description: Explain who would use it and how they handle the task today.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed behavior
+      description: Describe the desired workflow and any settings, integrations or permissions involved.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives or examples
+      description: Include relevant examples with fictional callsigns and message content.

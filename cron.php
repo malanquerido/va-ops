@@ -1,0 +1,221 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use RuntimeException;
+
+require_once __DIR__ . '/src/CliRuntime.php';
+
+runCli(static function (): int {
+    if (count($_SERVER['argv'] ?? []) !== 1) {
+        throw new RuntimeException('Run php cron.php without arguments. See php cli.php help for commands.');
+    }
+    $config = Config::load(__DIR__);
+    if ($config->manualMaintenance()) {
+        return 0;
+    }
+    $directory = $config->databaseDirectory();
+    $lock = openWorkerLock($directory);
+    if ($lock === null) {
+        return 0;
+    }
+    if (is_file(__DIR__ . '/.maintenance')) {
+        try {
+            return checkPendingDeployment(__DIR__, static fn (): int => checkInstallation($config, smoke: true));
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    try {
+        requireExtension('curl');
+        requireExtension('sqlite3');
+        $routes = $config->routes();
+        $stations = array_values(array_unique($routes));
+        $worker = new WorkerState($directory);
+        $settings = new Settings($directory);
+        $delivery = new DeliveryState($directory);
+        $log = new OpsLog($directory);
+        $http = new CronHealth(new CurlHttp(), $worker);
+        $report = $http->report(...);
+        $cache = new Cache($directory);
+        $cache->pruneExpired();
+        $networks = $config->flightNetworks();
+        $hoppie = Hoppie::configured($config, $http, $stations, $cache);
+        $vatsim = new Vatsim($http, $cache, $config->liveDataMaxAgeSeconds(), useStoredSnapshot: false, enabled: $networks['vatsim']);
+        $ivao = $networks['ivao'] ? new Ivao($http) : null;
+        $airports = new Airports($http, $cache, $report);
+        $ukcp = $networks['vatsim'] ? new Ukcp($http, $cache, $report) : null;
+        $vamsys = configuredVamsys($config, $http, $cache);
+        $ops = $config->opsReady() ? $log : null;
+        $viff = $networks['vatsim'] ? new Viff($http, $cache, $config->get('VIFF_API_KEY')) : null;
+        $flightMapSnapshot = null;
+        $vamsysFlights = $vamsys === null ? null : static function () use ($vamsys, &$flightMapSnapshot): array {
+            if ($flightMapSnapshot === null) {
+                try {
+                    $flightMapSnapshot = $vamsys->flights();
+                } catch (ApiFailure $error) {
+                    $flightMapSnapshot = $error;
+                }
+            }
+            if ($flightMapSnapshot instanceof ApiFailure) {
+                throw $flightMapSnapshot;
+            }
+            return $flightMapSnapshot;
+        };
+        $trackerKey = $config->get('SAYINTENTIONS_API_KEY');
+        $trackerSnapshot = null;
+        $sayFlights = !$networks['sayintentions'] ? null : static function () use ($http, $trackerKey, &$trackerSnapshot): array {
+            if ($trackerSnapshot === null) {
+                try {
+                    $trackerSnapshot = SayIntentions::flights($http, $trackerKey);
+                } catch (ApiFailure $error) {
+                    $trackerSnapshot = $error;
+                }
+            }
+            if ($trackerSnapshot instanceof ApiFailure) {
+                throw $trackerSnapshot;
+            }
+            return $trackerSnapshot;
+        };
+
+        if ($hoppie !== [] && reset($hoppie)->pauseReason() === null) {
+            sleep(random_int(0, count($hoppie) === 1 ? 15 : 10));
+        }
+        clearstatcache();
+        if (is_file(__DIR__ . '/.maintenance') || Config::load(__DIR__)->manualMaintenance()) {
+            return 0;
+        }
+        $log->expireAutomatic(time());
+        $dispatchers = [];
+        $lastPollStarted = null;
+        foreach ($hoppie as $network => $client) {
+            if ($lastPollStarted !== null && $client->pauseReason() === null) {
+                $secondsRemaining = random_int(3, 5) - (hrtime(true) - $lastPollStarted) / 1_000_000_000;
+                if ($secondsRemaining > 0) {
+                    $seconds = (int) $secondsRemaining;
+                    time_nanosleep($seconds, (int) (($secondsRemaining - $seconds) * 1_000_000_000));
+                }
+                clearstatcache();
+                if (is_file(__DIR__ . '/.maintenance') || Config::load(__DIR__)->manualMaintenance()) {
+                    return 0;
+                }
+            }
+            $isVatsim = $network === Hoppie::VATSIM;
+            $arrivals = new Arrivals($vamsys, $vatsim, $client, $settings, $delivery, $config, $routes,
+                $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao);
+            $departures = new Departures($vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log,
+                $isVatsim ? $viff : null, $ivao);
+            $requests = new Requests($client, $vatsim, array_keys($routes), $report, $settings, $cache, $log,
+                $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao);
+            $availableStations = [];
+            foreach ($stations as $station) {
+                $lastPollStarted = hrtime(true);
+                if ($requests->poll($station)) {
+                    $availableStations[] = $station;
+                }
+            }
+            $dispatchers[$network] = [$availableStations, $arrivals, $departures];
+        }
+        try {
+            $vatsim->data();
+        } catch (ApiFailure $error) {
+            $report($error->getMessage(), $error);
+        }
+        $flightMap = null;
+        if ($vamsysFlights !== null) {
+            try {
+                $flightMap = $vamsysFlights();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error);
+                $flightMap = $error;
+            }
+        }
+        if ($sayFlights !== null && $ops === null) {
+            try {
+                $sayFlights();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error);
+            }
+        }
+        if ($ivao !== null && $ops === null) {
+            try {
+                $ivao->flights();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error, 'IVAO feed');
+            }
+        }
+        $boardFlights = [];
+        if ($ops !== null && $vamsys !== null) {
+            $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
+            $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report, $sayFlights,
+                SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao);
+            $boardFlights = $board->snapshot()['flights'] ?? [];
+        }
+        $departureFlightMap = is_array($flightMap) ? $flightMap : [];
+        foreach ($dispatchers as $network => [$availableStations, $arrivals, $departures]) {
+            if ($availableStations === []) {
+                continue;
+            }
+            $client = $hoppie[$network];
+            if ($ops !== null) {
+                $knownFlights = [];
+                foreach ($boardFlights as $key => $flight) {
+                    $flightRoute = ActiveFlights::hoppieRoute($flight);
+                    if ($flightRoute === null || $flightRoute === $network) {
+                        $knownFlights[] = ActiveFlights::callsign($key);
+                    }
+                }
+                (new OpsWorker($ops, $client, $vatsim, $routes, $report))->refreshOnline($availableStations, $knownFlights);
+            }
+            if (is_array($flightMap)) {
+                $arrivals->run($availableStations, $flightMap);
+            }
+            $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights);
+            if ($network === Hoppie::VATSIM && $viff !== null) {
+                (new ViffUpdates($viff, $vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log))
+                    ->run($availableStations, $departureFlightMap, departureNotices: $departureNotices);
+            }
+        }
+        foreach (array_filter(['OurAirports catalogue' => $airports, 'UKCP stand catalog' => $ukcp]) as $service => $catalogue) {
+            try {
+                $catalogue->refreshIfKnown($worker->hasCronOutage($service));
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error);
+            }
+        }
+        if ($vamsys !== null && $settings->aircraftPolicy()['enabled'] && $vamsys->fleetStatus()['retry_in'] === 0) {
+            try {
+                $vamsys->aircraft(report: $report);
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error);
+            }
+        }
+        if ($vamsys !== null && $config->get('OPS_PUBLIC_EVENTS') === '1') {
+            try {
+                (new PublicEvents($directory, $config->get('VAMSYS_CLIENT_ID')))->refresh($vamsys);
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error, 'vAMSYS activities');
+            }
+        }
+        pruneHistory($worker, $delivery, $log, new DateTimeImmutable('now', new DateTimeZone('UTC')));
+        $http->success('Cron worker');
+    } catch (\Throwable $error) {
+        if (!isset($http)) {
+            throw $error;
+        }
+        $report(sprintf('Command failed (%s at %s:%d).', $error::class, basename($error->getFile()), $error->getLine()),
+            null, 'Cron worker');
+    } finally {
+        try {
+            $exitCode = isset($http) ? $http->notify(logLine(...), time()) : 1;
+        } finally {
+            fclose($lock);
+        }
+    }
+    return $exitCode;
+});

@@ -1,0 +1,765 @@
+const board = document.querySelector('#messages-dashboard');
+const composerHost = document.querySelector('#composer-host');
+const activeFlightsPanel = document.querySelector('[data-active-flights]');
+const dataHealthWarning = document.querySelector('[data-data-health]');
+const expandAllButton = board?.querySelector('[data-expand-all]');
+const pageActionNotice = document.querySelector('[data-action-notice]');
+const pageTitle = document.title;
+let latestNotification = Number(board?.dataset.latest ?? 0);
+let latestMessage = Number(board?.dataset.latestMessage ?? 0);
+let updatePending = false;
+let readRevision = 0;
+let composerRequest;
+const pendingReads = new Map();
+const pendingResends = new Set();
+const pendingDeletes = new Set();
+const resendSubmissions = new Map();
+let notificationWorker;
+let viewRevision = 0;
+let filterTimer;
+let listingRequest;
+
+function registerNotificationWorker() {
+    notificationWorker ??= navigator.serviceWorker.register(document.body.dataset.notificationWorker)
+        .then(() => navigator.serviceWorker.ready)
+        .catch(error => {
+            notificationWorker = undefined;
+            throw error;
+        });
+    return notificationWorker;
+}
+
+function inQuietHours(start, end, date = new Date()) {
+    if (!start || !end || start === end) return false;
+    const time = [date.getHours(), date.getMinutes()].map(part => String(part).padStart(2, '0')).join(':');
+    return start < end ? time >= start && time < end : time >= start || time < end;
+}
+
+function notifyNewMessage(id, preferences) {
+    if (id <= latestNotification) return;
+    latestNotification = id;
+    if (!preferences.systemAlerts || !('Notification' in window) || !('serviceWorker' in navigator)
+        || Notification.permission !== 'granted' || inQuietHours(preferences.quietStart, preferences.quietEnd)) {
+        return;
+    }
+    registerNotificationWorker().then(worker => worker.showNotification(`New message in ${pageTitle}`, {
+        body: 'Open OPS to read the message.',
+        tag: `ops-message-${id}`,
+    })).catch(() => {
+        // In-page alerts remain available if the browser cannot show a system notification.
+    });
+}
+
+function initNotificationSettings(button) {
+    const status = document.querySelector('[data-notification-status]');
+    const checkbox = button.form.elements.system_alerts;
+    const supported = 'Notification' in window && 'serviceWorker' in navigator;
+    const updateStatus = () => {
+        const permission = supported ? Notification.permission : 'unsupported';
+        button.disabled = permission !== 'default';
+        status.textContent = {
+            default: 'Allow notifications in your browser to use this option on this device.',
+            granted: 'This device allows system notifications.',
+            denied: 'This device blocks notifications. You can change that in your browser settings.',
+            unsupported: 'This browser does not support system notifications here.',
+        }[permission];
+        button.dataset.disabledReason = status.textContent;
+    };
+    updateStatus();
+    button.addEventListener('click', async () => {
+        const report = beginActionFeedback(pageActionNotice, 'Requesting notification permission…');
+        button.dataset.disabledReason = 'Respond to the browser’s notification permission prompt first.';
+        button.disabled = true;
+        try {
+            if (await Notification.requestPermission() === 'granted') {
+                await registerNotificationWorker();
+                checkbox.checked = true;
+                report('success', 'Permission granted. Save preferences to enable notifications.');
+            } else {
+                report('error', 'Your browser did not grant notification permission.');
+            }
+            updateStatus();
+        } catch {
+            button.disabled = false;
+            report('error', 'Could not enable device notifications.');
+        }
+    });
+}
+
+function initTemplateEditor(form) {
+    const list = form.querySelector('[data-template-list]');
+    const remove = form.querySelector('[data-delete-template]');
+    const setBody = initTelexEditor(form.elements.body);
+    const showTemplate = () => {
+        const option = list.selectedOptions[0];
+        const existing = option.value !== '0';
+        form.elements.template_id.value = option.value;
+        form.elements.title.value = existing ? option.textContent : '';
+        setBody(existing ? option.dataset.text : '');
+        remove.hidden = !existing;
+    };
+    list.addEventListener('change', showTemplate);
+}
+
+function setPreviewExpanded(box, expanded) {
+    const button = box.querySelector('[data-telex-toggle]');
+    button.setAttribute('aria-expanded', String(expanded));
+    button.setAttribute('aria-label', expanded ? 'Collapse message' : 'Expand message');
+    const preview = box.querySelector('[data-telex-preview]');
+    const original = box.querySelector('[data-telex-original]');
+    preview.classList.toggle('is-expanded', expanded);
+    if (original) {
+        original.hidden = !expanded;
+        preview.hidden = expanded;
+    }
+}
+
+function refreshPreviews(root, expandAll = false) {
+    for (const box of root.querySelectorAll('[data-telex-message]')) {
+        const button = box.querySelector('[data-telex-toggle]');
+        if (button.getAttribute('aria-expanded') === 'false') {
+            const preview = box.querySelector('[data-telex-preview]');
+            const body = preview.firstElementChild;
+            const overflow = body.scrollHeight > body.clientHeight + 1;
+            preview.toggleAttribute('data-overflow', overflow);
+            button.hidden = !overflow && !box.querySelector('[data-telex-original]');
+            if (expandAll && !button.hidden) setPreviewExpanded(box, true);
+        }
+    }
+    if (expandAllButton) {
+        const buttons = [...board.querySelectorAll('[data-telex-toggle]:not([hidden])')];
+        const expanded = buttons.length > 0 && buttons.every(button => button.getAttribute('aria-expanded') === 'true');
+        const label = expanded ? 'Collapse all messages' : 'Expand all messages';
+        expandAllButton.hidden = buttons.length === 0;
+        expandAllButton.setAttribute('aria-expanded', String(expanded));
+        expandAllButton.setAttribute('aria-label', label);
+        expandAllButton.title = label;
+    }
+}
+
+function showUnread(count) {
+    if (!board) return;
+    const notice = board.querySelector('[data-message-notice]');
+    const label = count === 1 ? 'New message' : `${count} unread messages`;
+    notice.textContent = count > 0 ? label : '';
+    document.title = count > 0 && board.dataset.alerts === '1' ? `${label} · ${pageTitle}` : pageTitle;
+}
+
+async function jsonRequest(url, options = {}) {
+    const response = await fetch(url, { ...options, headers: { Accept: 'application/json' } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const message = typeof data?.message === 'string' && data.message.trim();
+        throw new Error(message || `OPS could not complete the request (HTTP ${response.status}).`);
+    }
+    return data;
+}
+
+async function sendTelex(url, body) {
+    const data = await jsonRequest(url, { method: 'POST', body });
+    if (typeof data?.success !== 'boolean') throw new Error('Could not confirm TELEX delivery.');
+    return data;
+}
+
+function sendErrorMessage(error) {
+    return error instanceof TypeError ? 'Could not reach OPS. Delivery is unconfirmed.' : error.message;
+}
+
+function setResendPending(button, pending) {
+    button.disabled = pending;
+    if (pending) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
+}
+
+async function resendTelex(button) {
+    const id = button.dataset.resendId;
+    if (button.disabled || pendingResends.has(id)) return;
+    if (!window.confirm(`Do you really want to resend this TELEX to ${button.dataset.callsign}?`)) return;
+    const body = new URLSearchParams({
+        action: 'resend',
+        csrf: board.dataset.csrf,
+        message_id: id,
+        submission: resendSubmissions.get(id) ?? button.dataset.submission,
+    });
+    const url = new URL(window.location.href);
+    url.searchParams.delete('action');
+    pendingResends.add(id);
+    setResendPending(button, true);
+    const report = beginActionFeedback(pageActionNotice, 'Resending TELEX…');
+    let result;
+    try {
+        result = await sendTelex(url, body);
+    } catch (error) {
+        result = { success: false, message: sendErrorMessage(error) };
+    } finally {
+        pendingResends.delete(id);
+        setResendPending(button, false);
+    }
+    result.submission ??= body.get('submission');
+    resendSubmissions.set(id, result.submission);
+    const current = button.isConnected ? button : board.querySelector(`[data-resend-id="${id}"]`);
+    if (current) setResendPending(current, false);
+    report(result.success ? 'success' : 'error', result.message ||
+        (result.success ? 'TELEX resent.' : 'Could not resend the TELEX.'));
+    if (result.success) void pollMessages(true);
+}
+
+async function deleteMessage(button) {
+    const id = button.dataset.deleteMessage;
+    if (pendingDeletes.has(id) || !window.confirm(
+        'Permanently delete this message from the OPS log? A message that has already been sent cannot be unsent.'
+    )) return;
+    const body = new URLSearchParams({ action: 'delete_message', csrf: board.dataset.csrf, message_id: id });
+    pendingDeletes.add(id);
+    readRevision++;
+    button.disabled = true;
+    const report = beginActionFeedback(pageActionNotice, 'Deleting from the OPS log…');
+    let deleted = false;
+    try {
+        const data = await jsonRequest(window.location.pathname, { method: 'POST', body });
+        if (typeof data?.unread !== 'number') throw new Error('Could not confirm message deletion.');
+        board.querySelector(`tr[data-message-id="${id}"]`)?.remove();
+        resendSubmissions.delete(id);
+        showUnread(data.unread);
+        deleted = true;
+        report('success', 'Removed from the OPS log.');
+    } catch (error) {
+        report('error', error instanceof TypeError ? 'Could not confirm message deletion.' : error.message);
+    } finally {
+        pendingDeletes.delete(id);
+        readRevision++;
+        const current = board.querySelector(`[data-delete-message="${id}"]`);
+        if (current) current.disabled = false;
+        if (deleted) void pollMessages(true);
+    }
+}
+
+function showMessageReadState(id, unread) {
+    const toggle = board?.querySelector(`[data-read-toggle="${id}"]`);
+    if (!toggle) return;
+    const row = toggle.closest('tr');
+    if (unread) row.dataset.unreadId = id;
+    else delete row.dataset.unreadId;
+    row.querySelector('.unread-label').hidden = !unread;
+    toggle.textContent = unread ? 'Mark read' : 'Mark unread';
+}
+
+async function toggleMessageRead(button) {
+    const id = button.dataset.readToggle;
+    if (pendingReads.has(id)) return;
+    const unread = !button.closest('tr').dataset.unreadId;
+    pendingReads.set(id, unread);
+    readRevision++;
+    button.setAttribute('aria-disabled', 'true');
+    showMessageReadState(id, unread);
+    const body = new URLSearchParams({ action: unread ? 'unread' : 'read', csrf: board.dataset.csrf, message_id: id });
+    try {
+        const data = await jsonRequest(window.location.pathname, { method: 'POST', body });
+        if (typeof data?.unread !== 'number') throw new Error('Could not update read status.');
+        showMessageReadState(id, unread);
+        if (pendingReads.size === 1) showUnread(data.unread);
+    } catch (error) {
+        showMessageReadState(id, !unread);
+        beginActionFeedback(pageActionNotice)('error', error instanceof TypeError ? 'Could not update read status.' : error.message);
+    } finally {
+        pendingReads.delete(id);
+        readRevision++;
+        const current = board.querySelector(`[data-read-toggle="${id}"]`);
+        current?.removeAttribute('aria-disabled');
+        if (pendingReads.size === 0) void pollMessages();
+    }
+}
+
+function pageDestination(select) {
+    const url = new URL(select.dataset.pageUrl, window.location.href);
+    url.searchParams.set(select.name, select.value);
+    select.value = select.dataset.currentPage;
+    return url;
+}
+
+function initComposerHistory(dialog) {
+    const history = dialog.querySelector('[data-composer-history]');
+    if (!history) return () => {};
+    const notice = dialog.querySelector('[data-action-notice]');
+    let loading = false;
+    async function load(url, foreground = true) {
+        if (loading) return;
+        loading = true;
+        history.setAttribute('aria-busy', 'true');
+        const report = foreground ? beginActionFeedback(notice, 'Loading messages…') : null;
+        try {
+            const data = await jsonRequest(url);
+            if (typeof data?.history !== 'string') throw new Error('Could not load conversation history.');
+            if (!dialog.isConnected) return;
+            history.innerHTML = data.history;
+            report?.('');
+        } catch (error) {
+            if (dialog.isConnected) {
+                const message = error instanceof TypeError ? 'Could not load conversation history.' : error.message;
+                (report ?? beginActionFeedback(notice))('error', message);
+            }
+        } finally {
+            history.removeAttribute('aria-busy');
+            loading = false;
+        }
+    }
+    history.addEventListener('change', async event => {
+        const select = event.target.closest('[data-page-url]');
+        if (!select) return;
+        const url = pageDestination(select);
+        if (loading) return;
+        select.disabled = true;
+        try {
+            await load(url);
+        } finally {
+            select.disabled = false;
+            history.querySelector('[data-page-url]')?.focus({ preventScroll: true });
+        }
+    });
+    return () => load(history.dataset.url, false);
+}
+
+function initComposer(dialog) {
+    const form = dialog.querySelector('form');
+    const editor = form.elements.message;
+    const template = form.querySelector('[data-template]');
+    const insert = form.querySelector('[data-insert]');
+    const notice = dialog.querySelector('[data-action-notice]');
+    const refreshHistory = initComposerHistory(dialog);
+    const bodyLimit = includesSayIntentions => Number(includesSayIntentions
+        ? form.dataset.sayintentionsLimit : form.dataset.hoppieLimit);
+    const setBody = initTelexEditor(editor);
+    dialog.querySelector('[data-close-dialog]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => {
+        if (form.getAttribute('aria-busy') === 'true') event.preventDefault();
+    });
+    dialog.addEventListener('close', () => dialog.remove());
+    const updateInsert = () => {
+        insert.disabled = !template.value;
+        if (insert.disabled) {
+            insert.dataset.disabledReason = 'Choose a TELEX template before inserting it.';
+        } else {
+            delete insert.dataset.disabledReason;
+        }
+    };
+    updateInsert();
+    template.addEventListener('change', updateInsert);
+    insert.addEventListener('click', () => {
+        const inserted = setBody(template.selectedOptions[0].dataset.text);
+        beginActionFeedback(notice)(inserted ? '' : 'error', inserted ? '' : 'This template is too long for the selected networks.');
+        editor.focus();
+    });
+    form.addEventListener('reset', event => {
+        event.preventDefault();
+        setBody('');
+        beginActionFeedback(notice);
+        editor.focus();
+    });
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (form.getAttribute('aria-busy') === 'true') return;
+        normalizeTelexField(editor);
+        const body = new FormData(form);
+        const networks = body.getAll('networks[]');
+        const limit = bodyLimit(networks.includes('sayintentions'));
+        const message = wrapTelex(editor.value.replace(/^\n+|\n+$/g, ''));
+        let errorMessage = '';
+        if (networks.length === 0) {
+            errorMessage = 'Select at least one network.';
+        } else if (!message.trim() || message.length > limit || /[^\x20-\x7e\n]/.test(message)) {
+            errorMessage = `Enter between 1 and ${limit} characters in the message body using plain ASCII.`;
+        }
+        if (errorMessage) {
+            beginActionFeedback(notice)('error', errorMessage);
+            return;
+        }
+        body.set('message', message);
+        const controls = [...dialog.querySelectorAll('button:not(.action-toast-close), input, select, textarea')]
+            .filter(control => !control.disabled);
+        const sendButton = form.querySelector('[type="submit"]');
+        controls.forEach(control => { control.disabled = true; });
+        form.setAttribute('aria-busy', 'true');
+        sendButton?.setAttribute('aria-busy', 'true');
+        const report = beginActionFeedback(notice, 'Sending TELEX…');
+        try {
+            const result = await sendTelex(form.getAttribute('action'), body);
+            report(result.success ? 'success' : 'error',
+                result.message || (result.success ? 'TELEX sent.' : 'Could not send the TELEX.'));
+            if (result.submission) form.elements.submission.value = result.submission;
+            if (result.success) {
+                if (board && Number(dialog.dataset.reply) > 0) {
+                    readRevision++;
+                    showMessageReadState(dialog.dataset.reply, false);
+                    if (typeof result.unread === 'number') showUnread(result.unread);
+                }
+                setBody('');
+                void refreshHistory();
+                void pollMessages(true);
+            }
+        } catch (error) {
+            report('error', sendErrorMessage(error));
+        } finally {
+            controls.forEach(control => { control.disabled = false; });
+            sendButton?.removeAttribute('aria-busy');
+            form.removeAttribute('aria-busy');
+        }
+    });
+    form.addEventListener('change', () => {
+        const say = form.querySelector('[name="networks[]"][value="sayintentions"]:checked');
+        editor.maxLength = bodyLimit(Boolean(say));
+    });
+    dialog.showModal();
+}
+
+async function openFlightInfo(button) {
+    if (!composerHost || composerRequest || composerHost.querySelector('dialog[open]')) return;
+    composerRequest = button;
+    button.setAttribute('aria-busy', 'true');
+    const report = beginActionFeedback(pageActionNotice);
+    const url = new URL(window.location.href);
+    url.searchParams.set('action', 'flight-info');
+    url.searchParams.set('aircraft', button.dataset.flightInfo);
+    try {
+        const data = await jsonRequest(url);
+        if (typeof data?.flightInfo !== 'string') throw new Error('Flight info is unavailable.');
+        composerHost.innerHTML = data.flightInfo;
+        const dialog = composerHost.querySelector('dialog');
+        if (!dialog) throw new Error('Flight info is unavailable.');
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            if (dialog.dataset?.openingTelex === 'true') return;
+            const trigger = button.isConnected ? button
+                : activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(button.dataset.flightInfo)}"]`);
+            trigger?.focus({ preventScroll: true });
+        });
+        dialog.showModal();
+    } catch (error) {
+        report('error', error instanceof TypeError ? 'Could not load flight info.' : error.message);
+    } finally {
+        button.removeAttribute('aria-busy');
+        composerRequest = undefined;
+    }
+}
+
+document.addEventListener('click', async event => {
+    const flightInfoButton = event.target.closest('[data-flight-info]');
+    if (flightInfoButton) {
+        await openFlightInfo(flightInfoButton);
+        return;
+    }
+    const remove = event.target.closest('[data-delete-message]');
+    if (remove && board) {
+        await deleteMessage(remove);
+        return;
+    }
+    const resend = event.target.closest('[data-resend-id]');
+    if (resend && board) {
+        await resendTelex(resend);
+        return;
+    }
+    const readToggle = event.target.closest('[data-read-toggle]');
+    if (readToggle && board) {
+        await toggleMessageRead(readToggle);
+        return;
+    }
+    if (expandAllButton && event.target.closest('[data-expand-all]')) {
+        const expanded = expandAllButton.getAttribute('aria-expanded') !== 'true';
+        for (const button of board.querySelectorAll('[data-telex-toggle]:not([hidden])')) {
+            setPreviewExpanded(button.closest('[data-telex-message]'), expanded);
+        }
+        refreshPreviews(board);
+        return;
+    }
+    const box = event.target.closest('[data-telex-message]');
+    const toggle = box?.querySelector('[data-telex-toggle]:not([hidden])');
+    const clickedToggle = toggle?.contains(event.target);
+    const selection = toggle && !clickedToggle ? window.getSelection() : null;
+    if (selection?.type === 'Range' && selection.containsNode(box, true)) return;
+    const expanded = toggle?.getAttribute('aria-expanded') === 'true';
+    if (toggle && (clickedToggle || !expanded)) {
+        setPreviewExpanded(box, !expanded);
+        refreshPreviews(board);
+    }
+    const link = event.target.closest('[data-composer]');
+    if (!link || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    if (composerRequest) return;
+    composerRequest = link;
+    const briefing = composerHost.querySelector('dialog.flight-info[open]');
+    const report = beginActionFeedback(briefing?.querySelector('[data-action-notice]') ?? pageActionNotice);
+    link.setAttribute('aria-busy', 'true');
+    const url = new URL(link.href);
+    if (board) {
+        const view = new URL(window.location.href);
+        for (const key of ['date_from', 'date_to', 'station', 'callsign', 'type', 'order', 'message_page']) {
+            url.searchParams.delete(key);
+            if (view.searchParams.has(key)) url.searchParams.set(key, view.searchParams.get(key));
+        }
+    }
+    url.searchParams.set('action', 'composer');
+    try {
+        const data = await jsonRequest(url);
+        if (!data.composer) throw new Error('This conversation is no longer available.');
+        if (briefing?.open) {
+            briefing.dataset.openingTelex = 'true';
+            briefing.close();
+        }
+        composerHost.innerHTML = data.composer;
+        const dialog = composerHost.querySelector('dialog');
+        if (briefing) {
+            dialog.addEventListener('close', () => {
+                activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(briefing.dataset.flightCallsign)}"]`)
+                    ?.focus({ preventScroll: true });
+            });
+        }
+        initComposer(dialog);
+    } catch (failure) {
+        report('error', failure.message);
+    } finally {
+        link.removeAttribute('aria-busy');
+        composerRequest = undefined;
+    }
+});
+
+async function pollMessages(refresh = false) {
+    if ((!board && !activeFlightsPanel) || updatePending || pendingReads.size > 0 || pendingResends.size > 0 || pendingDeletes.size > 0 || listingRequest || filterTimer !== undefined) return;
+    updatePending = true;
+    const revision = readRevision;
+    const view = viewRevision;
+    const url = new URL(window.location.href);
+    url.searchParams.set('action', 'message-updates');
+    url.searchParams.set('after', latestMessage);
+    if (activeFlightsPanel) url.searchParams.set('active_flights', '1');
+    if (board && (refresh || board.querySelector('[data-pending-delivery]'))) url.searchParams.set('refresh', '1');
+    try {
+        const data = await jsonRequest(url);
+        if (revision !== readRevision || view !== viewRevision || pendingReads.size > 0) return;
+        if (dataHealthWarning && typeof data.dataOutdated === 'boolean') {
+            dataHealthWarning.hidden = !data.dataOutdated;
+        }
+        const messages = board?.querySelector('[data-messages]');
+        if (activeFlightsPanel && typeof data.activeFlights === 'string' && !activeFlightsPanel.contains(document.activeElement)) {
+            activeFlightsPanel.innerHTML = data.activeFlights;
+        }
+        if (messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
+            updateMessageListing(data);
+        }
+        if (board) {
+            showUnread(data.unread);
+            if (data.notifications) notifyNewMessage(Number(data.latest), data.notifications);
+        }
+    } catch {
+        // Keep the displayed messages during a temporary outage.
+    } finally {
+        updatePending = false;
+    }
+}
+
+function updateMessageListing(data) {
+    const messages = board.querySelector('[data-messages]');
+    const expandAll = expandAllButton?.getAttribute('aria-expanded') === 'true';
+    const focusedResend = document.activeElement?.dataset.resendId;
+    messages.innerHTML = data.listing.rows;
+    for (const button of messages.querySelectorAll('[data-read-toggle]')) {
+        const id = button.dataset.readToggle;
+        if (pendingReads.has(id)) {
+            button.setAttribute('aria-disabled', 'true');
+            showMessageReadState(id, pendingReads.get(id));
+        }
+    }
+    for (const button of messages.querySelectorAll('[data-delete-message]')) {
+        button.disabled = pendingDeletes.has(button.dataset.deleteMessage);
+    }
+    for (const button of messages.querySelectorAll('[data-resend-id]')) {
+        const id = button.dataset.resendId;
+        setResendPending(button, pendingResends.has(id));
+        if (id === focusedResend) button.focus({ preventScroll: true });
+    }
+    board.querySelector('[data-pagination]').innerHTML = data.listing.pagination;
+    latestMessage = Number(data.latestMessage);
+    refreshPreviews(messages, expandAll);
+}
+
+function initMessageFilters(form) {
+    const heading = form.querySelector('[data-time-heading]');
+    const sortButtons = form.querySelectorAll('[data-sort-order]');
+    const clearButtons = form.querySelectorAll('[data-clear-filter]');
+    let cancelFeedback;
+    const filterToggle = board.querySelector('[data-message-filter-toggle]');
+    if (filterToggle) {
+        filterToggle.hidden = false;
+        filterToggle.addEventListener('click', () => {
+            const expanded = filterToggle.getAttribute('aria-expanded') === 'true';
+            filterToggle.setAttribute('aria-expanded', String(!expanded));
+            filterToggle.textContent = expanded ? 'Show filters' : 'Hide filters';
+        });
+    }
+
+    function syncClearButtons() {
+        for (const button of clearButtons) {
+            button.hidden = form.elements.namedItem(button.dataset.clearFilter).value === '';
+        }
+    }
+
+    function showSortOrder(order) {
+        heading.setAttribute('aria-sort', order === 'asc' ? 'ascending' : 'descending');
+        for (const button of sortButtons) {
+            button.setAttribute('aria-pressed', String(button.dataset.sortOrder === order));
+        }
+    }
+
+    function cancelListing() {
+        viewRevision++;
+        clearTimeout(filterTimer);
+        filterTimer = undefined;
+        listingRequest?.abort();
+        listingRequest = undefined;
+        cancelFeedback?.();
+        cancelFeedback = undefined;
+    }
+
+    async function loadListing(destination, mode, scrollToMessages = false) {
+        cancelListing();
+        const request = new AbortController();
+        listingRequest = request;
+        const endpoint = new URL(destination);
+        endpoint.searchParams.set('action', 'message-updates');
+        endpoint.searchParams.set('refresh', '1');
+        form.setAttribute('aria-busy', 'true');
+        const report = beginActionFeedback(pageActionNotice, 'Updating messages…');
+        cancelFeedback = () => report('');
+        try {
+            const data = await jsonRequest(endpoint, { signal: request.signal });
+            if (listingRequest !== request) return;
+            if (!data.listing) throw new Error('Could not refresh the message list.');
+            updateMessageListing(data);
+            showSortOrder(destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc');
+            showUnread(data.unread);
+            if (data.notifications) notifyNewMessage(Number(data.latest), data.notifications);
+            if (mode === 'push') {
+                window.history.pushState(null, '', destination);
+            }
+            if (scrollToMessages) {
+                board.querySelector('h2').focus({ preventScroll: true });
+                board.scrollIntoView({ block: 'start' });
+            }
+            if (mode === 'replace') window.history.replaceState(null, '', destination);
+            report('');
+        } catch (error) {
+            if (listingRequest !== request) return;
+            report('error', error.name === 'TypeError' ? 'Could not refresh the message list.' : error.message);
+        } finally {
+            if (listingRequest === request) {
+                listingRequest = undefined;
+                cancelFeedback = undefined;
+                form.removeAttribute('aria-busy');
+            }
+        }
+    }
+
+    function applyFilters() {
+        clearTimeout(filterTimer);
+        filterTimer = undefined;
+        const url = new URL(form.action);
+        for (const [name, value] of new FormData(form)) {
+            if (name === 'message') {
+                const term = value.trim();
+                if (Array.from(term).length >= 3) url.searchParams.set(name, term);
+                continue;
+            }
+            if (value !== '' && !(name === 'order' && value === 'desc')) url.searchParams.set(name, value);
+        }
+        url.hash = window.location.hash;
+        if (url.href === window.location.href && !listingRequest) {
+            form.removeAttribute('aria-busy');
+            return;
+        }
+        loadListing(url, 'replace');
+    }
+
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        applyFilters();
+    });
+    form.addEventListener('input', event => {
+        syncClearButtons();
+        if (!['callsign', 'message'].includes(event.target.name)) return;
+        cancelListing();
+        filterTimer = setTimeout(applyFilters, 180);
+    });
+    form.addEventListener('change', event => {
+        syncClearButtons();
+        if (!['callsign', 'message'].includes(event.target.name)) applyFilters();
+    });
+    form.addEventListener('click', event => {
+        const button = event.target.closest('[data-clear-filter]');
+        if (!button) return;
+        const input = form.elements.namedItem(button.dataset.clearFilter);
+        input.value = '';
+        input.focus({ preventScroll: true });
+        syncClearButtons();
+        cancelListing();
+        applyFilters();
+    });
+    for (const button of sortButtons) {
+        button.addEventListener('click', () => {
+            form.elements.order.value = button.dataset.sortOrder;
+            applyFilters();
+        });
+    }
+    board.addEventListener('change', async event => {
+        const select = event.target.closest('[data-page-url]');
+        if (!select) return;
+        const url = pageDestination(select);
+        select.disabled = true;
+        try {
+            await loadListing(url, 'push', true);
+        } finally {
+            select.disabled = false;
+        }
+    });
+    board.addEventListener('click', event => {
+        const link = event.target.closest('[data-clear-filters]');
+        if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        for (const element of form.elements) {
+            if (element.name) element.value = element.name === 'order' ? 'desc' : '';
+        }
+        syncClearButtons();
+        loadListing(new URL(link.href), 'push');
+    });
+    window.addEventListener('popstate', () => {
+        const url = new URL(window.location.href);
+        for (const element of form.elements) {
+            if (!element.name) continue;
+            const value = url.searchParams.get(element.name) ?? (element.name === 'order' ? 'desc' : '');
+            element.value = element.type === 'datetime-local' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+                ? value + (element.name === 'date_from' ? 'T00:00' : 'T23:59') : value;
+        }
+        syncClearButtons();
+        loadListing(url);
+    });
+    syncClearButtons();
+}
+
+const templateEditor = document.querySelector('[data-template-editor]');
+if (templateEditor) initTemplateEditor(templateEditor);
+const permissionButton = document.querySelector('[data-notification-permission]');
+if (permissionButton) initNotificationSettings(permissionButton);
+const initialComposer = composerHost?.querySelector('dialog');
+if (pageActionNotice?.dataset.initialSuccess) {
+    showActionToast(pageActionNotice, 'success', pageActionNotice.dataset.initialSuccess);
+}
+if (initialComposer) initComposer(initialComposer);
+refreshPreviews(document);
+window.addEventListener('resize', () => refreshPreviews(document));
+if (board) {
+    initMessageFilters(board.querySelector('[data-message-filters]'));
+    showUnread(Number(board.dataset.unread));
+}
+if (board || activeFlightsPanel) {
+    setInterval(pollMessages, Number(board?.dataset.refreshSeconds ?? activeFlightsPanel?.dataset?.refreshSeconds) * 1000 || 60000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) pollMessages();
+    });
+}

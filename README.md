@@ -1,0 +1,210 @@
+# ACARS & OPS
+
+ACARS & OPS is a dispatch application for virtual airlines using vAMSYS. The OPS web app uses vAMSYS for dispatcher sign-in and airline data. It sends and receives TELEX through Hoppie's ACARS network. A PHP worker handles pilot commands and automatic notifications. A standalone Hoppie worker can also run without the OPS web app.
+
+## Contents
+
+- [Setup](#setup)
+- [Integrations](#integrations)
+- [OPS web app](#ops-web-app)
+- [Website widgets](#website-widgets)
+- [Deploy an update](#deploy-an-update)
+- [Configuration reference](#configuration-reference)
+- [Diagnostics and tests](#diagnostics-and-tests)
+- [License](#license)
+
+## Setup
+
+1. Install PHP 8.2 or newer with `curl` and `sqlite3`. Serve `httpdocs/` as the HTTPS document root and give PHP and cron access to the private runtime directories.
+2. Copy `.env.example` to `.env`. Set `CALLSIGN_PREFIXES` and configure [OPS sign-in](#ops-web-app). For TELEX, set `HOPPIE_LOGON_VATSIM`, `HOPPIE_LOGON_IVAO`, or both. Leave `CALLSIGN_STATION_ROUTES` empty to use a station such as `DLHOPS` for `DLH` callsigns.
+3. Run `php cli.php check` to validate configuration and initialize SQLite. Schedule `cron.php` using the [worker setup](#schedule-the-worker).
+4. Keep the supplied `.maintenance` marker in the project root and set `MAINTENANCE=0` when ready. The next scheduled run checks the deployment and clears the marker on success. Then verify OPS sign-in.
+
+### Schedule the worker
+
+Create one scheduled task that runs `cron.php` every minute with PHP 8.2 or newer and no arguments. Use the script in the project root, outside `httpdocs/`. With one Hoppie route configured, polling starts after a random delay of 0–15 seconds. With both routes configured, VATSIM starts after 0–10 seconds and IVAO is scheduled 3–5 seconds after the last VATSIM station poll starts. If processing VATSIM already took that long, IVAO starts without an additional wait. [Hoppie polling guidance](https://www.hoppie.nl/acars/system/tech.html)
+
+In **Plesk → Scheduled Tasks**, select **Run a PHP script**, enter the path to `cron.php` as shown by your hosting panel, and set the schedule to every minute (`* * * * *`). Select a supported PHP version if prompted. [Plesk scheduled tasks](https://docs.plesk.com/en/administrator-documentation/website-management/customer-account-administration/scheduling-tasks/)
+
+For a host managed through a crontab, use the appropriate PHP binary and script paths.
+
+```cron
+* * * * * /usr/bin/php /opt/va-acars/cron.php
+```
+
+### Getting credentials
+
+- **Hoppie.** Request a separate logon code for each subnetwork you want to use. Check the network affiliation in your Hoppie account. [Hoppie registration](https://www.hoppie.nl/acars/system/register.html) · [Hoppie ACARS FAQ](https://www.hoppie.nl/acars/system/faq.html)
+- **vAMSYS Operations API.** In **Orwell → Settings → API → API v3**, create a **Client Credentials** client with `ops:read`. Set `VAMSYS_CLIENT_ID`, `VAMSYS_CLIENT_SECRET` and `VAMSYS_SCOPE="ops:read"` for OPS, Arrival Info or public events. [vAMSYS API setup](https://vamsys.co.uk/docs/orwell/api)
+- **SayIntentions.AI.** Set `SAYINTENTIONS_ENABLED=1` and `SAYINTENTIONS_API_KEY` to include its live flights. Manual `say-send` also uses `SAYINTENTIONS_DEVELOPER_KEY`. [Active Flights API](https://kb.sayintentions.ai/article/active-flights-api) · [SAPI authentication](https://p2.sayintentions.ai/p2/docs/#authentication)
+
+## Integrations
+
+- **Hoppie** handles TELEX delivery, inbox polling and reachability checks. Each configured logon enables its own route. The dispatcher station and the pilot's ACARS client must use the same Hoppie subnetwork. Both routes use the airline's prefix and station mapping. Leave both logons empty to run OPS with TELEX disabled. [Hoppie ACARS FAQ](https://www.hoppie.nl/acars/system/faq.html)
+- **vAMSYS** provides OPS sign-in, airline flight data, fleet eligibility and the events feed. [vAMSYS API setup](https://vamsys.co.uk/docs/orwell/api)
+- **VATSIM and vIFF** work without separate credentials. Set `VATSIM_ENABLED=0` to stop VATSIM tracking, UKCP stand lookups and vIFF departure lookups. METAR requests then use the Aviation Weather Center. A vIFF API key is optional. [VATSIM Data API](https://vatsim.dev/api/data-api/vatsim-data-api/) · [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation) · [Aviation Weather Center Data API](https://aviationweather.gov/data/api/)
+- **IVAO** is off by default. Set `IVAO_ENABLED=1` to include matching flights in Active Flights, FLT INFO, the live-flights widget and `FRIENDS` replies. Pilots can send `IVAO` for the IVAO company flight list when the command is enabled in OPS. Its public feed needs no key. TELEX still uses the configured Hoppie subnetwork. [IVAO Tracker API](https://api.ivao.aero/docs?api=tracker)
+- **SayIntentions.AI** currently adds live flights when configured. TELEX from the OPS web app via SayIntentions is planned. [SayIntentions Active Flights API](https://kb.sayintentions.ai/article/active-flights-api)
+
+The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES`. OPS associates IVAO flights with vAMSYS bookings when the selected network and both airports agree. Flights sharing a callsign can appear separately when OPS cannot make that match.
+
+## OPS web app
+
+1. Create a separate **Authorization Code + PKCE** client in Orwell. Register the exact public OPS URL as the callback, supply a public privacy policy URL, and ask the VA owner to **Attest & Activate**. [vAMSYS API setup](https://vamsys.co.uk/docs/orwell/api)
+2. Set `OPS_REDIRECT_URI`, `VAMSYS_PILOT_CLIENT_ID` and `VAMSYS_PILOT_SCOPE="identity:basic pilot:read"`. Configure the Operations API client for the same airline. [Pilot API](https://vamsys.io/docs/pilot)
+3. Add at least one approved pilot to `OPS_ADMINS` or `OPS_DISPATCHERS` and set `OPS_ENABLED=1`. Run `php cli.php check` before signing in.
+
+**Active Flights** combines vAMSYS and Hoppie with enabled VATSIM, IVAO and SayIntentions feeds. Use **FLT INFO** for route, timings and telemetry, including estimated route progress when position or distance data is available. **Messages** shows TELEX history and lets you reply or resend through Hoppie. **Settings** controls alerts, pilot requests, automatic notifications, fleet eligibility and templates.
+
+![Example Air OPS dashboard showing active flights and the TELEX message log](docs/images/ops-dashboard.png)
+
+<details>
+<summary>View personal and admin settings</summary>
+
+![Example Air OPS settings showing personal preferences, TELEX templates, pilot requests and automatic TELEX options](docs/images/ops-settings.png)
+
+</details>
+
+The screenshots use fictional Example Air flights, messages and settings.
+
+An OPS session starts with 24 hours. Active use keeps at least 12 hours on the session. Background dashboard refreshes leave the deadline alone. Sign out to end the session immediately.
+
+At the departure stand, pilots connect with their flight callsign and send `LOGON` or `START` by TELEX to their ground station. Send `HELP` for enabled commands. Eligible flights can receive automatic Departure Info when they connect to Hoppie while still parked at their departure airport. Automatic Departure Info expires when pushback or movement begins. vIFF slot updates can still be sent during taxi when relevant values change. Arrival Info can include UKCP stands. [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation) · [VATSIM UK stand guide](https://www.vatsim.uk/pilots/stand-guide)
+
+In **Pilot requests**, the VATSIM and IVAO controls require their respective feeds to be enabled in `.env`. An enabled feed makes its command available by default. A choice saved in OPS is retained when the feed is turned off and on again. `FRIENDS` includes VATSIM and IVAO data only when their feed and command are enabled.
+
+## Website widgets
+
+<img src="docs/images/website-widgets.png" alt="Example Air live flights and events widgets at mobile width with fictional data" width="390">
+
+*Live flights and events widgets at mobile width with example airline styling.*
+
+Enable each widget in the OPS installation’s `.env`. Both default to disabled. The enabled data is public. In the examples, replace `ops.example.com` with your OPS hostname.
+
+| Widget | Enable with | JSON endpoint |
+| --- | --- | --- |
+| Live flights | `OPS_PUBLIC_FLIGHTS=1` | `/api.php?resource=flights` |
+| Events | `OPS_PUBLIC_EVENTS=1` | `/api.php?resource=events` |
+
+```html
+<div id="va-ops-flights"></div>
+<script src="https://ops.example.com/widgets/flights.js" defer></script>
+
+<div id="va-ops-events"></div>
+<script src="https://ops.example.com/widgets/events.js" defer></script>
+```
+
+The flight widget fetches data on load, every 60 seconds while visible, and when its tab becomes visible again. It shows ETD and ETA, then ATD and ATA as they become available. A delay is shown in minutes when a vAMSYS scheduled time is available for comparison. Callsigns link to VATSIM Radar or IVAO WebEye for live network flights, with vAMSYS as a fallback. Airports link to VATSIM Radar.
+
+Events list visible upcoming and ongoing vAMSYS activities and link to Phoenix. Cron refreshes `db/events.json` at most every 15 minutes. A failed refresh keeps the last successful list. Website requests read the local snapshots.
+
+Use your site’s stylesheet. These examples can be used independently and keep the main columns visible on mobile.
+
+### Live flights CSS
+
+```css
+.va-ops-flights-results { overflow-x: auto; }
+.va-ops-flights-table { width: 100%; border-collapse: collapse; }
+.va-ops-flights-table th, .va-ops-flights-table td { padding: .4em .5em; text-align: start; }
+.va-ops-flight-route { white-space: nowrap; }
+.va-ops-flight-time { white-space: nowrap; }
+.va-ops-flight-delay { color: var(--widget-delay-color, #b45b00); }
+
+@media (max-width: 600px) {
+    .va-ops-flight-time, .va-ops-flight-phase { display: none; }
+    .va-ops-flights-table thead .va-ops-flight-aircraft span { display: none; }
+    .va-ops-flights-table thead .va-ops-flight-aircraft::after { content: "A/C"; }
+}
+```
+
+### Events CSS
+
+Start and End take up only the space needed for their contents. The event name uses the remaining width. On mobile, the table shows the name and start date.
+
+```css
+#va-ops-events { overflow-x: auto; }
+.va-ops-events-table { width: 100%; table-layout: auto; border-collapse: collapse; }
+.va-ops-events-table th, .va-ops-events-table td {
+    box-sizing: border-box;
+    padding: .4em .5em;
+    text-align: start;
+    vertical-align: top;
+}
+.va-ops-event-title { overflow-wrap: anywhere; }
+.va-ops-event-type { display: block; font-weight: normal; }
+.va-ops-event-start, .va-ops-event-end { width: 1%; white-space: nowrap; }
+
+@media (max-width: 600px) {
+    .va-ops-event-end, .va-ops-event-clock { display: none; }
+}
+```
+
+If your website uses a Content Security Policy, allow the OPS origin in its `script-src` and `connect-src`. Custom clients can read the JSON directly. The public API accepts GET and HEAD and serves only the enabled local snapshots. It does not expose pilot account details or TELEX and makes no upstream requests. HTTP 404 indicates an unknown or disabled feed, and HTTP 503 indicates unavailable data. For high-traffic sites, cache the API at the reverse proxy or CDN and apply a request limit to `/api.php` before traffic reaches PHP.
+
+## Deploy an update
+
+1. Create `.maintenance` on the server and back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3`. Use a consistent [SQLite backup](https://www.sqlite.org/backup.html), or let in-flight requests and worker runs finish before copying the files.
+2. Download `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive.
+3. Deploy the supplied `.maintenance` marker and leave `MAINTENANCE=0`. The next cron run performs smoke checks and removes the marker on success. If it stays in place, check cron output. After it clears, verify OPS sign-in.
+
+Set `MAINTENANCE=1` to deliberately pause OPS, cron and deployment checks.
+
+Maintainers publish releases through **Actions → Publish Release**. The workflow verifies the tagged archive, attaches `va-ops.zip` and uses the matching changelog section as release notes. See [Contributing](CONTRIBUTING.md#releases) for versioning and tagging.
+
+The OPS footer and its asset URLs use the shipped `VERSION` file. If you deploy asset changes between tagged releases under the same version, use a hard reload or purge the cached assets. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.0.0`, to refresh a previously cached script.
+
+## Configuration reference
+
+| Variable | Required | Example | Purpose |
+| --- | --- | --- | --- |
+| `MAINTENANCE` | Optional | `0` | Set to `1` to pause the OPS site and worker, including automatic deployment smoke tests. |
+| `OPS_ENABLED` | For OPS | `1` | Set to `1` to enable OPS and message history. Defaults to `0`. |
+| `CALLSIGN_PREFIXES` | Yes | `"DLH"` | Comma-separated prefixes that identify company callsigns in flight feeds and dispatch. OPS ignores incoming Hoppie messages from other callsigns. |
+| `LIVE_DATA_MAX_AGE_SECONDS` | Optional | `300` | Seconds since the last successful check before a network status becomes **Unknown**. Minimum `150` to cover two worker intervals with the default jitter. Flight details are retained for twice this duration during an outage. |
+| `OPS_NAME` | Optional | `"ACARS & OPS"` | Display name for the OPS web app. |
+| `OPS_LOGO_URL` | Optional | `"https://cdn.example.com/airline-logo.png"` | Direct HTTPS URL for a horizontal header logo. |
+| `OPS_ICON_URL` | Optional | `"https://cdn.example.com/airline-icon.png"` | Direct HTTPS URL for a square favicon. |
+| `OPS_TERMS_URL` | Optional | `"#"` | Terms link. Use a public HTTP(S) URL or leave empty to hide it. |
+| `OPS_PRIVACY_URL` | Optional | `"#"` | Privacy link. Use a public HTTP(S) URL or leave empty to hide it. |
+| `OPS_IMPRINT_URL` | Optional | `"#"` | Imprint link. Use a public HTTP(S) URL or leave empty to hide it. |
+| `OPS_ADMINS` | At least one OPS list | `"DLH0001"` | Comma-separated vAMSYS usernames or numeric pilot IDs with dispatch and admin settings access. |
+| `OPS_DISPATCHERS` | At least one OPS list | `"DLH0003,DLH0017,12345"` | Comma-separated vAMSYS usernames or numeric pilot IDs with dispatch access. |
+| `OPS_PUBLIC_FLIGHTS` | Optional | `0` | Set to `1` to publish company live flights for public website widgets. Requires a configured OPS installation and a running worker. |
+| `OPS_PUBLIC_EVENTS` | Optional | `0` | Set to `1` to publish visible vAMSYS activities for public website widgets. Requires a vAMSYS Operations API client with read access and a running worker. |
+| `VATSIM_ENABLED` | Optional | `1` | Set to `0` to disable the VATSIM live feed, UKCP stands and vIFF lookups. Defaults to `1`. |
+| `VIFF_API_KEY` | Optional | `""` | If supplied, OPS includes this key when reading vIFF departure data. An empty value uses the public callsign lookup. |
+| `IVAO_ENABLED` | Optional | `0` | Set to `1` to read the public IVAO live flight feed. Defaults to `0`. |
+| `SAYINTENTIONS_ENABLED` | Optional | `0` | Set to `1` to enable live tracking with a configured API key. Defaults to `0`. |
+| `SAYINTENTIONS_API_KEY` | For the flight feed or `say-send` | `"<pilot API key>"` | Authenticates tracker requests. For `say-send`, it identifies the account that receives the TELEX. |
+| `SAYINTENTIONS_DEVELOPER_KEY` | For `say-send` | `"<developer key>"` | SAPI developer credential for the manual CLI send command. |
+| `SAYINTENTIONS_TELEX_PILOTS` | Reserved | `""` | Leave empty. SayIntentions TELEX delivery from OPS is disabled. |
+| `HOPPIE_LOGON_VATSIM` | Optional | `"<VATSIM logon code>"` | Enables Hoppie TELEX on VATSIM. New Hoppie logons use VATSIM by default. [Hoppie registration](https://www.hoppie.nl/acars/system/register.html) |
+| `HOPPIE_LOGON_IVAO` | Optional | `"<IVAO logon code>"` | Enables Hoppie TELEX on IVAO. Set the code's **Network Affiliation** to **IVAO** in [My ACARS Account](https://www.hoppie.nl/acars/system/account.html) before using it. |
+| `CALLSIGN_STATION_ROUTES` | Optional | `""` | Override the ACARS ground station used for both sending and receiving. Use `PREFIX=STATION` and separate multiple overrides with commas. By default, the station name is the prefix followed by `OPS`. |
+| `VAMSYS_CLIENT_ID` | For Arrival Info or OPS | `"123"` | vAMSYS Operations API client ID. |
+| `VAMSYS_CLIENT_SECRET` | For Arrival Info or OPS | `"<Operations client secret>"` | Secret for the Operations API client. |
+| `VAMSYS_SCOPE` | Optional | `"ops:read"` | Space-separated scopes requested for the Operations client. Leave empty to omit the scope parameter. |
+| `OPS_REDIRECT_URI` | For OPS | `"https://ops.example.com/"` | Exact HTTPS callback URL registered with the Pilot API client. |
+| `VAMSYS_PILOT_CLIENT_ID` | For OPS | `"456"` | Client ID for browser sign-in with vAMSYS. Create a separate Pilot API client in Orwell. |
+| `VAMSYS_PILOT_SCOPE` | For OPS | `"identity:basic pilot:read"` | Space-separated permissions requested at sign-in. These two scopes cover the current OPS login. |
+| `ARRIVAL_MIN_ALTITUDE_FT` | Optional | `10000` | Initially trigger Arrival Info above this altitude in feet. Defaults to 10,000. |
+| `ARRIVAL_MAX_DISTANCE_NM` | Optional | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles. Defaults to 150. |
+| `ARRIVAL_ETA_BUFFER_MIN` | Optional | `8` | Minutes added to the estimated arrival time. Defaults to 8. |
+
+## Diagnostics and tests
+
+| Command | Purpose |
+| --- | --- |
+| `php cli.php check` | Validate local configuration and initialize SQLite offline. |
+| `php cli.php smoke` | Run regression tests and check configured live providers without sending TELEX or polling the inbox. |
+| `php cli.php help` | List commands for manual TELEX and resolving uncertain Arrival Info deliveries. |
+
+Run `php tests/regression.php` and `node --test tests/ops-actions.test.js` for offline regression coverage. GitHub Actions also checks syntax and the example configuration on PHP 8.2 and 8.5.
+
+Cron reports `OUTAGE` when a feed fails, `OUTAGE ONGOING` at most hourly during continued failures, and `RECOVERED` when it returns. If the dashboard shows **Unknown**, check cron output and `LIVE_DATA_MAX_AGE_SECONDS`. The cache database and events snapshot can be rebuilt. Preserve the settings, ACARS and worker databases when diagnosing an issue.
+
+Hoppie HTTP 429 pauses both Hoppie routes for the worker and OPS. The pause honors `Retry-After` when supplied and otherwise increases on repeated throttling. Other flight feeds continue during the pause.
+
+## License
+
+ACARS & OPS is available for non-commercial use under its [license](LICENSE.md), which permits genuine virtual airline cost-sharing and requires the linked credit in the OPS footer. See the [contribution guide](CONTRIBUTING.md) to submit changes.

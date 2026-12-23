@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use Closure;
+
+/** Recheck reachability. DEPINFO eligibility is checked by the departure worker. */
+function retryAutomaticTelex(
+    OpsLog $log,
+    Hoppie $hoppie,
+    array $message,
+    Closure $report,
+    bool $isReply = false,
+    ?Closure $refreshBody = null,
+): string {
+    if (($message['network'] ?? Hoppie::VATSIM) !== $hoppie->network()) {
+        return 'pending';
+    }
+    $id = (int) $message['id'];
+    $now = time();
+    if (empty($message['waits_at_gate']) && $message['stamp'] + OpsLog::AUTOMATIC_WAIT_SECONDS <= $now) {
+        $log->expireAutomatic($now);
+        return 'rejected';
+    }
+    $station = $message['station'];
+    $aircraft = $message['aircraft'];
+    try {
+        $reason = $hoppie->unavailableReason($station, $aircraft, receivedFromRecipient: $isReply);
+    } catch (ApiFailure $error) {
+        $report($error->getMessage(), $error);
+        $reason = $error->getMessage();
+    }
+    if ($reason !== null) {
+        $log->setStatus($id, 'pending', $reason);
+        return 'pending';
+    }
+    $body = $refreshBody === null ? $message['body'] : $refreshBody();
+    if ($body !== $message['body']) {
+        $log->refreshPendingBody($id, $body);
+    }
+    // A worker interruption after handing off to Hoppie must never repeat an unconfirmed send.
+    $log->setStatus($id, 'unknown', 'No acknowledgement was recorded.');
+    try {
+        $sent = $hoppie->send($station, $aircraft, $body, automatic: true);
+    } catch (ApiFailure $error) {
+        $log->setStatus($id, 'unknown', $error->getMessage());
+        $report($error->getMessage(), $error);
+        return 'unknown';
+    }
+    $status = $sent ? 'sent' : ($hoppie->wasBlockedBeforeSend() ? 'pending' : 'rejected');
+    $log->setStatus($id, $status, $hoppie->rejection());
+    return $status;
+}
