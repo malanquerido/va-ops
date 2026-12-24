@@ -67,9 +67,9 @@ function messageTimeBound(string $value, bool $isEnd): ?int
     return $date->getTimestamp() + ($isEnd ? 60 : 0);
 }
 
-function messagePageNumber(): int
+function opsPageNumber(string $name): int
 {
-    return (int) (filter_var(field($_GET, 'message_page'), FILTER_VALIDATE_INT, [
+    return (int) (filter_var(field($_GET, $name), FILTER_VALIDATE_INT, [
         'options' => ['min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, 50)],
     ]) ?: 1);
 }
@@ -89,12 +89,12 @@ function messagePage(OpsLog $log, array $filters, array $actor, array $routes, i
     unset($query['message_page']);
     ob_start();
     if ($total > 0) {
-        $url = '?' . http_build_query($query) . '#messages-dashboard';
-        echo '<form method="get" action="?#messages-dashboard" class="message-pages" aria-label="Message pages">';
+        $url = './acars?' . http_build_query($query) . '#messages-dashboard';
+        echo '<form method="get" action="./acars#messages-dashboard" class="message-pages" aria-label="Message pages">';
         foreach ($query as $name => $value) {
             echo '<input type="hidden" name="', escape($name), '" value="', escape($value), '">';
         }
-        renderPageSelect($page, $lastPage, 'message_page', $url, 'Message page');
+        renderPageSelect($page, $lastPage, 'message_page', $url, 'Message page', showSinglePageSelect: true);
         if ($lastPage > 1) {
             echo '<noscript><button type="submit">Go</button></noscript>';
         }
@@ -103,14 +103,21 @@ function messagePage(OpsLog $log, array $filters, array $actor, array $routes, i
     return ['rows' => $messages, 'pagination' => ob_get_clean()];
 }
 
-function renderPageSelect(int $page, int $lastPage, string $parameter, string $url, string $label): void
-{
-    if ($lastPage === 1) {
+function renderPageSelect(
+    int $page,
+    int $lastPage,
+    string $parameter,
+    string $url,
+    string $label,
+    bool $showSinglePageSelect = false,
+): void {
+    if ($lastPage === 1 && !$showSinglePageSelect) {
         echo '<span>Page 1 of 1</span>';
         return;
     }
     echo '<label class="message-page-select">Page <select name="', escape($parameter), '" data-page-url="', escape($url),
-        '" data-current-page="', $page, '" aria-label="', escape($label . ' (' . $page . ' of ' . $lastPage . ')'), '">';
+        '" data-current-page="', $page, '" aria-label="', escape($label . ' (' . $page . ' of ' . $lastPage . ')'), '"',
+        $lastPage === 1 ? ' disabled' : '', '>';
     for ($number = 1; $number <= $lastPage; $number++) {
         echo '<option value="', $number, '"', $number === $page ? ' selected' : '', '>', $number, '</option>';
     }
@@ -132,7 +139,7 @@ function conversationTarget(OpsLog $log, array $routes, ?array $flights, int $me
     return $station === null ? null : ['station' => $station, 'aircraft' => $aircraft] + array_intersect_key($target ?? [], ['network' => true]);
 }
 
-function renderDashboard(
+function renderOpsPage(
     OpsLog $log,
     string $csrf,
     string $home,
@@ -146,38 +153,56 @@ function renderDashboard(
     Config $config,
     bool $dataOutdated,
     bool $showTelex,
+    bool $acarsView,
 ): never {
     beginPage();
-    $stations = array_values(array_unique($routes));
-    navigation($home, $csrf, $actor, $dataOutdated, 'Dashboard', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '');
-    echo '<div id="active-flights" data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '">',
-        activeFlightsPanel($flights, $routes, $hoppie, $config, $showTelex), '</div>';
-    if (!$showTelex) {
-        echo '<div id="composer-host"></div>';
-        endPage('ops-disabled.js', 'ops-feedback.js', 'ops-telex.js', 'ops.js');
+    navigation($home, $csrf, $actor, $dataOutdated, $acarsView ? 'ACARS' : 'Flights', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '');
+    $unread = $showTelex ? $log->unread($actor['id']) : ['count' => 0, 'latest' => 0];
+    if (!$acarsView) {
+        echo '<div id="active-flights" data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '"',
+            $showTelex ? ' data-acars-alerts data-alerts="' . (int) $preferences['alerts'] . '" data-latest="' . $unread['latest']
+                . '" data-unread="' . $unread['count'] . '"' : '', '>',
+            activeFlightsPanel($flights, $routes, $hoppie, $config, $showTelex, $preferences['page_size']), '</div>';
+    } elseif ($showTelex) {
+        renderAcarsTable($log, $csrf, $actor, $flights, $routes, $filters, $preferences, $hoppie, $unread);
+    } else {
+        echo '<section><h2>ACARS</h2><p>ACARS is unavailable while VATSIM and IVAO are disabled.</p></section>';
     }
-    $unread = $log->unread($actor['id']);
+    echo '<div id="composer-host">', $composer, '</div>';
+    endPage('ops-disabled.js', 'ops-feedback.js', 'ops-telex.js', 'ops.js');
+}
+
+function renderAcarsTable(
+    OpsLog $log,
+    string $csrf,
+    array $actor,
+    ?array $flights,
+    array $routes,
+    array $filters,
+    array $preferences,
+    array $hoppie,
+    array $unread,
+): void {
+    $stations = array_values(array_unique($routes));
     echo '<section id="messages-dashboard" data-csrf="', escape($csrf), '" data-alerts="',
         (int) $preferences['alerts'], '" data-latest="', $unread['latest'], '" data-unread="', $unread['count'],
         '" data-latest-message="', $log->latestMessageId(),
         '" data-refresh-seconds="', $preferences['refresh_seconds'],
-        '"><h2 tabindex="-1">Messages</h2>',
+        '"><h2 tabindex="-1">ACARS</h2>',
         '<p data-message-notice class="action-status" role="status"></p>',
         '<button type="button" class="message-filter-toggle" data-message-filter-toggle',
         ' aria-expanded="false" aria-controls="message-filter-row" hidden>Show filters</button>';
-    $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], messagePageNumber(), $flights, array_keys($hoppie));
+    $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], opsPageNumber('message_page'), $flights, array_keys($hoppie));
     $order = ($filters['order'] ?? '') === 'asc' ? 'asc' : 'desc';
     $sort = ($filters['sort'] ?? '') === 'callsign' ? 'callsign' : 'time';
-    echo '<form method="get" data-message-filters action="', escape($home), '">',
+    echo '<form method="get" data-message-filters action="./acars">',
         '<input type="hidden" name="order" value="', $order, '">',
         '<input type="hidden" name="message_sort" value="', $sort, '">',
         '<div class="table-wrap"><table class="responsive-table messages" role="table"><thead>';
-    renderMessageFilters($home, $stations, $log->types());
+    renderMessageFilters($stations, $log->types());
     renderMessageHeadings(true, $order, $sort);
     echo '</thead><tbody id="message-rows" data-messages>', $listing['rows'], '</tbody></table></div></form>',
-        '<div data-pagination>', $listing['pagination'], '</div>',
-        '</section><div id="composer-host">', $composer, '</div>';
-    endPage('ops-disabled.js', 'ops-feedback.js', 'ops-telex.js', 'ops.js');
+        '<div data-pagination>', $listing['pagination'], '</div></section>';
 }
 
 function opsDataOutdated(?array $snapshot, array $hoppie): bool
@@ -234,8 +259,9 @@ function hoppiePresence(array $clients, string $station, string $callsign, ?stri
 
 function composerLink(array $target, string $label): void
 {
-    $query = http_build_query([...messageFilterQuery(), ...$target]);
-    echo '<a data-composer class="button" href="?', escape($query), '">', escape($label), '</a>';
+    $reply = isset($target['reply']);
+    $query = http_build_query([...($reply ? messageFilterQuery() : flightListQuery()), ...$target]);
+    echo '<a data-composer class="button" href="', $reply ? './acars?' : './flights?', escape($query), '">', escape($label), '</a>';
 }
 
 function opsSayRecipient(Config $config, array $flight): ?array
@@ -373,7 +399,7 @@ function activeFlightAircraft(array $flight): ?string
 
 function activeFlightSortColumns(): array
 {
-    return ['callsign' => 'Callsign', 'pilot' => 'Pilot', 'origin' => 'Origin', 'destination' => 'Dest.', 'status' => 'Status'];
+    return ['callsign' => 'Callsign', 'pilot' => 'Pilot', 'origin' => 'Origin', 'status' => 'Status'];
 }
 
 function activeFlightSort(): array
@@ -381,6 +407,17 @@ function activeFlightSort(): array
     $column = field($_GET, 'flight_sort');
     return [isset(activeFlightSortColumns()[$column]) ? $column : 'status',
         field($_GET, 'flight_order') === 'desc' ? 'desc' : 'asc'];
+}
+
+function flightListQuery(): array
+{
+    [$sort, $order] = activeFlightSort();
+    $page = opsPageNumber('flight_page');
+    return array_filter([
+        'flight_sort' => $sort === 'status' && $order === 'asc' ? null : $sort,
+        'flight_order' => $order === 'asc' ? null : $order,
+        'flight_page' => $page > 1 ? $page : null,
+    ], static fn (mixed $value): bool => $value !== null);
 }
 
 function activeFlightRows(array $snapshot, string $column, string $order): array
@@ -429,7 +466,7 @@ function renderActiveFlightSortLink(string $field, string $label, string $column
     $selected = $field === $column;
     $next = $selected && $order === 'asc' ? 'desc' : 'asc';
     $direction = $next === 'asc' ? 'ascending' : 'descending';
-    $url = '?' . http_build_query([...$query, 'flight_sort' => $field, 'flight_order' => $next]) . '#active-flights';
+    $url = './flights?' . http_build_query([...$query, 'flight_sort' => $field, 'flight_order' => $next]) . '#active-flights';
     echo '<a class="message-header-icon flight-sort-icon" href="', escape($url), '" data-flight-sort-link="', escape($field),
         '" data-sort-direction="', $selected ? $order : '', '" aria-label="Sort flights by ', escape($label), ', ', $direction,
         '" title="Sort by ', escape($label), ', ', $direction, '">';
@@ -441,7 +478,7 @@ function renderActiveFlightSortHeading(string $field, string $label, string $col
 {
     echo '<th scope="col"', $field === $column ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
         '><div class="message-heading-tools">', escape($label);
-    renderActiveFlightSortLink($field, $field === 'destination' ? 'Destination' : $label, $column, $order, $query);
+    renderActiveFlightSortLink($field, $label, $column, $order, $query);
     echo '</div></th>';
 }
 
@@ -450,17 +487,26 @@ function renderMobileFlightSort(string $column, string $order, array $query): vo
     echo '<div class="flight-sort-mobile" role="group" aria-label="Sort active flights">';
     foreach (activeFlightSortColumns() as $field => $label) {
         echo '<span>', escape($label);
-        renderActiveFlightSortLink($field, $field === 'destination' ? 'Destination' : $label, $column, $order, $query);
+        renderActiveFlightSortLink($field, $label, $column, $order, $query);
         echo '</span>';
     }
     echo '</div>';
 }
 
-function activeFlightsPanel(?array $snapshot, array $routes, array $hoppie, Config $config, bool $showTelex): string
+function activeFlightsPanel(
+    ?array $snapshot,
+    array $routes,
+    array $hoppie,
+    Config $config,
+    bool $showTelex,
+    int $pageSize = Settings::DEFAULT_PAGE_SIZE,
+): string
 {
+    $snapshot = ActiveFlights::forFlightList($snapshot);
     $flights = $snapshot['flights'] ?? [];
     foreach (hoppieOnline($hoppie) as $callsign => $station) {
-        if (Config::stationForCallsign((string) $callsign, $routes) === $station) {
+        if (!isset($snapshot['hidden_planless_callsigns'][$callsign])
+            && Config::stationForCallsign((string) $callsign, $routes) === $station) {
             $flights[$callsign] ??= [];
         }
     }
@@ -469,13 +515,19 @@ function activeFlightsPanel(?array $snapshot, array $routes, array $hoppie, Conf
         $snapshot['flights'] = $flights;
     }
     ob_start();
-    renderActiveFlights($snapshot, $routes, $hoppie, $config, $showTelex);
+    renderActiveFlights($snapshot, $routes, $hoppie, $config, $showTelex, $pageSize);
     return ob_get_clean();
 }
 
-function renderActiveFlights(?array $snapshot, array $routes, array $hoppie, Config $config, bool $showTelex): void
-{
-    echo '<section><h2>Active Flights</h2>';
+function renderActiveFlights(
+    ?array $snapshot,
+    array $routes,
+    array $hoppie,
+    Config $config,
+    bool $showTelex,
+    int $pageSize = Settings::DEFAULT_PAGE_SIZE,
+): void {
+    echo '<section><h2 tabindex="-1">Company flights</h2>';
     if ($snapshot === null) {
         echo '<p>No recent flight data. Check that the worker is running.</p></section>';
         return;
@@ -493,20 +545,21 @@ function renderActiveFlights(?array $snapshot, array $routes, array $hoppie, Con
         return;
     }
     [$column, $order] = activeFlightSort();
-    $query = messageFilterQuery();
-    if (messagePageNumber() > 1) {
-        $query['message_page'] = messagePageNumber();
-    }
+    $query = flightListQuery();
+    unset($query['flight_page']);
+    $lastPage = (int) ceil(count($snapshot['flights']) / $pageSize);
+    $page = min(opsPageNumber('flight_page'), $lastPage);
+    $rows = array_slice(activeFlightRows($snapshot, $column, $order), ($page - 1) * $pageSize, $pageSize);
     renderMobileFlightSort($column, $order, $query);
     echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
     foreach (activeFlightSortColumns() as $field => $label) {
         if ($field === 'status') {
-            echo '<th scope="col">A/C</th><th scope="col">Time</th>';
+            echo '<th scope="col">Dest.</th><th scope="col">A/C</th><th scope="col">Time</th>';
         }
         renderActiveFlightSortHeading($field, $label, $column, $order, $query);
     }
     echo '<th scope="col">Networks</th><th scope="col" class="flight-action">Action</th></tr></thead><tbody>';
-    foreach (activeFlightRows($snapshot, $column, $order) as $row) {
+    foreach ($rows as $row) {
         ['flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'origin' => $dep, 'destination' => $arr,
             'pilot' => $pilot, 'profile' => $profile, 'actual' => $actual, 'estimated' => $estimated, 'phaseSource' => $phaseSource,
             'timing' => $timing] = $row;
@@ -517,10 +570,13 @@ function renderActiveFlights(?array $snapshot, array $routes, array $hoppie, Con
         $blockedReason = flightTelexBlockedReason($flight);
         $presence = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
             ? null : hoppiePresence($hoppie, $station, $callsign, $only);
-        echo '<tr><th scope="row">', escape($callsign);
         $bookedCallsign = $flight['vamsys']['callsign'] ?? $callsign;
+        echo '<tr><th scope="row">';
         if ($bookedCallsign !== $callsign) {
-            echo '<div class="muted"><small>Booked as ', escape($bookedCallsign), '</small></div>';
+            echo '<span title="', escape($callsign . ' is the live callsign. ' . $bookedCallsign . ' is the callsign booked in vAMSYS.'),
+                '">', escape($callsign), ' <small class="muted flight-booked-callsign">(', escape($bookedCallsign), ')</small></span>';
+        } else {
+            echo escape($callsign);
         }
         echo '</th><td data-label="Pilot">';
         if ($profile !== null) {
@@ -564,10 +620,19 @@ function renderActiveFlights(?array $snapshot, array $routes, array $hoppie, Con
         }
         echo '</div></td></tr>';
     }
-    echo '</tbody></table></div></section>';
+    echo '</tbody></table></div><form method="get" action="./flights#active-flights" class="message-pages" aria-label="Flight pages">';
+    foreach ($query as $name => $value) {
+        echo '<input type="hidden" name="', escape($name), '" value="', escape($value), '">';
+    }
+    renderPageSelect($page, $lastPage, 'flight_page', './flights?' . http_build_query($query) . '#active-flights',
+        'Flight page', showSinglePageSelect: true);
+    if ($lastPage > 1) {
+        echo '<noscript><button type="submit">Go</button></noscript>';
+    }
+    echo '</form></section>';
 }
 
-function renderMessageFilters(string $home, array $stations, array $types): void
+function renderMessageFilters(array $stations, array $types): void
 {
     $values = messageFilterQuery();
     echo '<tr id="message-filter-row" class="message-filter-row"><td><div class="message-filter-controls">';
@@ -580,8 +645,8 @@ function renderMessageFilters(string $home, array $stations, array $types): void
     renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', ...array_combine($types, array_map('strtoupper', $types))]);
     echo '</div></td><td><div class="message-filter-controls">';
     renderMessageFilter('message', 'Search messages', $values, 'maxlength="120" placeholder="At least 3 characters" autocomplete="off"');
-    echo '</div></td><td class="message-filter-actions"><a class="filter-icon" data-clear-filters href="', escape($home),
-        '#messages-dashboard" aria-label="Clear filters" title="Clear filters">',
+    echo '</div></td><td class="message-filter-actions"><a class="filter-icon" data-clear-filters href="./acars#messages-dashboard"',
+        ' aria-label="Clear filters" title="Clear filters">',
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"',
         ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">',
         '<path d="M4 5v5h5M4.5 10a8 8 0 1 1 1 7"/></svg></a></td></tr>';
@@ -702,15 +767,31 @@ function compactTelexPreview(string $message): ?string
 
 function messageFlightTooltip(array $message, ?array $snapshot): ?string
 {
-    if (isset($snapshot['flights'][$message['aircraft']], $snapshot['flights'][$message['aircraft'] . ':ivao'])) {
-        return null;
-    }
-    $flight = $snapshot['flights'][$message['aircraft']] ?? [];
-    foreach ($flight as $source => $details) {
-        if (empty($snapshot['sources'][$source]) || ($details['since'] ?? PHP_INT_MAX) > $message['stamp']) {
-            unset($flight[$source]);
+    $callsign = $message['aircraft'];
+    $network = $message['network'] ?? null;
+    $route = in_array($network, [Hoppie::VATSIM, Hoppie::IVAO], true) ? $network : null;
+    $matches = [];
+    foreach ($snapshot['flights'] ?? [] as $key => $candidate) {
+        if (ActiveFlights::callsign($key) !== $callsign && !in_array($callsign, array_column($candidate, 'callsign'), true)) {
+            continue;
+        }
+        $candidateRoute = ActiveFlights::hoppieRoute($candidate);
+        if ($route !== null && $candidateRoute !== null && $candidateRoute !== $route) {
+            continue;
+        }
+        foreach ($candidate as $source => $details) {
+            if (empty($snapshot['sources'][$source]) || ($details['since'] ?? PHP_INT_MAX) > $message['stamp']) {
+                unset($candidate[$source]);
+            }
+        }
+        if ($candidate !== []) {
+            $matches[] = $candidate;
         }
     }
+    if (count($matches) !== 1) {
+        return null;
+    }
+    $flight = $matches[0];
     $vatsimName = trim($flight['vatsim']['name'] ?? '');
     $name = ($flight['vamsys']['name'] ?? '') ?: (preg_match('/^[0-9]+$/D', $vatsimName) ? '' : $vatsimName);
     $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
@@ -936,20 +1017,20 @@ function renderPersonalSettings(string $url, string $csrf, array $preferences): 
         $preferences['alerts'] ? ' checked' : '', '> Show unread message count in the browser tab</label>',
         '<label class="checkbox-label"><input type="checkbox" name="system_alerts" value="1"',
         $preferences['system_alerts'] ? ' checked' : '', '> Show system notifications for new messages</label>',
-        '<p class="muted">System notifications require permission on this device and an open dashboard.</p>',
+        '<p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',
         '<button type="button" data-notification-permission>Allow notifications on this device</button>',
         '<p class="action-status" data-notification-status role="status"></p></div><div class="settings-fields">',
         '<fieldset><legend>Quiet hours (local device time)</legend><div class="form-pair">',
         '<label>From<span class="temporal-field"><input type="time" name="quiet_start" value="', escape($preferences['quiet_start']), '"></span></label>',
         '<label>Until<span class="temporal-field"><input type="time" name="quiet_end" value="', escape($preferences['quiet_end']), '"></span></label>',
         '</div><p class="muted">Leave both times empty to disable quiet hours.</p></fieldset>',
-        '<div class="form-pair"><label>Messages per page<select name="page_size">';
+        '<div class="form-pair"><label>Results per page<select name="page_size">';
     $sizes = [];
     foreach (Settings::PAGE_SIZES as $size) {
-        $sizes[$size] = $size . ' messages';
+        $sizes[$size] = $size . ' results';
     }
     renderOptions($sizes, (string) $preferences['page_size']);
-    echo '</select></label><label>Dashboard refresh rate<select name="refresh_seconds">';
+    echo '</select></label><label>App refresh rate<select name="refresh_seconds">';
     $rates = [];
     foreach (Settings::REFRESH_INTERVALS as $seconds) {
         $rates[$seconds] = $seconds . ' seconds';

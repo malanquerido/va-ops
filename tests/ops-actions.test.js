@@ -882,7 +882,7 @@ test('message filters debounce callsign input and replace the listing without na
     assert.equal(callsignSort.heading['aria-sort'], 'descending');
 });
 
-test('flight sorting preserves message filters and ignores a refresh started before the sort', async () => {
+test('flight pagination and sorting share the URL and ignore a refresh started before the page change', async () => {
     const script = sharedScripts + fs.readFileSync(path.join(__dirname, '../httpdocs/ops.js'), 'utf8');
     const requests = [];
     let completeOldPoll;
@@ -896,8 +896,11 @@ test('flight sorting preserves message filters and ignores a refresh started bef
         contains: () => false,
     };
     const window = {
-        location: new URL('https://ops.example.com/?callsign=EXV&message_page=3'),
-        history: { replaceState(_state, _title, url) { window.location = new URL(url); } },
+        location: new URL('https://ops.example.com/'),
+        history: {
+            replaceState(_state, _title, url) { window.location = new URL(url); },
+            pushState(_state, _title, url) { window.location = new URL(url); },
+        },
         addEventListener() {},
     };
     const context = {
@@ -918,18 +921,20 @@ test('flight sorting preserves message filters and ignores a refresh started bef
             return Promise.resolve({ ok: true, json: async () => ({ activeFlights: 'sorted list' }) });
         },
     };
-    const actions = vm.runInNewContext(script + '\n({ applyFlightSort, pollMessages })', context);
+    const actions = vm.runInNewContext(script + '\n({ loadFlightListing, pollMessages })', context);
     const oldPoll = actions.pollMessages();
-    await actions.applyFlightSort(new URLSearchParams({ flight_sort: 'pilot', flight_order: 'desc' }), 'a');
+    await actions.loadFlightListing(new URL('?flight_sort=pilot&flight_order=desc', window.location), 'replace', 'a');
     assert.equal(requests[1].searchParams.get('action'), 'active-flights');
     assert.equal(window.location.searchParams.get('flight_sort'), 'pilot');
     assert.equal(window.location.searchParams.get('flight_order'), 'desc');
-    assert.equal(window.location.searchParams.get('callsign'), 'EXV');
-    assert.equal(window.location.searchParams.get('message_page'), '3');
+    await actions.loadFlightListing(new URL('?flight_sort=pilot&flight_order=desc&flight_page=3', window.location), 'push');
+    assert.equal(window.location.searchParams.get('flight_page'), '3');
     completeOldPoll();
     await oldPoll;
     assert.equal(panel.innerHTML, 'sorted list');
     await actions.pollMessages();
-    assert.equal(requests[2].searchParams.get('flight_sort'), 'pilot');
-    assert.equal(requests[2].searchParams.get('flight_order'), 'desc');
+    assert.equal(requests[3].searchParams.get('flight_sort'), 'pilot');
+    assert.equal(requests[3].searchParams.get('flight_order'), 'desc');
+    assert.equal(requests[3].searchParams.get('flight_page'), '3');
+    assert.equal(requests[3].searchParams.has('message_page'), false);
 });

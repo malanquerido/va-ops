@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.0.1
+
 ### New
 
 - OPS admins see an update notice for newer GitHub releases, with a manual update link and a 24-hour snooze.
@@ -12,11 +14,23 @@
 
 - Automatic Hoppie TELEX uses a confirmed live callsign only when it is reachable and the booked callsign is offline.
 - Restore a confirmed network match for the same booking and pilot within 24 hours. Each new booking needs a fresh match.
-- Sort flights in OPS and the public widget by flight status and time. OPS also supports sorting by callsign, pilot, origin and destination.
-- Use arrow controls to sort active flights and the message log. Messages can be sorted by time or callsign.
+- Sort flights in OPS and the public widget by flight status and time. OPS also supports sorting by callsign, pilot and origin.
+- Use arrow controls to sort flights and the message log. Messages can be sorted by time or callsign.
+- Give **Flights** and **ACARS** separate pages, with shared settings for results per page and refresh rate.
+- Open **Flights**, **ACARS** and **Settings** at `/flights`, `/acars` and `/settings`.
+- Keep the Flights and ACARS page selectors visible and disable them when all results fit on one page.
+- Include current **Scheduled** and **Arrived** bookings in the public flights widget.
+- Hide VATSIM and IVAO flights without a filed flight plan in OPS and the public widget.
+- Show matching ground traffic alongside scheduled vAMSYS bookings in OPS and the widget, then verify the link against live Pegasus positions.
+
+### Removed
+
+- Remove the external vAMSYS shortcut from the main navigation.
 
 ### Fixed
 
+- Keep desktop flight details, network badges and actions on one line, with a second line for a different booked callsign.
+- Show ACARS callsign details for matched booking aliases and resolve duplicate callsigns using the message network.
 - Automatic TELEX is marked **Expired** when retries end or the message no longer applies to the flight. DEPINFO expires on leaving the gate or two hours after scheduled departure. The message log explains the reason.
 
 ## v1.0.0

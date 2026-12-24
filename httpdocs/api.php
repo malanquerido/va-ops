@@ -52,12 +52,12 @@ try {
     require_once $root . '/src/Runtime.php';
     loadRuntime('public-' . $resource);
     if ($resource === 'flights') {
+        $networks = $config->flightNetworks();
         $snapshot = null;
         if ($available && $config->opsReady() && is_file($directory . '/cache.sqlite3')) {
             $board = new ActiveFlights(new Cache($directory, readOnly: true), $config->liveDataMaxAgeSeconds());
-            $snapshot = $board->snapshot();
+            $snapshot = ActiveFlights::forFlightList($board->snapshot(enabledNetworks: $networks, includeBookings: true));
         }
-        $networks = $config->flightNetworks();
         $response = PublicFlights::response($snapshot, $config->routes(), $networks['sayintentions'], $networks['ivao'], $networks['vatsim']);
         $cacheControl = 'public, max-age=15, s-maxage=30, must-revalidate';
     } else {

@@ -51,6 +51,7 @@ final class Vatsim
                         'callsign' => $pilot['callsign'] ?? '',
                         'cid' => (int) ($pilot['cid'] ?? 0),
                         'name' => is_string($pilot['name'] ?? null) ? $pilot['name'] : '',
+                        'has_flight_plan' => !empty($pilot['flight_plan']),
                         'departure' => $pilot['flight_plan']['departure'] ?? '',
                         'arrival' => $pilot['flight_plan']['arrival'] ?? '',
                         'aircraft' => ($pilot['flight_plan']['aircraft_short'] ?? '') ?: ($pilot['flight_plan']['aircraft'] ?? ''),

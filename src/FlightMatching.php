@@ -78,7 +78,7 @@ final class FlightMatching
                     }
                     continue;
                 }
-                if ($source === 'sayintentions' && $booked === ActiveFlights::callsign($key)) {
+                if ($source === 'sayintentions' && $booked === ActiveFlights::callsign($key) && !isset($bookings[$id]['scheduled_checks'][$source])) {
                     continue;
                 }
                 $track = $current[$key];
@@ -91,7 +91,9 @@ final class FlightMatching
                     && ($old['session'] ?? null) === $track['session'];
                 $first = $same ? $old['first'] : $now;
                 $firstStamp = $same ? $old['first_stamp'] : $track['stamp'];
-                $confirmed = $same && $now - $first >= self::MIN_CONFIRMATION_INTERVAL && $track['stamp'] > $firstStamp;
+                $scheduledSession = $bookings[$id]['scheduled_checks'][$source] ?? null;
+                $confirmed = ($booked === ActiveFlights::callsign($key) && $scheduledSession === $track['session'])
+                    || ($same && $now - $first >= self::MIN_CONFIRMATION_INTERVAL && $track['stamp'] > $firstStamp);
                 $matches[$source][$id] = ['key' => $key, 'booked' => $booked, 'session' => $track['session'], 'first' => $first,
                     'first_stamp' => $firstStamp, 'confirmed' => $confirmed, 'ready' => $confirmed,
                     'last_seen' => $confirmed ? min($now, $track['stamp']) : null, 'pilot_id' => $track['pilot_id'] ?? null,
@@ -105,6 +107,52 @@ final class FlightMatching
             }
         }
         return $matches;
+    }
+
+    public static function scheduledLinks(array $rows, array $tracks, array $live, array $previousLegs, int $now): array
+    {
+        $claims = array_count_values(array_column($live, 'callsign'));
+        foreach ($rows as $row) {
+            $callsign = $row['vamsys']['callsign'];
+            $claims[$callsign] = ($claims[$callsign] ?? 0) + 1;
+        }
+        $links = [];
+        foreach ($rows as $key => $row) {
+            $booking = $row['vamsys'];
+            $callsign = $booking['callsign'];
+            if ($booking['phase'] !== 'Scheduled' || $claims[$callsign] !== 1
+                || $booking['departure'] === null || $booking['arrival'] === null) {
+                continue;
+            }
+            $atc = match ($booking['network']) {
+                'VATSIM' => ['vatsim'],
+                'IVAO' => ['ivao'],
+                default => ['vatsim', 'ivao'],
+            };
+            $candidates = [];
+            foreach ([...$atc, 'sayintentions'] as $source) {
+                $networkKey = $source === 'ivao' ? $callsign . ':ivao' : $callsign;
+                $track = $tracks[$source][$networkKey] ?? null;
+                if (self::canPreviewScheduled($booking, $track, $now)
+                    && (!isset($previousLegs[$source][$callsign]) || !empty($track['at_origin']))) {
+                    $candidates[$source] = $networkKey;
+                }
+            }
+            if (isset($candidates['vatsim'], $candidates['ivao'])) {
+                unset($candidates['vatsim'], $candidates['ivao']);
+            }
+            if ($candidates !== []) {
+                $links[$key] = $candidates;
+            }
+        }
+        return $links;
+    }
+
+    public static function canPreviewScheduled(array $booking, ?array $track, int $now): bool
+    {
+        return $track !== null && $track['on_ground'] && self::fresh($track, $now)
+            && $booking['departure'] !== null && $track['departure'] === $booking['departure']
+            && $booking['arrival'] !== null && $track['arrival'] === $booking['arrival'];
     }
 
     public static function retainUnverified(array $matches, int $now): array

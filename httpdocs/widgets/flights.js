@@ -1,4 +1,4 @@
-// ACARS & OPS Flights Widget v1.0.0
+// ACARS & OPS Flights Widget v1.0.1
 (() => {
     'use strict';
 
@@ -68,7 +68,7 @@
     function renderFlights(flights) {
         const table = document.createElement('table');
         table.className = 'va-ops-flights-table';
-        table.setAttribute('aria-label', 'Live company flights');
+        table.setAttribute('aria-label', 'Company flights');
         const heading = table.createTHead().insertRow();
         for (const [label, field] of columns) {
             const cell = document.createElement('th');
@@ -114,7 +114,7 @@
         const status = document.createElement('p');
         status.className = 'va-ops-flights-status';
         status.setAttribute('role', 'status');
-        status.textContent = 'Loading live flights…';
+        status.textContent = 'Loading company flights…';
         const results = document.createElement('div');
         results.className = 'va-ops-flights-results';
         container.replaceChildren(status, results);
@@ -141,11 +141,11 @@
                 if (!response.ok) throw new Error('Flight feed unavailable');
                 const data = await response.json();
                 const partial = data.status === 'partial';
-                const notice = partial ? 'Some live flight data is temporarily unavailable.' : '';
-                const empty = partial ? 'No live flights in the available data.' : 'No live flights.';
+                const notice = partial ? 'Some flight data is temporarily unavailable.' : '';
+                const empty = partial ? 'No company flights in the available data.' : 'No company flights.';
                 show([data.flights.length ? '' : empty, notice].filter(Boolean).join(' '), data.flights);
             } catch {
-                show('Live flight data temporarily unavailable.');
+                show('Flight data temporarily unavailable.');
             } finally {
                 container.removeAttribute('aria-busy');
                 pending = false;

@@ -44,6 +44,7 @@ final class Ivao
                 $flights[] = [
                     'callsign' => $pilot['callsign'],
                     'pilot_id' => $pilot['userId'] ?? null,
+                    'has_flight_plan' => $plan !== [],
                     'departure' => icaoCode($plan['departureId'] ?? null),
                     'arrival' => icaoCode($plan['arrivalId'] ?? null),
                     'aircraft' => is_string($plan['aircraftId'] ?? null) ? $plan['aircraftId'] : null,

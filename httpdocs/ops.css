@@ -114,6 +114,12 @@ button, .button, .chip { display: inline-block; cursor: pointer; }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid #39515c; }
 [data-active-flights] :is(th, td) { vertical-align: middle; }
+@media (width > 42rem) {
+    [data-active-flights] :is(th, td) { white-space: nowrap; }
+    [data-active-flights] th:first-child { width: 1%; }
+    .flight-booked-callsign { display: block; }
+    [data-active-flights] .flight-networks { flex-wrap: nowrap; }
+}
 th, label, legend { color: #a9cbce; }
 label :is(input, select, textarea) { color: #e7eef0; }
 .telex { min-width: 13rem; }
@@ -557,6 +563,8 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 .flight-network[data-state="unknown"] svg { color: var(--status-pending); }
 .flight-action { text-align: end; white-space: nowrap; }
 .flight-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
+.flight-action > .flight-actions { flex-wrap: nowrap; }
+.flight-action > .flight-actions > * { flex-shrink: 0; }
 @keyframes ops-spinner { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
     .action-toast { transition: none; }

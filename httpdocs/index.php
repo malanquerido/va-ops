@@ -173,7 +173,7 @@ function writeOpsSessionCookie(string $value, int $expires): void
     setcookie(session_name(), $value, ['expires' => $expires] + $options);
 }
 
-function dispatchResponse(array $result, string $home): never
+function dispatchResponse(array $result, bool $acarsView): never
 {
     if (wantsJson()) {
         respond($result);
@@ -181,7 +181,8 @@ function dispatchResponse(array $result, string $home): never
     if (!$result['success']) {
         page(502, $result['message']);
     }
-    redirect($home . '?' . http_build_query([...messageFilterQuery(), 'sent' => 1]));
+    $view = $acarsView ? messageFilterQuery() : flightListQuery();
+    redirect(($acarsView ? './acars?' : './flights?') . http_build_query([...$view, 'sent' => 1]));
 }
 
 function runOps(): never
@@ -197,7 +198,8 @@ function runOps(): never
         page(403, 'OPS requires HTTPS.');
     }
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-    $action = field($_GET, 'action');
+    $path = basename((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH));
+    $action = $path === 'settings' ? 'settings' : field($_GET, 'action');
     if (!in_array($method, ['GET', 'POST'], true)) {
         header('Allow: GET, POST');
         page(405, 'This request method is not supported.');
@@ -316,7 +318,11 @@ function runOps(): never
             page(403, 'Only OPS admins can dismiss update notices.');
         }
         (new ReleaseUpdates($cache))->snooze(opsVersion(), $actor['id'], field($_POST, 'release'));
-        redirect($access->redirectUri . (field($_POST, 'return_to') === 'Settings' ? '?action=settings' : ''));
+        redirect(match (field($_POST, 'return_to')) {
+            'Settings' => './settings',
+            'ACARS' => './acars',
+            default => './flights',
+        });
     }
     $log = new OpsLog($directory);
     $settings = new Settings($directory);
@@ -360,7 +366,8 @@ function runOps(): never
             $showTelex ? $disabledReason : null, $showTelex && $blockedReason === null)]);
     }
     if ($method === 'GET' && $action === 'active-flights') {
-        respond(['activeFlights' => activeFlightsPanel($snapshotForOps(), $routes, $hoppie, $config, $showTelex)]);
+        $size = $settings->preferences($actor['id'])['page_size'];
+        respond(['activeFlights' => activeFlightsPanel($snapshotForOps(), $routes, $hoppie, $config, $showTelex, $size)]);
     }
     if ($action === 'settings') {
         fleetSettings($method, $settings, $operations(), $csrf, $access->redirectUri, $actor,
@@ -369,12 +376,13 @@ function runOps(): never
 
     $preferences = $settings->preferences($actor['id']);
     $filters = messageFilters($stations);
+    $acarsView = $path === 'acars' || field($_GET, 'view') === 'acars' || field($_GET, 'reply') !== '';
     if ($method === 'GET' && $action === 'message-updates') {
         $snapshot = $snapshotForOps();
-        $data = [];
-        if (field($_GET, 'active_flights') === '1') {
-            $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex);
-            $data['dataOutdated'] = opsDataOutdated($snapshot, $hoppie);
+        $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie)];
+        $flightsView = field($_GET, 'active_flights') === '1';
+        if ($flightsView) {
+            $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size']);
         }
         if (!$showTelex) {
             respond($data);
@@ -386,8 +394,8 @@ function runOps(): never
             'quietStart' => $preferences['quiet_start'],
             'quietEnd' => $preferences['quiet_end'],
         ]];
-        $messagePage = messagePageNumber();
-        if (field($_GET, 'refresh') === '1' || ($messagePage === 1 && $latestMessage !== (int) field($_GET, 'after'))) {
+        $messagePage = opsPageNumber('message_page');
+        if (!$flightsView && (field($_GET, 'refresh') === '1' || ($messagePage === 1 && $latestMessage !== (int) field($_GET, 'after')))) {
             $data['listing'] = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], $messagePage, $snapshot, array_keys($hoppie));
         }
         respond($data);
@@ -397,8 +405,8 @@ function runOps(): never
             page(404, 'TELEX is unavailable while VATSIM and IVAO are disabled.');
         }
         $flights = $snapshotForOps();
-        renderDashboard($log, $csrf, $access->redirectUri, $actor, $flights, $routes, $filters, $preferences, '', $hoppie,
-            $config, opsDataOutdated($flights, $hoppie), false);
+        renderOpsPage($log, $csrf, $access->redirectUri, $actor, $flights, $routes, $filters, $preferences, '', $hoppie,
+            $config, opsDataOutdated($flights, $hoppie), false, $acarsView);
     }
     $formAction = field($_POST, 'action');
     if ($method === 'POST' && in_array($formAction, ['read', 'unread'], true)) {
@@ -432,7 +440,7 @@ function runOps(): never
             page(422, $error->getMessage());
         }
         $dispatch = new OpsDispatch($log, $hoppie);
-        dispatchResponse($dispatch->deliver($submission), $access->redirectUri);
+        dispatchResponse($dispatch->deliver($submission), true);
     }
     $messageId = (int) (filter_var(field($_GET, 'reply'), FILTER_VALIDATE_INT, [
         'options' => ['min_range' => 1],
@@ -446,7 +454,8 @@ function runOps(): never
     $only = $target['network'] ?? ActiveFlights::hoppieRoute($flight);
     $sayRecipient = $target !== null && !isset($target['network']) && !$ambiguous && ($flights['sources']['sayintentions'] ?? false)
         ? opsSayRecipient($config, $flight) : null;
-    $conversationUrl = $access->redirectUri . '?' . http_build_query([...messageFilterQuery(), ...($messageId > 0
+    $view = $acarsView ? messageFilterQuery() : flightListQuery();
+    $conversationUrl = ($acarsView ? './acars?' : './flights?') . http_build_query([...$view, ...($messageId > 0
         ? ['reply' => $messageId] : ['aircraft' => $aircraft])]);
     if ($method === 'GET' && $action === 'composer-history') {
         $historyAircraft = $target['aircraft'] ?? ($messageId === 0 && Config::stationForCallsign($aircraft, $routes) !== null ? $aircraft : null);
@@ -496,7 +505,7 @@ function runOps(): never
             $log->markRead($actor['id'], $messageId);
             $result['unread'] = $log->unread($actor['id'])['count'];
         }
-        dispatchResponse($result, $access->redirectUri);
+        dispatchResponse($result, $acarsView);
     }
     if (($messageId > 0 || $aircraft !== '') && $target === null) {
         page(404, 'No conversation is available for this selection.');
@@ -515,8 +524,8 @@ function runOps(): never
     if ($action === 'composer') {
         respond(['composer' => $composer, 'unread' => $log->unread($actor['id'])['count']]);
     }
-    renderDashboard($log, $csrf, $access->redirectUri, $actor, $flights, $routes, $filters, $preferences, $composer, $hoppie,
-        $config, opsDataOutdated($flights, $hoppie), true);
+    renderOpsPage($log, $csrf, $access->redirectUri, $actor, $flights, $routes, $filters, $preferences, $composer, $hoppie,
+        $config, opsDataOutdated($flights, $hoppie), true, $acarsView);
 }
 
 function renderActionNotice(string $message = ''): void
@@ -529,12 +538,15 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
 {
     $config = opsConfig();
     echo '<nav aria-label="Main navigation"><div class="nav-links">';
-    foreach (['Dashboard' => $home, 'Settings' => $home . '?action=settings'] as $label => $href) {
+    $networks = $config->flightNetworks();
+    $links = ['Flights' => './flights'];
+    if ($networks['vatsim'] || $networks['ivao']) {
+        $links['ACARS'] = './acars';
+    }
+    $links['Settings'] = './settings';
+    foreach ($links as $label => $href) {
         echo '<a class="button nav-button" href="', escape($href), '"',
             $current === $label ? ' aria-current="page"' : '', '>', $label, '</a>';
-    }
-    if ($config->get('VAMSYS_CLIENT_ID') !== '' && $config->get('VAMSYS_CLIENT_SECRET') !== '') {
-        echo '<a class="button nav-button" href="https://vamsys.io/orwell" target="_blank" rel="noopener noreferrer">VAMSYS</a>';
     }
     echo '</div><div class="session-controls"><span class="welcome">Welcome',
         $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
@@ -577,7 +589,7 @@ function fleetSettings(
     bool $dataOutdated,
     array $flightNetworks,
 ): never {
-    $url = $home . '?action=settings';
+    $url = './settings';
     $disabledPilotRequests = [];
     foreach (['VATSIM' => 'vatsim', 'IVAO' => 'ivao'] as $command => $network) {
         if (!$flightNetworks[$network]) {
@@ -595,7 +607,7 @@ function fleetSettings(
         } catch (\InvalidArgumentException $error) {
             page(422, $error->getMessage());
         }
-        completeSettingsSave($url . '&notice=preferences-saved');
+        completeSettingsSave($url . '?notice=preferences-saved');
     }
     if (!$actor['admin'] && $method === 'POST') {
         page(403, 'Only OPS admins can change dispatch settings.');
@@ -613,7 +625,7 @@ function fleetSettings(
             page(422, $error->getMessage());
         }
         $notice = $option === 'delete_template' ? 'template-deleted' : 'template-saved';
-        redirect($url . '&template=' . $id . '&notice=' . $notice . '#telex-templates');
+        redirect($url . '?template=' . $id . '&notice=' . $notice . '#telex-templates');
     }
     $notice = match (field($_GET, 'notice')) {
         'preferences-saved' => 'Preferences saved.',

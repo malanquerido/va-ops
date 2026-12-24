@@ -1,18 +1,18 @@
 const board = document.querySelector('#messages-dashboard');
 const composerHost = document.querySelector('#composer-host');
 const activeFlightsPanel = document.querySelector('[data-active-flights]');
+const acarsAlerts = board ?? document.querySelector('[data-acars-alerts]');
 const dataHealthWarning = document.querySelector('[data-data-health]');
 const expandAllButton = board?.querySelector('[data-expand-all]');
 const pageActionNotice = document.querySelector('[data-action-notice]');
 const pageTitle = document.title;
-let latestNotification = Number(board?.dataset.latest ?? 0);
+let latestNotification = Number(acarsAlerts?.dataset.latest ?? 0);
 let latestMessage = Number(board?.dataset.latestMessage ?? 0);
 let updatePending = false;
 let readRevision = 0;
 let composerRequest;
-let flightSortRequest;
-let flightSortRevision = 0;
-const flightSortParameters = ['flight_sort', 'flight_order'];
+let flightListingRequest;
+let flightListingRevision = 0;
 const pendingReads = new Map();
 const pendingResends = new Set();
 const pendingDeletes = new Set();
@@ -141,11 +141,11 @@ function refreshPreviews(root, expandAll = false) {
 }
 
 function showUnread(count) {
-    if (!board) return;
-    const notice = board.querySelector('[data-message-notice]');
+    if (!acarsAlerts) return;
+    const notice = board?.querySelector('[data-message-notice]');
     const label = count === 1 ? 'New message' : `${count} unread messages`;
-    notice.textContent = count > 0 ? label : '';
-    document.title = count > 0 && board.dataset.alerts === '1' ? `${label} · ${pageTitle}` : pageTitle;
+    if (notice) notice.textContent = count > 0 ? label : '';
+    document.title = count > 0 && acarsAlerts.dataset.alerts === '1' ? `${label} · ${pageTitle}` : pageTitle;
 }
 
 async function jsonRequest(url, options = {}) {
@@ -494,7 +494,7 @@ document.addEventListener('click', async event => {
     const url = new URL(link.href);
     if (board) {
         const view = new URL(window.location.href);
-        for (const key of ['date_from', 'date_to', 'station', 'callsign', 'type', 'order', 'message_page']) {
+        for (const key of ['date_from', 'date_to', 'station', 'callsign', 'type', 'message', 'message_sort', 'order', 'message_page']) {
             url.searchParams.delete(key);
             if (view.searchParams.has(key)) url.searchParams.set(key, view.searchParams.get(key));
         }
@@ -524,31 +524,29 @@ document.addEventListener('click', async event => {
     }
 });
 
-async function applyFlightSort(parameters, focus) {
-    flightSortRequest?.abort();
+async function loadFlightListing(destination, mode, focus) {
+    flightListingRequest?.abort();
     const request = new AbortController();
-    flightSortRequest = request;
-    flightSortRevision++;
-    const endpoint = new URL(window.location.href);
+    flightListingRequest = request;
+    flightListingRevision++;
+    const endpoint = new URL(destination);
     endpoint.searchParams.set('action', 'active-flights');
-    for (const name of flightSortParameters) endpoint.searchParams.set(name, parameters.get(name));
     activeFlightsPanel.setAttribute('aria-busy', 'true');
     try {
         const data = await jsonRequest(endpoint, { signal: request.signal });
-        if (flightSortRequest !== request) return;
-        if (typeof data.activeFlights !== 'string') throw new Error('Could not sort active flights.');
-        const destination = new URL(window.location.href);
-        for (const name of flightSortParameters) destination.searchParams.set(name, parameters.get(name));
-        window.history.replaceState(null, '', destination);
+        if (flightListingRequest !== request) return;
+        if (typeof data.activeFlights !== 'string') throw new Error('Could not load company flights.');
+        if (mode === 'push') window.history.pushState(null, '', destination);
+        if (mode === 'replace') window.history.replaceState(null, '', destination);
         activeFlightsPanel.innerHTML = data.activeFlights;
-        activeFlightsPanel.querySelector(focus)?.focus({ preventScroll: true });
+        if (focus) activeFlightsPanel.querySelector(focus)?.focus({ preventScroll: true });
     } catch (error) {
-        if (flightSortRequest === request) {
-            beginActionFeedback(pageActionNotice)('error', error.name === 'TypeError' ? 'Could not sort active flights.' : error.message);
+        if (flightListingRequest === request) {
+            beginActionFeedback(pageActionNotice)('error', error.name === 'TypeError' ? 'Could not load company flights.' : error.message);
         }
     } finally {
-        if (flightSortRequest === request) {
-            flightSortRequest = undefined;
+        if (flightListingRequest === request) {
+            flightListingRequest = undefined;
             activeFlightsPanel.removeAttribute('aria-busy');
         }
     }
@@ -559,15 +557,24 @@ activeFlightsPanel?.addEventListener('click', event => {
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const region = link.closest('.flight-sort-mobile') ? '.flight-sort-mobile' : 'thead';
-    applyFlightSort(new URL(link.href).searchParams, region + ' [data-flight-sort-link="' + CSS.escape(link.dataset.flightSortLink) + '"]');
+    loadFlightListing(new URL(link.href), 'replace', region + ' [data-flight-sort-link="' + CSS.escape(link.dataset.flightSortLink) + '"]');
 });
+
+activeFlightsPanel?.addEventListener('change', event => {
+    const select = event.target.closest('[data-page-url]');
+    if (select) loadFlightListing(pageDestination(select), 'push', '[data-page-url]');
+});
+
+if (activeFlightsPanel) {
+    window.addEventListener('popstate', () => loadFlightListing(new URL(window.location.href)));
+}
 
 async function pollMessages(refresh = false) {
     if ((!board && !activeFlightsPanel) || updatePending || pendingReads.size > 0 || pendingResends.size > 0 || pendingDeletes.size > 0 || listingRequest || filterTimer !== undefined) return;
     updatePending = true;
     const revision = readRevision;
     const view = viewRevision;
-    const flightView = flightSortRevision;
+    const flightView = flightListingRevision;
     const url = new URL(window.location.href);
     url.searchParams.set('action', 'message-updates');
     url.searchParams.set('after', latestMessage);
@@ -580,14 +587,14 @@ async function pollMessages(refresh = false) {
             dataHealthWarning.hidden = !data.dataOutdated;
         }
         const messages = board?.querySelector('[data-messages]');
-        if (activeFlightsPanel && typeof data.activeFlights === 'string' && flightView === flightSortRevision
-            && !flightSortRequest && !activeFlightsPanel.contains(document.activeElement)) {
+        if (activeFlightsPanel && typeof data.activeFlights === 'string' && flightView === flightListingRevision
+            && !flightListingRequest && !activeFlightsPanel.contains(document.activeElement)) {
             activeFlightsPanel.innerHTML = data.activeFlights;
         }
         if (messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
             updateMessageListing(data);
         }
-        if (board) {
+        if (acarsAlerts) {
             showUnread(data.unread);
             if (data.notifications) notifyNewMessage(Number(data.latest), data.notifications);
         }
@@ -694,12 +701,7 @@ function initMessageFilters(form) {
                 destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc');
             showUnread(data.unread);
             if (data.notifications) notifyNewMessage(Number(data.latest), data.notifications);
-            if (mode) {
-                const current = new URL(window.location.href);
-                for (const name of flightSortParameters) {
-                    if (current.searchParams.has(name)) destination.searchParams.set(name, current.searchParams.get(name));
-                }
-            }
+
             if (mode === 'push') {
                 window.history.pushState(null, '', destination);
             }
@@ -791,7 +793,9 @@ function initMessageFilters(form) {
         if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         for (const element of form.elements) {
-            if (element.name) element.value = element.name === 'order' ? 'desc' : element.name === 'message_sort' ? 'time' : '';
+            if (element.name && element.name !== 'view') {
+                element.value = element.name === 'order' ? 'desc' : element.name === 'message_sort' ? 'time' : '';
+            }
         }
         syncClearButtons();
         loadListing(new URL(link.href), 'push');
@@ -822,10 +826,8 @@ if (pageActionNotice?.dataset.initialSuccess) {
 if (initialComposer) initComposer(initialComposer);
 refreshPreviews(document);
 window.addEventListener('resize', () => refreshPreviews(document));
-if (board) {
-    initMessageFilters(board.querySelector('[data-message-filters]'));
-    showUnread(Number(board.dataset.unread));
-}
+if (board) initMessageFilters(board.querySelector('[data-message-filters]'));
+if (acarsAlerts) showUnread(Number(acarsAlerts.dataset.unread));
 if (board || activeFlightsPanel) {
     setInterval(pollMessages, Number(board?.dataset.refreshSeconds ?? activeFlightsPanel?.dataset?.refreshSeconds) * 1000 || 60000);
     document.addEventListener('visibilitychange', () => {

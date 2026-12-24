@@ -60,7 +60,8 @@ final class PublicFlights
                 'arrival_time' => self::time($arrived ? 'ATA' : 'ETA', $arrival, $vamsys['sta'] ?? null, $arrived && $timing['estimated']),
                 'sources' => array_keys(array_intersect_key($fresh, $flight)),
                 'tracking_links' => [
-                    'vamsys' => is_string($booking) && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $booking)
+                    'vamsys' => empty($vamsys['booking_only']) && is_string($booking)
+                        && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $booking)
                         ? 'https://vamsys.io/phoenix/flight-center/map/' . $booking : null,
                     'vatsim' => isset($flight['vatsim']) ? 'https://vatsim-radar.com/?pilot=' . rawurlencode((string) $callsign) : null,
                     'ivao' => isset($flight['ivao']) ? Ivao::trackingUrl($callsign) : null,

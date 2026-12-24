@@ -1,0 +1,3 @@
+RewriteEngine On
+RewriteRule ^(flights|acars|settings)/$ $1 [R=308,L]
+RewriteRule ^(?:flights|acars|settings)$ index.php [END]
