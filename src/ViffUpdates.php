@@ -129,7 +129,7 @@ final class ViffUpdates
             }
             // Persist first so an uncertain delivery or a worker restart cannot repeat the same notice.
             $this->delivery->saveViffTimings($session, $current, $now);
-            array_push($lines, 'FOLLOW ATC INSTRUCTIONS', 'ADVS EOBT CHANGE VIA', 'https://vats.im/vdgs');
+            array_push($lines, 'ADVS EOBT CHANGE VIA', 'https://vats.im/vdgs');
             $singleLine = !empty($options['single_line']);
             $body = implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines);
             $text = frameTelex($station, $body, 'SLOTINFO', $singleLine);

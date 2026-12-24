@@ -31,36 +31,30 @@ final class Requests
 
     public function poll(string $station): bool
     {
-        $network = $this->hoppie->network();
+        $messages = $this->receive($station);
+        if ($messages === null) {
+            return false;
+        }
+        $this->respond([$station => $messages]);
+        return true;
+    }
+
+    public function receive(string $station): ?array
+    {
         try {
             $messages = $this->hoppie->poll($station);
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
-            return false;
+            return null;
         }
-        if ($this->ops !== null) {
-            foreach ($this->ops->pendingAutomaticReplies($station, $network) as $pending) {
-                retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report, isReply: true);
-            }
-        }
+        $receivedAt = time();
+        $requests = [];
         foreach ($messages as $message) {
             $from = $message['from'];
             if ($from === 'ACARS' || !$this->isCompanyCallsign($from)) {
                 continue;
             }
-            if ($message['type'] !== 'telex') {
-                $this->ops?->record($station, $from, 'automatic_in', $message['text'], 'received', type: $message['type'],
-                    network: $network);
-                if ($message['type'] === 'cpdlc'
-                    && preg_match('~\A/data2/[0-9]+//Y/REQUEST LOGON\z~i', trim($message['text']))
-                    && $this->settings->telexEnabled('LOGON')
-                    && $this->cache->claim("cpdlc-logon-notice:{$network}:{$station}:{$from}", self::CPDLC_LOGON_COOLDOWN)) {
-                    $this->sendReplies($station, $from, [frameTelex($station, self::CPDLC_LOGON_NOTICE, 'SYSINFO')],
-                        $this->replyUnavailableReason($station, $from));
-                }
-                continue;
-            }
-            $command = strtoupper(trim($message['text']));
+            $command = $message['type'] === 'telex' ? strtoupper(trim($message['text'])) : '';
             if ($command === 'LOGIN') {
                 $command = 'LOGON';
             }
@@ -69,33 +63,86 @@ final class Requests
                 $airport = icaoCode(trim(substr($command, 5)));
                 $command = 'METAR';
             }
-            $automatic = isset(Settings::TELEX_REPLIES[$command]);
-            $this->ops?->record(
-                $station, $from, $automatic ? 'automatic_in' : 'manual_in', $message['text'], 'received', network: $network
-            );
-            if (!$automatic || !$this->settings->telexEnabled($command)) {
-                continue;
-            }
-            $replyKey = ($command === 'START' ? 'LOGON' : $command) . ':' . ($airport ?? '');
-            if (isset($this->repliedCommands[$from][$replyKey])) {
-                continue;
-            }
-            $unavailable = $this->replyUnavailableReason($station, $from);
-            if ($unavailable !== null && $this->ops === null) {
-                continue;
-            }
-            $this->repliedCommands[$from][$replyKey] = true;
-            $reply = match ($command) {
-                'HELP' => $this->help($station),
-                'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
-                'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
-                'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $from)],
-                'METAR' => $this->weather($station, $airport),
-                'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
-            };
-            $this->sendReplies($station, $from, $reply, $unavailable);
+            $automatic = $message['type'] !== 'telex' || isset(Settings::TELEX_REPLIES[$command]);
+            $this->ops?->record($station, $from, $automatic ? 'automatic_in' : 'manual_in', $message['text'], 'received',
+                type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt);
+            $requests[] = $message + ['command' => $command, 'airport' => $airport,
+                'logon_reply' => in_array($command, ['LOGON', 'START'], true) && $this->settings->telexEnabled($command)];
         }
-        return true;
+        return $requests;
+    }
+
+    /** @param array<string, array> $batches Messages from each successfully polled station on this network. */
+    public function respond(array $batches): void
+    {
+        $pending = [];
+        foreach ($batches as $station => $messages) {
+            foreach ($this->ops?->pendingAutomaticReplies($station, $this->hoppie->network()) ?? [] as $message) {
+                if ($message['logon_reply']) {
+                    $this->hoppie->waitForLogonReply($message['aircraft'], $message['stamp'] + OpsLog::AUTOMATIC_WAIT_SECONDS);
+                }
+                $pending[(int) $message['logon_reply']][] = $message;
+            }
+        }
+        foreach ([1, 0] as $priority) {
+            foreach ($pending[$priority] ?? [] as $message) {
+                if ($priority === 1) {
+                    $this->repliedCommands[$message['aircraft']]['LOGON:'] = true;
+                }
+                retryAutomaticTelex($this->ops, $this->hoppie, $message, $this->report, isReply: true);
+            }
+            foreach ($batches as $station => $messages) {
+                foreach ($messages as $message) {
+                    if ((int) $message['logon_reply'] === $priority) {
+                        $this->reply($station, $message);
+                    }
+                }
+            }
+        }
+    }
+
+    private function reply(string $station, array $message): void
+    {
+        $from = $message['from'];
+        $network = $this->hoppie->network();
+        if ($message['type'] !== 'telex') {
+            if ($message['type'] === 'cpdlc'
+                && preg_match('~\A/data2/[0-9]+//Y/REQUEST LOGON\z~i', trim($message['text']))
+                && $this->settings->telexEnabled('LOGON')
+                && $this->cache->claim("cpdlc-logon-notice:{$network}:{$station}:{$from}", self::CPDLC_LOGON_COOLDOWN)) {
+                $this->sendReplies($station, $from, [frameTelex($station, self::CPDLC_LOGON_NOTICE, 'SYSINFO')],
+                    $this->replyUnavailableReason($station, $from));
+            }
+            return;
+        }
+
+        $command = $message['command'];
+        $airport = $message['airport'];
+        if (!isset(Settings::TELEX_REPLIES[$command]) || !$this->settings->telexEnabled($command)) {
+            return;
+        }
+        $logonReply = $message['logon_reply'];
+        $replyKey = ($logonReply ? 'LOGON' : $command) . ':' . ($airport ?? '');
+        if (isset($this->repliedCommands[$from][$replyKey])) {
+            return;
+        }
+        if ($logonReply) {
+            $this->hoppie->waitForLogonReply($from, time() + OpsLog::AUTOMATIC_WAIT_SECONDS);
+        }
+        $unavailable = $this->replyUnavailableReason($station, $from);
+        if ($unavailable !== null && $this->ops === null) {
+            return;
+        }
+        $this->repliedCommands[$from][$replyKey] = true;
+        $reply = match ($command) {
+            'HELP' => $this->help($station),
+            'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
+            'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
+            'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $from)],
+            'METAR' => $this->weather($station, $airport),
+            'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
+        };
+        $this->sendReplies($station, $from, $reply, $unavailable, $logonReply);
     }
 
     private function replyUnavailableReason(string $station, string $recipient): ?string
@@ -108,18 +155,19 @@ final class Requests
         }
     }
 
-    private function sendReplies(string $station, string $recipient, array $parts, ?string $unavailable): void
+    private function sendReplies(string $station, string $recipient, array $parts, ?string $unavailable, bool $logonReply = false): void
     {
+        $key = $logonReply ? OpsLog::LOGON_KEY_PREFIX . $this->hoppie->network() . ':' . $recipient : null;
         foreach ($parts as $part) {
             if ($unavailable !== null) {
-                $this->ops?->deferAutomatic(null, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
+                $this->ops?->deferAutomatic($key, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
                 continue;
             }
             try {
-                $sent = $this->hoppie->send($station, $recipient, $part, automatic: true);
+                $sent = $this->hoppie->send($station, $recipient, $part, automatic: true, logonReply: $logonReply);
                 if (!$sent && $this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
                     $unavailable = $this->hoppie->rejection();
-                    $this->ops->deferAutomatic(null, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
+                    $this->ops->deferAutomatic($key, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
                     continue;
                 }
                 $this->ops?->record($station, $recipient, 'automatic_reply_out', $part, $sent ? 'sent' : 'rejected',

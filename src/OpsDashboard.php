@@ -333,6 +333,12 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
                 default => 'Unknown',
             };
         } elseif (array_key_exists($key, $sources)) {
+            if ($key === 'vamsys' && !empty($flight[$key]['booking_only'])) {
+                $networks[$key] = ['label' => $label, 'status' => 'Unknown',
+                    'tooltip' => ($flight[$key]['phase'] ?? '') === 'Arrived' ? 'Flight is pending completion via Pegasus.'
+                        : 'Flight is waiting for flight tracking via Pegasus.'];
+                continue;
+            }
             $status = !$sources[$key] ? 'Unknown'
                 : (isset($flight[$key]) && empty($flight[$key]['booking_only']) && !$otherAtcNetwork ? 'Online' : 'Offline');
         } else {
@@ -504,8 +510,10 @@ function activeFlightsPanel(
 {
     $snapshot = ActiveFlights::forFlightList($snapshot);
     $flights = $snapshot['flights'] ?? [];
+    $listedCallsigns = array_fill_keys(array_map(ActiveFlights::callsign(...), array_keys($flights)), true);
     foreach (hoppieOnline($hoppie) as $callsign => $station) {
-        if (!isset($snapshot['hidden_planless_callsigns'][$callsign])
+        if (!isset($listedCallsigns[$callsign], $snapshot['hidden_planless_callsigns'][$callsign])
+            && !isset($listedCallsigns[$callsign]) && !isset($snapshot['hidden_planless_callsigns'][$callsign])
             && Config::stationForCallsign((string) $callsign, $routes) === $station) {
             $flights[$callsign] ??= [];
         }
@@ -558,7 +566,7 @@ function renderActiveFlights(
         }
         renderActiveFlightSortHeading($field, $label, $column, $order, $query);
     }
-    echo '<th scope="col">Networks</th><th scope="col" class="flight-action">Action</th></tr></thead><tbody>';
+    echo '<th scope="col">Networks</th><th scope="col" class="actions-heading">Actions</th></tr></thead><tbody>';
     foreach ($rows as $row) {
         ['flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'origin' => $dep, 'destination' => $arr,
             'pilot' => $pilot, 'profile' => $profile, 'actual' => $actual, 'estimated' => $estimated, 'phaseSource' => $phaseSource,
@@ -598,7 +606,7 @@ function renderActiveFlights(
         foreach (flightNetworks($flight, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
             renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null);
         }
-        echo '</div></td><td class="flight-action" data-label="Action"><div class="flight-actions">',
+        echo '</div></td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
             '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '">FLT INFO</button>';
         if (!$showTelex) {
             echo '</div></td></tr>';
@@ -711,7 +719,7 @@ function renderMessageHeadings(bool $actions, ?string $order = null, string $sor
             ' aria-expanded="false" aria-label="Expand all messages" title="Expand all messages" hidden>',
             '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
             ' stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M3 8h10"/>',
-            '<path class="expand-vertical" d="M8 3v10"/></svg></button></div></th><th>Action</th>';
+            '<path class="expand-vertical" d="M8 3v10"/></svg></button></div></th><th scope="col" class="actions-heading">Actions</th>';
     } else {
         echo '<th>Message</th>';
     }
@@ -756,7 +764,7 @@ function composerHistory(
 function compactTelexPreview(string $message): ?string
 {
     if (preg_match(
-        '~\A((?:TELEX|ARRINFO|DEPINFO|FLTINFO|SYSINFO|SLOTINFO|METAR) FROM [A-Z0-9][A-Z0-9_-]{0,15})(\r?\n)\2(.*)\2\2END\z~s',
+        '~\A((?:(?:TELEX|ARRINFO|DEPINFO|FLTINFO|SYSINFO|SLOTINFO|METAR) FROM |COMPANY MSG FROM(?: |\r?\n))[A-Z0-9][A-Z0-9_-]{0,15})(\r?\n)\2(.*)\2\2END\z~s',
         $message,
         $parts
     )) {
@@ -840,7 +848,7 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             default => [$row['status'], 'neutral'],
         };
         $waiting = !empty($row['waits_at_gate'])
-            ? 'OPS will retry while the aircraft is parked, until two hours after scheduled departure (or after queuing if no schedule was available).'
+            ? 'Draft only. OPS updates it before sending.'
             : 'OPS will retry automatically for up to 10 minutes.';
         $detail = trim((string) ($row['error'] ?? ''));
         $error = match ($row['status']) {
@@ -852,10 +860,15 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
         echo '<tr data-message-id="', (int) $row['id'], '"', $unread ? ' data-unread-id="' . (int) $row['id'] . '"' : '',
             $row['status'] === 'pending' ? ' data-pending-delivery' : '',
             $muted ? ' class="message-muted"' : '',
-            '><td data-label="Time"><time datetime="',
-            escape(gmdate('c', $row['stamp'])), '"><span class="message-token">', escape(gmdate('Y-m-d', $row['stamp'])),
-            '</span> <span class="message-token">', escape(gmdate('Hi\Z', $row['stamp'])),
-            '</span></time><span class="unread-label"', $unread ? '' : ' hidden', '>New</span></td>',
+            '><td data-label="Time">';
+        if (in_array($row['status'], ['pending', 'expired'], true)) {
+            echo '—';
+        } else {
+            echo '<time datetime="', escape(gmdate('c', $row['stamp'])), '"><span class="message-token">',
+                escape(gmdate('Y-m-d', $row['stamp'])), '</span> <span class="message-token">',
+                escape(gmdate('Hi\Z', $row['stamp'])), '</span></time>';
+        }
+        echo '<span class="unread-label"', $unread ? '' : ' hidden', '>New</span></td>',
             '<td data-label="Station ↔ Callsign"><span class="message-token">', escape($row['station']),
             $incoming ? ' ←' : ' →', '</span> <span class="message-token message-callsign"',
             $flightTooltip === null ? '' : ' tabindex="0" title="' . escape($flightTooltip)
@@ -888,7 +901,7 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
         }
         echo '</td>';
         if ($routes !== null) {
-            echo '<td data-label="Action" class="message-actions">';
+            echo '<td data-label="Actions" class="message-actions">';
             $canReply = $row['kind'] === 'manual_in' && $row['type'] === 'telex'
                 && Config::stationForCallsign($row['aircraft'], $routes) !== null;
             $canResend = OpsLog::canResend($row, $routes);

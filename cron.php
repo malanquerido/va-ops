@@ -112,14 +112,16 @@ runCli(static function (): int {
                 $isVatsim ? $viff : null, $ivao);
             $requests = new Requests($client, $vatsim, array_keys($routes), $report, $settings, $cache, $log,
                 $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao);
-            $availableStations = [];
+            $batches = [];
             foreach ($stations as $station) {
                 $lastPollStarted = hrtime(true);
-                if ($requests->poll($station)) {
-                    $availableStations[] = $station;
+                $messages = $requests->receive($station);
+                if ($messages !== null) {
+                    $batches[$station] = $messages;
                 }
             }
-            $dispatchers[$network] = [$availableStations, $arrivals, $departures];
+            $requests->respond($batches);
+            $dispatchers[$network] = [array_keys($batches), $arrivals, $departures];
         }
         try {
             $vatsim->data();

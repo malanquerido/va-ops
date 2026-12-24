@@ -196,6 +196,7 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
     const editor = {
         disabled: false, value, selectionStart: value.length, maxLength: 189, dataset: { framed: 'true' },
         addEventListener(event, listener) { input = listener; },
+        closest: () => ({ addEventListener() {} }),
         setSelectionRange(start) { this.selectionStart = start; }, focus() {},
     };
     const locations = [];

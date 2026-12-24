@@ -12,6 +12,7 @@ final class OpsLog
 {
     public const AUTOMATIC_WAIT_SECONDS = 600;
     public const DEPARTURE_KEY_PREFIX = 'departure:';
+    public const LOGON_KEY_PREFIX = 'logon:';
     public const DEPARTURE_WAIT_SECONDS = 7200;
     private const WAITS_AT_GATE = "EXISTS (SELECT 1 FROM automatic_messages queued
         WHERE queued.message_id = m.id AND queued.delivery_key GLOB '" . self::DEPARTURE_KEY_PREFIX . "*')";
@@ -96,11 +97,12 @@ final class OpsLog
         string $type = 'telex',
         string $network = 'hoppie',
         ?string $error = null,
-        ?string $dispatcherName = null
+        ?string $dispatcherName = null,
+        ?int $stamp = null,
     ): int {
         $this->query(
             'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor]
+            [$stamp ?? time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor]
         );
         $id = $this->db->lastInsertRowID();
         if ($type !== 'telex' || $network !== 'hoppie' || $error !== null) {
@@ -162,7 +164,7 @@ final class OpsLog
     {
         [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network);
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
-            . $where . ' ORDER BY m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
+            . $where . ' ORDER BY m.stamp DESC, m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
     }
 
     public function countHistory(string $aircraft, array $stations, int $through, ?string $network): int
@@ -224,9 +226,10 @@ final class OpsLog
         ), 'aircraft');
     }
 
-    public function setStatus(int $id, string $status, ?string $error = null): void
+    public function setStatus(int $id, string $status, ?string $error = null, ?int $stamp = null): void
     {
-        $this->query('UPDATE messages SET status = ? WHERE id = ?', [$status, $id]);
+        $stamp ??= $status === 'sent' ? time() : null;
+        $this->query('UPDATE messages SET status = ?, stamp = COALESCE(?, stamp) WHERE id = ?', [$status, $stamp, $id]);
         if ($error !== null) {
             $this->query('INSERT INTO message_details (message_id, error) SELECT id, ? FROM messages WHERE id = ?
                 ON CONFLICT(message_id) DO UPDATE SET error = excluded.error', [$error, $id]);
@@ -273,8 +276,9 @@ final class OpsLog
 
     public function pendingAutomaticReplies(string $station, string $network = Hoppie::VATSIM): array
     {
-        return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
-            . " WHERE m.kind = 'automatic_reply_out' AND m.status = 'pending' AND m.station = ?
+        return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ", EXISTS (SELECT 1 FROM automatic_messages queued
+                WHERE queued.message_id = m.id AND queued.delivery_key GLOB '" . self::LOGON_KEY_PREFIX . "*') AS logon_reply
+            FROM " . self::MESSAGE_TABLES . " WHERE m.kind = 'automatic_reply_out' AND m.status = 'pending' AND m.station = ?
                 AND COALESCE(d.network, 'hoppie') = ? ORDER BY m.id", [$station, $network]);
     }
 

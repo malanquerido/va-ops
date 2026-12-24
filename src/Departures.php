@@ -313,10 +313,14 @@ final class Departures
         $runway = 'BY ATC';
         if (isset($clearance['runway'])) {
             $runway = $clearance['runway'];
-        } elseif ($this->hoppie->network() === Hoppie::VATSIM && ($candidate['source'] ?? null) !== 'SI') {
+        } else {
             try {
-                $atis = $this->vatsim->atis($airport, 'dep');
-                $runway = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'dep');
+                if ($this->hoppie->network() === Hoppie::IVAO && $this->ivao !== null) {
+                    $runway = $this->ivao->runways($airport, 'dep');
+                } elseif ($this->hoppie->network() === Hoppie::VATSIM && ($candidate['source'] ?? null) !== 'SI') {
+                    $atis = $this->vatsim->atis($airport, 'dep');
+                    $runway = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'dep');
+                }
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
             }

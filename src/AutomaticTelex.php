@@ -66,15 +66,16 @@ function retryAutomaticTelex(
         $log->refreshPendingBody($id, $body);
     }
     // A worker interruption after handing off to Hoppie must never repeat an unconfirmed send.
-    $log->setStatus($id, 'unknown', 'No acknowledgement was recorded.');
+    $attempt = time();
+    $log->setStatus($id, 'unknown', 'No acknowledgement was recorded.', $attempt);
     try {
-        $sent = $hoppie->send($station, $aircraft, $body, automatic: true);
+        $sent = $hoppie->send($station, $aircraft, $body, automatic: true, logonReply: !empty($message['logon_reply']));
     } catch (ApiFailure $error) {
         $log->setStatus($id, 'unknown', $error->getMessage());
         $report($error->getMessage(), $error);
         return 'unknown';
     }
     $status = $sent ? 'sent' : ($hoppie->wasBlockedBeforeSend() ? 'pending' : 'rejected');
-    $log->setStatus($id, $status, $hoppie->rejection());
+    $log->setStatus($id, $status, $hoppie->rejection(), $status === 'pending' ? $message['stamp'] : null);
     return $status;
 }

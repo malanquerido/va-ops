@@ -57,6 +57,7 @@ function renderFlightInfo(
         $progress = !empty($vamsys['landed']) ? 100 : ($progress ?? $vamsys['route_progress'] ?? null);
     }
     $phase = $vamsys['phase'] ?? $live['sample']['phase'] ?? $si['sample']['phase'] ?? null;
+    $scheduled = $phase === 'Scheduled';
     $squawk = flightInfoSquawk($live['squawk'] ?? null);
     $assignedSquawk = flightInfoSquawk($live['assigned_squawk'] ?? null);
     $formatNumber = static fn (mixed $value, string $unit): ?string => is_numeric($value) && is_finite((float) $value)
@@ -80,7 +81,9 @@ function renderFlightInfo(
         '<div class="flight-info-route"><div><small>Origin</small><strong>', escape($departure), '</strong></div>',
         '<span aria-hidden="true">→</span><div class="flight-info-destination"><small>Destination</small><strong>',
         escape($arrival), '</strong></div>';
-    if ($progress !== null) {
+    if ($scheduled) {
+        echo '<progress class="flight-route-progress" max="100" value="0" aria-label="Route progress"></progress>';
+    } elseif ($progress !== null) {
         echo '<progress class="flight-route-progress" max="100" value="', (int) $progress,
             '" aria-label="Estimated route progress" title="Estimated route progress: ', (int) $progress, '%"></progress>';
     } else {
@@ -116,16 +119,20 @@ function renderFlightInfo(
     }
     renderFlightInfoFields('Time', $times);
     echo '</div><div class="flight-info-grid">';
-    renderFlightInfoFields('Flight data', [
-        'Altitude' => $formatNumber($live['altitude'] ?? $vamsys['altitude'] ?? $si['altitude'] ?? null, 'ft'),
-        'Groundspeed' => $formatNumber($speed, 'kt'),
-        'Airspeed' => $speed === null ? $formatNumber($si['airspeed'] ?? null, 'kt') : null,
-        'Heading' => $formatNumber($live['heading'] ?? $si['heading'] ?? null, '°'),
-        'Dist. to dest.' => $formatNumber($vamsys['distance'] ?? $live['sample']['distance'] ?? null, 'NM'),
-        'Current squawk' => $squawk,
-        'Assigned squawk' => $assignedSquawk,
-        'Assigned squawk (SI)' => $assignedSquawk === null ? flightInfoSquawk($si['assigned_squawk'] ?? null) : null,
-    ]);
+    if ($scheduled) {
+        echo '<div class="flight-info-card"><h3>Flight data</h3><p class="muted">Flight is scheduled. No live data available.</p></div>';
+    } else {
+        renderFlightInfoFields('Flight data', [
+            'Altitude' => $formatNumber($live['altitude'] ?? $vamsys['altitude'] ?? $si['altitude'] ?? null, 'ft'),
+            'Groundspeed' => $formatNumber($speed, 'kt'),
+            'Airspeed' => $speed === null ? $formatNumber($si['airspeed'] ?? null, 'kt') : null,
+            'Heading' => $formatNumber($live['heading'] ?? $si['heading'] ?? null, '°'),
+            'Dist. to dest.' => $formatNumber($vamsys['distance'] ?? $live['sample']['distance'] ?? null, 'NM'),
+            'Current squawk' => $squawk,
+            'Assigned squawk' => $assignedSquawk,
+            'Assigned squawk (SI)' => $assignedSquawk === null ? flightInfoSquawk($si['assigned_squawk'] ?? null) : null,
+        ]);
+    }
     echo '<div class="flight-info-communications">';
     renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute, $showHoppie);
     renderFlightRadio($callsign, $vatsim['frequencies'] ?? [], isset($fresh['sayintentions']));
@@ -162,10 +169,14 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
     foreach (flightNetworks($flight, $sources, $hoppie, $showHoppie, combineAtcNetworks: false) as $key => $network) {
         $status = $network['status'];
         $url = $status === 'Online' ? ($links[$key] ?? null) : null;
-        $tag = $url === null ? 'span' : 'a';
-        echo '<', $tag, ' class="flight-connection', $url === null ? '' : ' button', '" data-state="', escape(strtolower($status)), '"';
+        $tag = $url === null ? 'button' : 'a';
+        echo '<', $tag, ' class="flight-connection button" data-state="', escape(strtolower($status)), '"';
         if ($url !== null) {
             echo ' href="', escape($url), '" target="_blank" rel="noopener noreferrer"';
+        } else {
+            $reason = $status === 'Online' ? $network['label'] . ': Tracking link unavailable.'
+                : ($network['tooltip'] ?? ($network['label'] . ': ' . $status));
+            echo ' type="button" disabled title="', escape($reason), '" data-disabled-reason="', escape($reason), '"';
         }
         echo '>';
         renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null);
@@ -183,7 +194,7 @@ function renderFlightRadio(string $callsign, array $frequencies, bool $sayIntent
     }
     echo '<div class="flight-radio-actions">';
     if ($frequencies !== []) {
-        echo '<a class="button flight-connection" data-state="online" href="https://listen.vatsim.net/live/', rawurlencode($callsign),
+        echo '<a class="button flight-connection" href="https://listen.vatsim.net/live/', rawurlencode($callsign),
             '" target="_blank" rel="noopener noreferrer" title="Open this flight in VATSIM Listen">',
             'VATSIM · ', escape(implode(' / ', $frequencies)), ' MHz <span class="radio-available" aria-hidden="true">✓</span></a>';
     }

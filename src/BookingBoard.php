@@ -37,7 +37,7 @@ final class BookingBoard
             $observations[$id] = ['flight' => array_intersect_key($details, self::PROGRESS_FIELDS), 'seen' => $now];
         }
         foreach ($networkLandings as $id => $stamp) {
-            if (isset($observations[$id]) && empty($observations[$id]['flight']['landed'])) {
+            if (isset($observations[$id]['flight']) && empty($observations[$id]['flight']['landed'])) {
                 $observations[$id]['flight']['landed'] = true;
                 $observations[$id]['flight']['ata'] = gmdate('Hi', $stamp) . 'Z';
                 $observations[$id]['seen'] = $now;
@@ -65,11 +65,22 @@ final class BookingBoard
                 $arrival = $this->reference('airport', $booking['arrival_id'] ?? null, $report);
                 $fleet = $this->reference('fleet', $booking['fleet_id'] ?? null, $report);
                 $pilot = $this->reference('pilot', $booking['pilot_id'] ?? null, $report);
+                $offBlocks = $booking['departure_time'] ?? null;
+                $eobt = FlightPhase::utcTime($offBlocks);
+                $scheduledAt = FlightPhase::timestamp($offBlocks);
+                if ($scheduledAt === null && $eobt !== null) {
+                    // Anchor a UTC clock time once so expired bookings cannot reappear the next day.
+                    $reference = FlightPhase::timestamp($booking['created_at'] ?? null) ?? ($observations[$id]['seen'] ?? $now);
+                    $observations[$id] ??= ['seen' => $reference];
+                    $day = intdiv($reference, 86400) * 86400;
+                    $secondOfDay = (int) substr($eobt, 0, 2) * 3600 + (int) substr($eobt, 2, 2) * 60;
+                    $scheduledAt = $reference + (($day + $secondOfDay - $reference + 129600) % 86400) - 43200;
+                }
                 $details = [
                     'callsign' => $callsign, 'departure' => icaoCode($departure['icao'] ?? null),
                     'arrival' => icaoCode($arrival['icao'] ?? null), 'aircraft' => $fleet['code'] ?? null,
                     'name' => $pilot['name'] ?? '', 'username' => $pilot['username'] ?? '',
-                    'eobt' => FlightPhase::utcTime($booking['departure_time'] ?? null),
+                    'eobt' => $eobt, 'scheduled_off_blocks_at' => $scheduledAt,
                     'sta' => FlightPhase::utcTime($booking['arrival_time'] ?? null),
                     'network' => strtoupper((string) ($booking['network'] ?? '')), 'session' => (string) $id,
                 ];

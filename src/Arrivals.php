@@ -114,7 +114,8 @@ final class Arrivals
                     }
                 }
                 if ($this->delivery->reserveArrival($id)) {
-                    $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report);
+                    $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report,
+                        refreshBody: fn (): string => $this->message($station, $callsign, $icao, $flight, !empty($options['single_line'])));
                     if ($status !== 'unknown') {
                         $this->delivery->finishArrival($id, $status === 'sent');
                     }
@@ -200,6 +201,8 @@ final class Arrivals
                 if ($atis !== null && $this->ukcp !== null) {
                     $position = $this->ukcp->stand($icao, $callsign);
                 }
+            } elseif ($this->ivao !== null) {
+                $runways = $this->ivao->runways($icao, 'arr');
             }
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);

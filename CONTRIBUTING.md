@@ -28,7 +28,7 @@ Run the local checks before publishing your changes. The GitHub **Merge checks**
 
 ## Releases
 
-Record user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Use **New**, **Changed**, **Removed** and **Fixed** as applicable. Contributors can propose a release type in their pull request. The repository owner decides the final classification and which release includes the change.
+Record user-facing changes under the upcoming release heading in [CHANGELOG.md](CHANGELOG.md), marked `(Unreleased)`, for example `## v1.0.2 (Unreleased)`. Use **New**, **Changed**, **Removed** and **Fixed** as applicable. Contributors can propose a release type in their pull request. The repository owner decides the final classification and which release includes the change.
 
 | Release type | Example | Scope |
 | --- | --- | --- |
@@ -40,4 +40,4 @@ Record user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
 
 Hotfixes are stable releases in this project. Tools that apply Semantic Versioning can interpret the hyphen suffix as a prerelease and sort it before the base version.
 
-For a release, move the selected entries from **Unreleased** into a heading such as `## v1.0.0`. Set the same version in `VERSION` and in the first comment of `httpdocs/widgets/events.js` and `httpdocs/widgets/flights.js`. After **Merge checks** pass, the repository owner approves tagging the release commit. Push the tag and run **Actions → Publish Release** with that tag. Clear **Latest** when publishing a fix for an older release. The workflow verifies the archive and publishes the matching changelog section with the ZIP. Keep published tags fixed and use a new version for follow-up changes.
+For a release, finalize the changelog entries and remove `(Unreleased)` from the heading so it matches the tag, for example `## v1.0.2`. Set the same version in `VERSION` and in the first comment of `httpdocs/widgets/events.js` and `httpdocs/widgets/flights.js`. After **Merge checks** pass, the repository owner approves tagging the release commit. Push the tag and run **Actions → Publish Release** with that tag. Clear **Latest** when publishing a fix for an older release. The workflow verifies the archive and publishes the matching changelog section with the ZIP. Keep published tags fixed and use a new version for follow-up changes.

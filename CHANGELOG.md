@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## v1.0.2 (Unreleased)
+
+### Changed
+
+- Hide scheduled bookings more than two hours after their off-block time. Grounded flights already matched to a live network remain visible as preflight or their reported phase.
+- Use standard button styling for FLT INFO radio and network links, with disabled offline network controls and a muted amber border for unknown network status.
+- Keep the regular FLT INFO layout for scheduled bookings, with an empty progress bar and a note in Flight data.
+- Left-align the Actions headings in Flights and ACARS and size the columns to fit their controls.
+- Label the Pending DEPINFO preview as a draft in its tooltip.
+- Show a dash for unsent drafts and sort conversations by actual send and receive times.
+- Acknowledge ACARS logon commands before other automatic TELEX to the same callsign on that Hoppie network.
+- Frame manual TELEX with COMPANY MSG FROM and scroll the entire composer without narrowing its 24-character text area.
+- Rebuild pending ARRINFO at delivery so it uses current runway and weather data.
+- Keep an open Arrived booking and its continuing network session together. Show when a booking is waiting for Pegasus tracking or completion.
+- Use IVAO controller ATIS for arrival and departure runway advice on the IVAO Hoppie route.
+
+### Removed
+
+- Remove the generic ATC reminder from SLOTINFO.
 
 ## v1.0.1
 

@@ -148,6 +148,59 @@ final class FlightMatching
         return $links;
     }
 
+    public static function arrivedLinks(array $rows, array $tracks, array $previousFlights, array $previousSessions, array $history): array
+    {
+        foreach ($previousFlights as $flight) {
+            $booking = $flight['vamsys'] ?? [];
+            $id = $booking['session'] ?? '';
+            if ($id === '' || !empty($booking['booking_only'])) {
+                continue;
+            }
+            $bookedNetwork = $booking['network'] ?? '';
+            foreach (['vatsim', 'ivao', 'sayintentions'] as $source) {
+                $network = $flight[$source] ?? [];
+                if (!empty($network['session']) && !empty($network['callsign'])
+                    && ($source === 'sayintentions' || !in_array($bookedNetwork, ['VATSIM', 'IVAO'], true) || $bookedNetwork === strtoupper($source))) {
+                    $previousSessions[$id][$source] = array_intersect_key($network, [
+                        'callsign' => true, 'session' => true, 'aircraft' => true,
+                    ]);
+                }
+            }
+        }
+
+        $links = [];
+        $sessions = [];
+        foreach ($rows as $key => $row) {
+            $booking = $row['vamsys'];
+            $id = $booking['session'];
+            if ($booking['phase'] !== 'Arrived') {
+                continue;
+            }
+            $knownSessions = $previousSessions[$id] ?? [];
+            foreach ($history as $source => $bookings) {
+                if (!isset($knownSessions[$source]) && isset($bookings[$id])) {
+                    $match = $bookings[$id];
+                    $knownSessions[$source] = ['callsign' => ActiveFlights::callsign($match['key']), 'session' => $match['session']];
+                }
+            }
+            if ($knownSessions === []) {
+                continue;
+            }
+            $sessions[$id] = $knownSessions;
+            foreach ($knownSessions as $source => $previous) {
+                $networkKey = $previous['callsign'] . ($source === 'ivao' ? ':ivao' : '');
+                $track = $tracks[$source][$networkKey] ?? null;
+                if ($track === null || $track['session'] !== $previous['session']
+                    || ($track['departure'] !== null && $booking['departure'] !== null && $track['departure'] !== $booking['departure'])
+                    || (!empty($track['aircraft']) && !empty($previous['aircraft']) && $track['aircraft'] !== $previous['aircraft'])) {
+                    continue;
+                }
+                $links[$key][$source] = $networkKey;
+            }
+        }
+        return [$links, $sessions];
+    }
+
     public static function canPreviewScheduled(array $booking, ?array $track, int $now): bool
     {
         return $track !== null && $track['on_ground'] && self::fresh($track, $now)

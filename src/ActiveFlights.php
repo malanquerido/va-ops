@@ -10,6 +10,7 @@ final class ActiveFlights
 {
     private const CACHE_KEY = 'ops-active-flights';
     private const MATCH_CACHE_KEY = 'ops-flight-matching';
+    private const SCHEDULED_GRACE_SECONDS = 2 * 3600;
 
     public function __construct(
         private Cache $cache,
@@ -82,6 +83,28 @@ final class ActiveFlights
                         continue;
                     }
                     unset($snapshot['flights'][$networkKey][$source]);
+                }
+            }
+            foreach ($snapshot['bookings'] ?? [] as $key => $booking) {
+                if ($booking['vamsys']['phase'] === 'Arrived') {
+                    $callsign = $booking['vatsim']['callsign'] ?? $booking['ivao']['callsign'] ?? self::callsign($key);
+                    if ($callsign !== self::callsign($key)) {
+                        $snapshot['bookings'][$callsign . ':booking-' . $booking['vamsys']['session']] = $booking;
+                        unset($snapshot['bookings'][$key]);
+                    }
+                    continue;
+                }
+                if ($booking['vamsys']['phase'] !== 'Scheduled') {
+                    continue;
+                }
+                $online = $booking['vatsim'] ?? $booking['ivao'] ?? $booking['sayintentions'] ?? null;
+                if ($online !== null) {
+                    $snapshot['bookings'][$key]['vamsys']['phase'] = match ($online['sample']['phase'] ?? null) {
+                        null, 'On ground' => 'Preflight',
+                        default => $online['sample']['phase'],
+                    };
+                } elseif (($booking['vamsys']['scheduled_off_blocks_at'] ?? PHP_INT_MAX) < $now - self::SCHEDULED_GRACE_SECONDS) {
+                    unset($snapshot['bookings'][$key]);
                 }
             }
             $snapshot['flights'] = array_filter($snapshot['flights']) + ($snapshot['bookings'] ?? []);
@@ -503,6 +526,8 @@ final class ActiveFlights
             $rows, $prefixes, $report, $now, FlightMatching::confirmedLandings($history, $tracks, $now)) : [];
         $links = $sources['vamsys'] ? FlightMatching::scheduledLinks(
             $bookingRows, $tracks, $bookings, $previousLegs, $now) : [];
+        [$arrivedLinks, $arrivedSessions] = FlightMatching::arrivedLinks(
+            $bookingRows, $tracks, $previousFlights, $previousSnapshot['arrived_sessions'] ?? [], $history);
         if ($sources['vamsys']) {
             $current = $bookings;
             foreach ($bookingRows as $key => $row) {
@@ -523,7 +548,8 @@ final class ActiveFlights
             'checked' => $checked,
             'flights' => $rows,
             'bookings' => $bookingRows,
-            'booking_links' => $links + $pendingLinks,
+            'booking_links' => $links + $pendingLinks + $arrivedLinks,
+            'arrived_sessions' => $arrivedSessions,
             'previous_legs' => $previousLegs,
         ], 2 * $this->liveDataMaxAgeSeconds);
         return $matches;

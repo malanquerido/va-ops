@@ -6,12 +6,13 @@ namespace VaAcars;
 
 use RuntimeException;
 
-function telexHeading(string $station, string $type = 'TELEX'): string
+function telexHeading(string $station, string $type = 'COMPANY MSG'): string
 {
-    return "{$type} FROM {$station}";
+    $heading = "{$type} FROM {$station}";
+    return $type === 'COMPANY MSG' && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
 }
 
-function frameTelex(string $station, string $body, string $type = 'TELEX', bool $singleLine = false): string
+function frameTelex(string $station, string $body, string $type = 'COMPANY MSG', bool $singleLine = false): string
 {
     return implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n\n", [telexHeading($station, $type), $body, 'END']);
 }
@@ -41,6 +42,7 @@ final class Hoppie
     private ?string $rejection = null;
     private bool $blockedBeforeSend = false;
     private array $presence = [];
+    private array $logonReplyDeadlines = [];
 
     public function __construct(
         private Http $http,
@@ -118,12 +120,17 @@ final class Hoppie
      * False means that sending was blocked locally or rejected by Hoppie.
      * Transport or protocol failures leave acceptance unknown.
      */
-    public function send(string $station, string $recipient, string $text, bool $automatic = false): bool
+    public function send(string $station, string $recipient, string $text, bool $automatic = false, bool $logonReply = false): bool
     {
         $this->rejection = null;
         $this->blockedBeforeSend = false;
         if (!preg_match(self::STATION_PATTERN, $recipient) || trim($text) === '') {
             throw new RuntimeException('Invalid TELEX recipient or empty message.');
+        }
+        if ($automatic && !$logonReply && $this->isWaitingForLogonReply($recipient)) {
+            $this->blockedBeforeSend = true;
+            $this->rejection = 'Waiting for OPS to acknowledge the ACARS logon.';
+            return false;
         }
         if (!$automatic && strlen($text) > self::TELEX_MAX_LENGTH) {
             $this->rejection = 'TELEX exceeds the ' . self::TELEX_MAX_LENGTH . '-character limit.';
@@ -156,6 +163,10 @@ final class Hoppie
             return false;
         }
         if ($body === 'ok') {
+            if ($logonReply) {
+                unset($this->logonReplyDeadlines[$recipient]);
+                $this->cache?->expire($this->logonReplyKey($recipient));
+            }
             return true;
         }
         if (preg_match('/^error(?:\s|$)/i', $body)) {
@@ -165,6 +176,26 @@ final class Hoppie
             return false;
         }
         throw new ApiFailure("Hoppie send from {$station}: unexpected acknowledgement.", service: $this->service('telex') . ' ' . $station);
+    }
+
+    public function waitForLogonReply(string $recipient, int $until): void
+    {
+        $seconds = $until - time();
+        if ($seconds > 0) {
+            $this->logonReplyDeadlines[$recipient] = $until;
+            $this->cache?->store($this->logonReplyKey($recipient), ['pending' => true], $seconds);
+        }
+    }
+
+    private function isWaitingForLogonReply(string $recipient): bool
+    {
+        return ($this->logonReplyDeadlines[$recipient] ?? 0) > time()
+            || ($this->cache?->has($this->logonReplyKey($recipient)) ?? false);
+    }
+
+    private function logonReplyKey(string $recipient): string
+    {
+        return 'hoppie-logon-reply:' . $this->network . ':' . $recipient;
     }
 
     public function rejection(): ?string

@@ -117,6 +117,9 @@ th, td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1
 @media (width > 42rem) {
     [data-active-flights] :is(th, td) { white-space: nowrap; }
     [data-active-flights] th:first-child { width: 1%; }
+    .actions-heading { width: 1px; white-space: nowrap; }
+    .message-actions { white-space: nowrap; }
+    .message-actions .message-action-buttons { flex-wrap: nowrap; }
     .flight-booked-callsign { display: block; }
     [data-active-flights] .flight-networks { flex-wrap: nowrap; }
 }
@@ -148,16 +151,24 @@ label :is(input, select, textarea) { color: #e7eef0; }
     mask-image: linear-gradient(to bottom, #000 calc(100% - .6em), transparent);
 }
 textarea.telex-text { margin: .25rem 0; width: min(100%, calc(24ch + 1rem + 2px)); resize: none; }
-.telex-frame { width: calc(24ch + 1rem + 4px); max-width: 100%; }
+.telex-frame {
+    width: max-content;
+    max-width: 100%;
+    max-height: 12.5rem;
+    overflow: auto;
+    scrollbar-gutter: stable;
+}
 .telex-frame:focus-within { outline: 2px solid #85dec6; outline-offset: 2px; }
 .telex-fixed { color: #a4b7bf; }
 .telex-fixed:first-child { margin-bottom: 1.5em; }
 .telex-fixed:last-child { margin-top: 1.5em; }
 .telex-frame .telex-editor {
     display: block;
-    width: min(100%, 24ch);
+    box-sizing: border-box;
+    width: 24ch;
     margin: 0;
     padding: 0;
+    overflow: hidden;
     resize: none;
     background: transparent;
     border: 0;
@@ -301,7 +312,6 @@ select option { font-weight: 400; }
     font-size: .8rem;
     font-weight: 600;
 }
-.message-actions { min-width: 5rem; }
 .message-action-buttons { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
 .message-action-buttons > * { flex: 1 1 auto; }
 .message-action-buttons > :is(.delete-button, .disabled-control:has(> .delete-button)) {
@@ -421,10 +431,8 @@ select option { font-weight: 400; }
     padding: .4rem .65rem;
     border-radius: .35rem;
 }
-span.flight-connection { border: 1px solid #39515c; }
 a.flight-connection.button { text-decoration: none; }
-.flight-connection[data-state="online"] { border-color: var(--status-success); }
-.flight-connection[data-state="unknown"] { border-color: color-mix(in srgb, var(--status-pending) 60%, transparent); }
+.flight-connection[data-state="unknown"] { border-color: color-mix(in srgb, #537782 75%, var(--status-pending)); }
 .flight-info-communications { display: grid; align-content: start; gap: .65rem; min-width: 0; }
 .flight-info-radio p { margin: 0; }
 .radio-available { color: var(--status-success); margin-inline-start: .35rem; }
@@ -635,7 +643,6 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .responsive-table .telex { min-width: 0; }
     .responsive-table .telex[data-label] { padding-inline-start: .1rem; }
     .responsive-table .telex[data-label]::before { position: static; display: block; margin-bottom: .25rem; }
-    .responsive-table .message-actions[data-label] { min-width: 0; }
     .personal-settings, .template-editor { grid-template-columns: minmax(0, 1fr); }
     .personal-settings .form-pair { grid-template-columns: minmax(0, 1fr); width: 100%; }
     .personal-settings .checkbox-label { display: flex; align-items: flex-start; gap: .5rem; }
