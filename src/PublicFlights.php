@@ -49,6 +49,7 @@ final class PublicFlights
             }
             $booking = $vamsys['session'] ?? '';
             $flights[] = [
+                'sort_time' => FlightPhase::utcTime($timing['value'] ?? ($departed ? $arrival : $etd)),
                 'callsign' => (string) $callsign,
                 'departure' => $network['departure'] ?? $vamsys['departure'] ?? $sayIntentions['departure'] ?? null,
                 'arrival' => $network['arrival'] ?? $vamsys['arrival'] ?? $sayIntentions['arrival'] ?? null,
@@ -67,6 +68,14 @@ final class PublicFlights
                 ],
             ];
         }
+        usort($flights, static fn (array $left, array $right): int =>
+            FlightPhase::compareOrder($left['phase'], $left['sort_time'], $right['phase'], $right['sort_time'])
+            ?: strnatcasecmp($left['callsign'], $right['callsign']));
+        $flights = array_map(static function (array $flight): array {
+            unset($flight['sort_time']);
+            return $flight;
+        }, $flights);
+
         $status = match (count($fresh)) {
             0 => 'unavailable',
             count($sources) => 'live',

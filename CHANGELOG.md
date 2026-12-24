@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### New
+
+- OPS admins see an update notice for newer GitHub releases, with a manual update link and a 24-hour snooze.
+- Match parked company flights across vAMSYS, VATSIM, IVAO and SayIntentions even when the callsigns differ.
+- Show current vAMSYS bookings as **Scheduled** before live tracking and **Arrived** after a recorded arrival. TELEX stays visible and is disabled for scheduled flights and unreachable arrivals.
+
+### Changed
+
+- Automatic Hoppie TELEX uses a confirmed live callsign only when it is reachable and the booked callsign is offline.
+- Restore a confirmed network match for the same booking and pilot within 24 hours. Each new booking needs a fresh match.
+- Sort flights in OPS and the public widget by flight status and time. OPS also supports sorting by callsign, pilot, origin and destination.
+- Use arrow controls to sort active flights and the message log. Messages can be sorted by time or callsign.
+
+### Fixed
+
+- Automatic TELEX is marked **Expired** when retries end or the message no longer applies to the flight. DEPINFO expires on leaving the gate or two hours after scheduled departure. The message log explains the reason.
+
 ## v1.0.0
 
 The first release of ACARS & OPS, a self-hosted dispatch application for virtual airlines using vAMSYS.

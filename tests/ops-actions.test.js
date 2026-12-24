@@ -580,21 +580,30 @@ test('message filters debounce callsign input and replace the listing without na
     const message = { name: 'message', value: '', focus() {} };
     const clearMessage = { dataset: { clearFilter: 'message' } };
     const order = { name: 'order', type: 'hidden', value: 'desc' };
+    const messageSort = { name: 'message_sort', type: 'hidden', value: 'time' };
     const from = { name: 'date_from', type: 'datetime-local', value: '' };
-    const elements = Object.assign([field, order, from, message], {
-        order, namedItem: name => elements.find(element => element.name === name),
+    const elements = Object.assign([field, order, messageSort, from, message], {
+        order, message_sort: messageSort, namedItem: name => elements.find(element => element.name === name),
     });
-    const heading = {};
-    const timeAscending = {
-        dataset: { sortOrder: 'asc' },
-        setAttribute: (name, value) => { timeAscending[name] = value; },
-        addEventListener: (event, listener) => { handlers.sort = listener; },
-    };
+    function sortControl(field, label, eventName) {
+        const heading = {
+            setAttribute(name, value) { this[name] = value; },
+            removeAttribute(name) { delete this[name]; },
+        };
+        return {
+            heading, dataset: { messageSort: field, sortLabel: label },
+            closest: () => heading,
+            setAttribute(name, value) { this[name] = value; },
+            addEventListener: (event, listener) => { handlers[eventName] = listener; },
+        };
+    }
+    const timeSort = sortControl('time', 'Time', 'sort');
+    const callsignSort = sortControl('callsign', 'Callsign', 'sortCallsign');
     const form = {
         action: 'https://ops.example.com/',
         elements,
-        querySelector: () => ({ setAttribute: (name, value) => { heading[name] = value; } }),
-        querySelectorAll: selector => selector === '[data-clear-filter]' ? [clearMessage] : [timeAscending],
+        querySelector: () => null,
+        querySelectorAll: selector => selector === '[data-clear-filter]' ? [clearMessage] : [timeSort, callsignSort],
         setAttribute() {},
         removeAttribute() {},
         addEventListener: (event, listener) => { handlers[event] = listener; },
@@ -739,8 +748,8 @@ test('message filters debounce callsign input and replace the listing without na
     handlers.sort();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests[2].searchParams.get('order'), 'asc');
-    assert.equal(heading['aria-sort'], 'ascending');
-    assert.equal(timeAscending['aria-pressed'], 'true');
+    assert.equal(timeSort.heading['aria-sort'], 'ascending');
+    assert.equal(timeSort.dataset.sortDirection, 'asc');
 
     const resendAttributes = new Map();
     const resend = {
@@ -859,4 +868,68 @@ test('message filters debounce callsign input and replace the listing without na
     await failed;
     assert.equal(readRow.dataset.unreadId, '25');
     assert.equal(readToggle.textContent, 'Mark read');
+
+    response = { listing: { rows: '<tr><td>Sorted by callsign</td></tr>', pagination: '' },
+        latest: 0, latestMessage: 8, unread: 1 };
+    handlers.sortCallsign();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.at(-1).searchParams.get('message_sort'), 'callsign');
+    assert.equal(requests.at(-1).searchParams.get('order'), 'asc');
+    assert.equal(callsignSort.heading['aria-sort'], 'ascending');
+    assert.equal(timeSort.heading['aria-sort'], undefined);
+    handlers.sortCallsign();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(callsignSort.heading['aria-sort'], 'descending');
+});
+
+test('flight sorting preserves message filters and ignores a refresh started before the sort', async () => {
+    const script = sharedScripts + fs.readFileSync(path.join(__dirname, '../httpdocs/ops.js'), 'utf8');
+    const requests = [];
+    let completeOldPoll;
+    const panel = {
+        dataset: {},
+        innerHTML: 'initial',
+        addEventListener() {},
+        setAttribute() {},
+        removeAttribute() {},
+        querySelector: () => null,
+        contains: () => false,
+    };
+    const window = {
+        location: new URL('https://ops.example.com/?callsign=EXV&message_page=3'),
+        history: { replaceState(_state, _title, url) { window.location = new URL(url); } },
+        addEventListener() {},
+    };
+    const context = {
+        URL, AbortController, window, setInterval() {},
+        document: {
+            title: 'OPS',
+            querySelector: selector => selector === '[data-active-flights]' ? panel : null,
+            querySelectorAll: () => [],
+            addEventListener() {},
+        },
+        fetch(url) {
+            requests.push(new URL(url));
+            if (requests.length === 1) {
+                return new Promise(resolve => {
+                    completeOldPoll = () => resolve({ ok: true, json: async () => ({ activeFlights: 'old default' }) });
+                });
+            }
+            return Promise.resolve({ ok: true, json: async () => ({ activeFlights: 'sorted list' }) });
+        },
+    };
+    const actions = vm.runInNewContext(script + '\n({ applyFlightSort, pollMessages })', context);
+    const oldPoll = actions.pollMessages();
+    await actions.applyFlightSort(new URLSearchParams({ flight_sort: 'pilot', flight_order: 'desc' }), 'a');
+    assert.equal(requests[1].searchParams.get('action'), 'active-flights');
+    assert.equal(window.location.searchParams.get('flight_sort'), 'pilot');
+    assert.equal(window.location.searchParams.get('flight_order'), 'desc');
+    assert.equal(window.location.searchParams.get('callsign'), 'EXV');
+    assert.equal(window.location.searchParams.get('message_page'), '3');
+    completeOldPoll();
+    await oldPoll;
+    assert.equal(panel.innerHTML, 'sorted list');
+    await actions.pollMessages();
+    assert.equal(requests[2].searchParams.get('flight_sort'), 'pilot');
+    assert.equal(requests[2].searchParams.get('flight_order'), 'desc');
 });

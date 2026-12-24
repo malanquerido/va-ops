@@ -12,6 +12,7 @@ final class OpsLog
 {
     public const AUTOMATIC_WAIT_SECONDS = 600;
     public const DEPARTURE_KEY_PREFIX = 'departure:';
+    public const DEPARTURE_WAIT_SECONDS = 7200;
     private const WAITS_AT_GATE = "EXISTS (SELECT 1 FROM automatic_messages queued
         WHERE queued.message_id = m.id AND queued.delivery_key GLOB '" . self::DEPARTURE_KEY_PREFIX . "*')";
     private const MESSAGE_FIELDS = "m.*, COALESCE(d.type, 'telex') AS type,
@@ -33,8 +34,10 @@ final class OpsLog
         $this->db->exec('CREATE INDEX IF NOT EXISTS messages_status ON messages (status, id)');
         $this->db->exec('CREATE INDEX IF NOT EXISTS messages_stamp ON messages (stamp)');
         $this->db->exec('CREATE TABLE IF NOT EXISTS automatic_messages (
-            delivery_key TEXT PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE
+            delivery_key TEXT PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            departure_std INTEGER
         )');
+        $this->ensureDepartureStdColumn();
         $this->db->exec('CREATE INDEX IF NOT EXISTS automatic_message_id ON automatic_messages (message_id)');
         $this->db->exec('CREATE TABLE IF NOT EXISTS message_submissions (
             token TEXT PRIMARY KEY, stamp INTEGER NOT NULL
@@ -62,6 +65,25 @@ final class OpsLog
             message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
             actor TEXT NOT NULL, PRIMARY KEY (message_id, actor)
         )');
+    }
+
+    private function ensureDepartureStdColumn(): void
+    {
+        $hasColumn = "SELECT 1 FROM pragma_table_info('automatic_messages') WHERE name = 'departure_std'";
+        if ($this->db->querySingle($hasColumn) !== null) {
+            return;
+        }
+        // Cron and OPS can both open the database as soon as the update is deployed.
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            if ($this->db->querySingle($hasColumn) === null) {
+                $this->db->exec('ALTER TABLE automatic_messages ADD COLUMN departure_std INTEGER');
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $error) {
+            $this->db->exec('ROLLBACK');
+            throw $error;
+        }
     }
 
     public function record(
@@ -95,9 +117,10 @@ final class OpsLog
     {
         [$where, $parameters] = self::messageCriteria($filters);
         $order = ($filters['order'] ?? '') === 'asc' ? 'ASC' : 'DESC';
+        $sort = ($filters['sort'] ?? '') === 'callsign' ? "m.aircraft $order, m.stamp DESC, m.id DESC" : "m.stamp $order, m.id $order";
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ", r.actor IS NULL AND m.kind = 'manual_in' AND m.status = 'received' AS unread FROM "
             . self::MESSAGE_TABLES . ' LEFT JOIN message_reads r ON r.message_id = m.id AND r.actor = ?'
-            . $where . " ORDER BY m.stamp $order, m.id $order LIMIT ? OFFSET ?", [$actor, ...$parameters, $limit, $offset]);
+            . $where . " ORDER BY $sort LIMIT ? OFFSET ?", [$actor, ...$parameters, $limit, $offset]);
     }
 
     public function countMessages(array $filters): int
@@ -217,15 +240,22 @@ final class OpsLog
         $this->query("UPDATE messages SET body = ? WHERE id = ? AND status = 'pending'", [$body, $id]);
     }
 
+    public function retargetPending(int $id, string $station, string $aircraft, string $body): void
+    {
+        $this->query("UPDATE messages SET station = ?, aircraft = ?, body = ? WHERE id = ? AND status = 'pending'",
+            [$station, $aircraft, $body, $id]);
+    }
+
     public function deferAutomatic(?string $key, string $station, string $aircraft, string $kind, string $text, string $reason,
-        string $network = Hoppie::VATSIM): void
+        string $network = Hoppie::VATSIM, ?int $departureStd = null): void
     {
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $id = $this->record($station, $aircraft, $kind, $text, 'pending', network: $network, error: $reason);
             if ($key !== null) {
-                $this->query('INSERT INTO automatic_messages (delivery_key, message_id) VALUES (?, ?)
-                    ON CONFLICT(delivery_key) DO UPDATE SET message_id = excluded.message_id', [$key, $id]);
+                $this->query('INSERT INTO automatic_messages (delivery_key, message_id, departure_std) VALUES (?, ?, ?)
+                    ON CONFLICT(delivery_key) DO UPDATE SET message_id = excluded.message_id, departure_std = excluded.departure_std',
+                    [$key, $id, $departureStd]);
             }
             $this->db->exec('COMMIT');
         } catch (\Throwable $error) {
@@ -236,7 +266,7 @@ final class OpsLog
 
     public function deferredAutomatic(string $key): ?array
     {
-        return $this->query('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
+        return $this->query('SELECT ' . self::MESSAGE_FIELDS . ', aqueue.departure_std FROM ' . self::MESSAGE_TABLES
             . ' JOIN automatic_messages aqueue ON aqueue.message_id = m.id WHERE aqueue.delivery_key = ?', [$key])
             ->fetchArray(SQLITE3_ASSOC) ?: null;
     }
@@ -248,12 +278,32 @@ final class OpsLog
                 AND COALESCE(d.network, 'hoppie') = ? ORDER BY m.id", [$station, $network]);
     }
 
+    public function expirePendingDeparture(array $message, int $now): bool
+    {
+        $std = $message['departure_std'];
+        if (($std ?? $message['stamp']) > $now - self::DEPARTURE_WAIT_SECONDS) {
+            return false;
+        }
+        $this->setStatus($message['id'], 'expired', $std === null
+            ? 'OPS stopped retrying DEPINFO after two hours because no scheduled departure time was available.'
+            : 'OPS stopped retrying DEPINFO two hours after the scheduled departure at ' . gmdate('H:i', $std) . ' UTC.');
+        return true;
+    }
+
     public function expireAutomatic(int $now): void
     {
+        foreach ($this->rows("SELECT m.id, m.stamp, queued.departure_std FROM messages m
+            JOIN automatic_messages queued ON queued.message_id = m.id
+            WHERE m.status = 'pending' AND queued.delivery_key GLOB '" . self::DEPARTURE_KEY_PREFIX . "*'
+            AND COALESCE(queued.departure_std, m.stamp) <= ?", [$now - self::DEPARTURE_WAIT_SECONDS]) as $message) {
+            $this->expirePendingDeparture($message, $now);
+        }
         foreach ($this->rows("SELECT m.id, d.error FROM " . self::MESSAGE_TABLES
             . " WHERE m.status = 'pending' AND m.stamp <= ? AND NOT " . self::WAITS_AT_GATE,
             [$now - self::AUTOMATIC_WAIT_SECONDS]) as $message) {
-            $this->setStatus($message['id'], 'rejected', 'Could not send within 10 minutes. ' . $message['error']);
+            $lastIssue = trim((string) $message['error']);
+            $this->setStatus($message['id'], 'expired', 'OPS stopped retrying after 10 minutes.'
+                . ($lastIssue === '' ? '' : ' Last delivery issue: ' . $lastIssue));
         }
     }
 

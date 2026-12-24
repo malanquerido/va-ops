@@ -16,6 +16,9 @@ function messageFilterQuery(): array
             $filters[$name] = $value;
         }
     }
+    if (field($_GET, 'message_sort') === 'callsign') {
+        $filters['message_sort'] = 'callsign';
+    }
     $message = trim(field($_GET, 'message'));
     if (preg_match('/^.{3,120}$/usD', $message)) {
         $filters['message'] = $message;
@@ -26,7 +29,7 @@ function messageFilterQuery(): array
 function messageFilters(array $stations): array
 {
     $input = messageFilterQuery();
-    $filters = ['order' => $input['order'] ?? 'desc'];
+    $filters = ['order' => $input['order'] ?? 'desc', 'sort' => $input['message_sort'] ?? 'time'];
     $station = $input['station'] ?? '';
     $callsign = strtoupper(trim($input['callsign'] ?? ''));
     $type = $input['type'] ?? '';
@@ -117,6 +120,9 @@ function renderPageSelect(int $page, int $lastPage, string $parameter, string $u
 function conversationTarget(OpsLog $log, array $routes, ?array $flights, int $messageId, string $aircraft, array $online = []): ?array
 {
     $target = $messageId > 0 ? $log->replyTarget($messageId) : null;
+    if ($messageId === 0 && !empty($flights['flights'][$aircraft]['vamsys']['no_live_telex'])) {
+        return null;
+    }
     $callsign = ActiveFlights::callsign($aircraft);
     if ($target === null && ($messageId > 0 || (!isset($flights['flights'][$aircraft]) && !($callsign === $aircraft && isset($online[$callsign]))))) {
         return null;
@@ -144,7 +150,7 @@ function renderDashboard(
     beginPage();
     $stations = array_values(array_unique($routes));
     navigation($home, $csrf, $actor, $dataOutdated, 'Dashboard', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '');
-    echo '<div data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '">',
+    echo '<div id="active-flights" data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '">',
         activeFlightsPanel($flights, $routes, $hoppie, $config, $showTelex), '</div>';
     if (!$showTelex) {
         echo '<div id="composer-host"></div>';
@@ -161,11 +167,13 @@ function renderDashboard(
         ' aria-expanded="false" aria-controls="message-filter-row" hidden>Show filters</button>';
     $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], messagePageNumber(), $flights, array_keys($hoppie));
     $order = ($filters['order'] ?? '') === 'asc' ? 'asc' : 'desc';
+    $sort = ($filters['sort'] ?? '') === 'callsign' ? 'callsign' : 'time';
     echo '<form method="get" data-message-filters action="', escape($home), '">',
         '<input type="hidden" name="order" value="', $order, '">',
+        '<input type="hidden" name="message_sort" value="', $sort, '">',
         '<div class="table-wrap"><table class="responsive-table messages" role="table"><thead>';
     renderMessageFilters($home, $stations, $log->types());
-    renderMessageHeadings(true, $order);
+    renderMessageHeadings(true, $order, $sort);
     echo '</thead><tbody id="message-rows" data-messages>', $listing['rows'], '</tbody></table></div></form>',
         '<div data-pagination>', $listing['pagination'], '</div>',
         '</section><div id="composer-host">', $composer, '</div>';
@@ -238,6 +246,16 @@ function opsSayRecipient(Config $config, array $flight): ?array
         ? $recipient : null;
 }
 
+function flightTelexBlockedReason(array $flight): ?string
+{
+    if (empty($flight['vamsys']['no_live_telex'])) {
+        return null;
+    }
+    return ($flight['vamsys']['phase'] ?? '') === 'Scheduled'
+        ? 'TELEX is unavailable until this flight starts.'
+        : "Waiting to confirm the new flight's live callsign.";
+}
+
 function canOpenFlightTelex(Config $config, array $flight, array $sources, ?string $presence): bool
 {
     return $presence === 'online'
@@ -289,7 +307,8 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
                 default => 'Unknown',
             };
         } elseif (array_key_exists($key, $sources)) {
-            $status = !$sources[$key] ? 'Unknown' : (isset($flight[$key]) && !$otherAtcNetwork ? 'Online' : 'Offline');
+            $status = !$sources[$key] ? 'Unknown'
+                : (isset($flight[$key]) && empty($flight[$key]['booking_only']) && !$otherAtcNetwork ? 'Online' : 'Offline');
         } else {
             continue;
         }
@@ -352,6 +371,91 @@ function activeFlightAircraft(array $flight): ?string
     return is_string($type) && preg_match('~^([A-Z0-9]{2,6})(?:/|$)~D', strtoupper($type), $match) ? $match[1] : null;
 }
 
+function activeFlightSortColumns(): array
+{
+    return ['callsign' => 'Callsign', 'pilot' => 'Pilot', 'origin' => 'Origin', 'destination' => 'Dest.', 'status' => 'Status'];
+}
+
+function activeFlightSort(): array
+{
+    $column = field($_GET, 'flight_sort');
+    return [isset(activeFlightSortColumns()[$column]) ? $column : 'status',
+        field($_GET, 'flight_order') === 'desc' ? 'desc' : 'asc'];
+}
+
+function activeFlightRows(array $snapshot, string $column, string $order): array
+{
+    $rows = [];
+    foreach ($snapshot['flights'] as $flightKey => $flight) {
+        $callsign = ActiveFlights::callsign($flightKey);
+        $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
+        [$pilot, $profile] = activeFlightPilot($flight, $snapshot['sources'], $callsign);
+        $rows[] = [
+            'flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'pilot' => $pilot, 'profile' => $profile,
+            'origin' => $network['departure'] ?? $flight['vamsys']['departure'] ?? $flight['sayintentions']['departure'] ?? null,
+            'destination' => $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? null,
+            'actual' => $flight['vamsys']['phase'] ?? null, 'estimated' => $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null,
+            'phaseSource' => isset($network['sample']['phase']) ? (isset($flight['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
+            'timing' => ActiveFlights::timing($flight, $snapshot['sources']),
+        ];
+    }
+    usort($rows, static function (array $left, array $right) use ($column, $order): int {
+        if ($column === 'status') {
+            $result = FlightPhase::compareOrder($left['actual'] ?? $left['estimated'], $left['timing']['value'] ?? null,
+                $right['actual'] ?? $right['estimated'], $right['timing']['value'] ?? null, $order === 'desc');
+        } else {
+            $a = $left[$column];
+            $b = $right[$column];
+            $aMissing = $a === null || $a === '' || $a === '—';
+            $bMissing = $b === null || $b === '' || $b === '—';
+            $result = ($aMissing || $bMissing) ? $aMissing <=> $bMissing
+                : ($order === 'desc' ? strnatcasecmp($b, $a) : strnatcasecmp($a, $b));
+        }
+        return $result ?: strnatcasecmp($left['callsign'], $right['callsign']) ?: strcmp($left['flightKey'], $right['flightKey']);
+    });
+    return $rows;
+}
+
+function renderSortArrows(): void
+{
+    echo '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
+        ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">',
+        '<path class="sort-arrow-up" d="M5 12V4m-2 2 2-2 2 2"/>',
+        '<path class="sort-arrow-down" d="M11 4v8m-2-2 2 2 2-2"/></svg>';
+}
+
+function renderActiveFlightSortLink(string $field, string $label, string $column, string $order, array $query): void
+{
+    $selected = $field === $column;
+    $next = $selected && $order === 'asc' ? 'desc' : 'asc';
+    $direction = $next === 'asc' ? 'ascending' : 'descending';
+    $url = '?' . http_build_query([...$query, 'flight_sort' => $field, 'flight_order' => $next]) . '#active-flights';
+    echo '<a class="message-header-icon flight-sort-icon" href="', escape($url), '" data-flight-sort-link="', escape($field),
+        '" data-sort-direction="', $selected ? $order : '', '" aria-label="Sort flights by ', escape($label), ', ', $direction,
+        '" title="Sort by ', escape($label), ', ', $direction, '">';
+    renderSortArrows();
+    echo '</a>';
+}
+
+function renderActiveFlightSortHeading(string $field, string $label, string $column, string $order, array $query): void
+{
+    echo '<th scope="col"', $field === $column ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
+        '><div class="message-heading-tools">', escape($label);
+    renderActiveFlightSortLink($field, $field === 'destination' ? 'Destination' : $label, $column, $order, $query);
+    echo '</div></th>';
+}
+
+function renderMobileFlightSort(string $column, string $order, array $query): void
+{
+    echo '<div class="flight-sort-mobile" role="group" aria-label="Sort active flights">';
+    foreach (activeFlightSortColumns() as $field => $label) {
+        echo '<span>', escape($label);
+        renderActiveFlightSortLink($field, $field === 'destination' ? 'Destination' : $label, $column, $order, $query);
+        echo '</span>';
+    }
+    echo '</div>';
+}
+
 function activeFlightsPanel(?array $snapshot, array $routes, array $hoppie, Config $config, bool $showTelex): string
 {
     $flights = $snapshot['flights'] ?? [];
@@ -360,7 +464,6 @@ function activeFlightsPanel(?array $snapshot, array $routes, array $hoppie, Conf
             $flights[$callsign] ??= [];
         }
     }
-    ksort($flights, SORT_NATURAL);
     if ($snapshot !== null || $flights !== []) {
         $snapshot ??= ['sources' => [], 'updated' => time()];
         $snapshot['flights'] = $flights;
@@ -389,32 +492,44 @@ function renderActiveFlights(?array $snapshot, array $routes, array $hoppie, Con
         echo '<p>No active company flights in the available sources.</p></section>';
         return;
     }
-    echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>',
-        '<th>Callsign</th><th>Pilot</th><th>Origin</th><th>Dest.</th><th>A/C</th><th>Time</th><th>Status</th>',
-        '<th>Networks</th><th class="flight-action">Action</th></tr></thead><tbody>';
-    foreach ($snapshot['flights'] as $flightKey => $flight) {
-        $callsign = ActiveFlights::callsign($flightKey);
+    [$column, $order] = activeFlightSort();
+    $query = messageFilterQuery();
+    if (messagePageNumber() > 1) {
+        $query['message_page'] = messagePageNumber();
+    }
+    renderMobileFlightSort($column, $order, $query);
+    echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
+    foreach (activeFlightSortColumns() as $field => $label) {
+        if ($field === 'status') {
+            echo '<th scope="col">A/C</th><th scope="col">Time</th>';
+        }
+        renderActiveFlightSortHeading($field, $label, $column, $order, $query);
+    }
+    echo '<th scope="col">Networks</th><th scope="col" class="flight-action">Action</th></tr></thead><tbody>';
+    foreach (activeFlightRows($snapshot, $column, $order) as $row) {
+        ['flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'origin' => $dep, 'destination' => $arr,
+            'pilot' => $pilot, 'profile' => $profile, 'actual' => $actual, 'estimated' => $estimated, 'phaseSource' => $phaseSource,
+            'timing' => $timing] = $row;
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
-        $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
-        $dep = $network['departure'] ?? $flight['vamsys']['departure'] ?? $flight['sayintentions']['departure'] ?? '—';
-        $arr = $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? '—';
         $aircraft = activeFlightAircraft($flight) ?? '—';
         $station = Config::stationForCallsign((string) $callsign, $routes);
         $only = ActiveFlights::hoppieRoute($flight);
-        $presence = $station === null || ($ambiguous && $only === null) ? null : hoppiePresence($hoppie, $station, $callsign, $only);
-        $actual = $flight['vamsys']['phase'] ?? null;
-        $estimated = $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null;
-        $phaseSource = isset($network['sample']['phase']) ? (isset($flight['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions';
-        [$pilot, $profile] = activeFlightPilot($flight, $snapshot['sources'], $callsign);
-        echo '<tr><th scope="row">', escape($callsign), '</th><td data-label="Pilot">';
+        $blockedReason = flightTelexBlockedReason($flight);
+        $presence = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
+            ? null : hoppiePresence($hoppie, $station, $callsign, $only);
+        echo '<tr><th scope="row">', escape($callsign);
+        $bookedCallsign = $flight['vamsys']['callsign'] ?? $callsign;
+        if ($bookedCallsign !== $callsign) {
+            echo '<div class="muted"><small>Booked as ', escape($bookedCallsign), '</small></div>';
+        }
+        echo '</th><td data-label="Pilot">';
         if ($profile !== null) {
             echo '<a target="_blank" rel="noopener noreferrer" href="', escape($profile), '">', escape($pilot), '</a>';
         } else {
             echo escape($pilot);
         }
-        echo '</td><td data-label="Origin">', escape($dep), '</td><td data-label="Dest.">', escape($arr),
+        echo '</td><td data-label="Origin">', escape($dep ?? '—'), '</td><td data-label="Dest.">', escape($arr ?? '—'),
             '</td><td data-label="A/C">', escape($aircraft), '</td>';
-        $timing = ActiveFlights::timing($flight, $snapshot['sources']);
         echo '<td data-label="Time">', $timing === null || $timing['value'] === '—' ? '—'
             : '<span class="message-token" title="' . escape($timing['description']) . '"><small class="muted">'
                 . escape($timing['label']) . '</small> ' . escape($timing['value']) . '</span>', '</td>';
@@ -424,7 +539,7 @@ function renderActiveFlights(?array $snapshot, array $routes, array $hoppie, Con
         }
         echo escape($actual ?? $estimated ?? '—'), '</td>';
         echo '<td data-label="Networks"><div class="flight-networks">';
-        foreach (flightNetworks($flight, $snapshot['sources'], $presence, $showTelex) as $network) {
+        foreach (flightNetworks($flight, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
             renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null);
         }
         echo '</div></td><td class="flight-action" data-label="Action"><div class="flight-actions">',
@@ -433,12 +548,12 @@ function renderActiveFlights(?array $snapshot, array $routes, array $hoppie, Con
             echo '</div></td></tr>';
             continue;
         }
-        $options = $station === null ? [] : hoppieOptions($hoppie, $station, $callsign, $only);
-        if ($hoppie !== [] && (!$ambiguous || $only !== null) && $station !== null
+        $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $callsign, $only);
+        if ($blockedReason === null && $hoppie !== [] && (!$ambiguous || $only !== null) && $station !== null
             && (in_array(null, $options, true) || canOpenFlightTelex($config, $flight, $snapshot['sources'], null))) {
             composerLink(['aircraft' => $flightKey], 'TELEX');
         } else {
-            $reason = match (true) {
+            $reason = $blockedReason ?? match (true) {
                 $hoppie === [] => Hoppie::MISSING_LOGON,
                 $ambiguous && $only === null => 'This callsign matches multiple flights.',
                 $station === null => 'No company ground station is configured for this callsign.',
@@ -499,24 +614,32 @@ function renderOptions(array $options, string $selected): void
     }
 }
 
-function renderMessageHeadings(bool $actions, ?string $order = null): void
+function renderMessageSortHeading(string $field, string $label, string $sort, string $order): void
+{
+    $selected = $sort === $field;
+    $next = $selected ? ($order === 'asc' ? 'desc' : 'asc') : ($field === 'time' ? 'desc' : 'asc');
+    $hint = 'Sort messages by ' . $label . ', ' . ($next === 'asc' ? 'ascending' : 'descending');
+    echo '<th scope="col" data-message-sort-heading="', $field, '"',
+        $selected ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
+        '><div class="message-heading-tools"><span>',
+        $field === 'callsign' ? '<span class="message-station-prefix">Station ↔ </span>' : '', escape($label),
+        '</span><button type="button" class="message-header-icon" data-message-sort="', $field,
+        '" data-sort-label="', escape($label), '" data-sort-direction="', $selected ? $order : '',
+        '" aria-label="', escape($hint), '" title="', escape($hint), '">';
+    renderSortArrows();
+    echo '</button></div></th>';
+}
+
+function renderMessageHeadings(bool $actions, ?string $order = null, string $sort = 'time'): void
 {
     echo '<tr class="message-column-headings">';
     if ($order === null) {
-        echo '<th>Time</th>';
+        echo '<th>Time</th><th>Station ↔ Callsign</th>';
     } else {
-        echo '<th data-time-heading aria-sort="', $order === 'asc' ? 'ascending' : 'descending', '"><div class="message-heading-tools">Time',
-            '<span class="time-sort">';
-        foreach (['asc' => ['M8 13V3m-4 4 4-4 4 4', 'Oldest first'],
-            'desc' => ['M8 3v10m-4-4 4 4 4-4', 'Newest first']] as $value => [$arrow, $label]) {
-            echo '<button type="button" class="message-header-icon" data-sort-order="', $value, '" aria-label="', $label, '" title="', $label,
-                '" aria-pressed="', $order === $value ? 'true' : 'false', '">',
-                '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
-                ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="', $arrow, '"/></svg></button>';
-        }
-        echo '</span></div></th>';
+        renderMessageSortHeading('time', 'Time', $sort, $order);
+        renderMessageSortHeading('callsign', 'Callsign', $sort, $order);
     }
-    echo '<th>Station ↔ Callsign</th><th>Status</th>';
+    echo '<th>Status</th>';
     if ($actions) {
         echo '<th data-message-heading><div class="message-heading-tools">Message',
             '<button type="button" class="message-header-icon" data-expand-all aria-controls="message-rows"',
@@ -635,14 +758,16 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             'pending' => ['Pending', 'pending'],
             default => [$row['status'], 'neutral'],
         };
-        $waiting = !empty($row['waits_at_gate']) ? 'OPS will retry while the aircraft is parked at its departure airport.'
+        $waiting = !empty($row['waits_at_gate'])
+            ? 'OPS will retry while the aircraft is parked, until two hours after scheduled departure (or after queuing if no schedule was available).'
             : 'OPS will retry automatically for up to 10 minutes.';
-        $error = $row['status'] === 'pending' ? trim($waiting . ' ' . $row['error'])
-            : ($row['error'] ?? match ($row['status']) {
-            'expired' => 'This message could not be sent before its queue entry expired.',
-            'unknown' => 'No acknowledgement was recorded.',
-            default => null,
-        });
+        $detail = trim((string) ($row['error'] ?? ''));
+        $error = match ($row['status']) {
+            'pending' => trim($waiting . ' ' . $detail),
+            'expired' => $detail !== '' ? $detail : 'OPS stopped retrying because the message was no longer valid for this flight.',
+            'unknown' => $detail !== '' ? $detail : 'No acknowledgement was recorded.',
+            default => $detail !== '' ? $detail : null,
+        };
         echo '<tr data-message-id="', (int) $row['id'], '"', $unread ? ' data-unread-id="' . (int) $row['id'] . '"' : '',
             $row['status'] === 'pending' ? ' data-pending-delivery' : '',
             $muted ? ' class="message-muted"' : '',
@@ -660,7 +785,7 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             '<div class="message-status-line"><span class="message-origin" data-message-origin="', $origin, '">',
             $label, '</span>',
             '<span class="message-delivery" data-state="', $tone, '"',
-            $error === null ? '' : ' tabindex="0" title="' . escape($error) . '"',
+            $error === null ? '' : ' tabindex="0" title="' . escape($error) . '" aria-label="' . escape($status . '. ' . $error) . '"',
             '>', escape($status), '</span></div><span class="muted">',
             escape(strtoupper($row['type'])), ' · ', escape($network), '</span>',
             '</td><td class="telex', $incomingTelex ? ' telex-incoming' : '', '" data-label="Message">';

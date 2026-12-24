@@ -10,6 +10,43 @@ use Exception;
 
 final class FlightPhase
 {
+    public static function compareOrder(
+        ?string $leftPhase,
+        ?string $leftTime,
+        ?string $rightPhase,
+        ?string $rightTime,
+        bool $descending = false,
+    ): int {
+        $left = self::rank($leftPhase);
+        $right = self::rank($rightPhase);
+        if ($left !== $right) {
+            if ($left === PHP_INT_MAX || $right === PHP_INT_MAX) {
+                return $left <=> $right;
+            }
+            return $descending ? $right <=> $left : $left <=> $right;
+        }
+        return strcmp(self::utcTime($leftTime) ?? '9999Z', self::utcTime($rightTime) ?? '9999Z');
+    }
+
+    private static function rank(?string $phase): int
+    {
+        return match (strtolower(trim($phase ?? ''))) {
+            'scheduled', 'booked' => 0,
+            'preflight', 'pre-flight', 'preparing', 'parked', 'on ground' => 1,
+            'pushback', 'push back', 'pushing', 'pushing back' => 2,
+            'taxi', 'taxiing', 'taxi out', 'taxiing out', 'taxiing to runway' => 3,
+            'departing', 'takeoff', 'taking off', 'take off' => 4,
+            'climb', 'climbing' => 5,
+            'airborne', 'cruise', 'cruising', 'enroute', 'en route' => 6,
+            'descend', 'descent', 'descending' => 7,
+            'arriving', 'approach', 'approaching', 'holding' => 8,
+            'landing', 'landed' => 9,
+            'taxi in', 'taxiing in', 'taxiing to gate' => 10,
+            'arrived', 'on blocks', 'completed' => 11,
+            default => PHP_INT_MAX,
+        };
+    }
+
     public static function utcTime(mixed $value): ?string
     {
         if (is_string($value) && preg_match('/^([01][0-9]|2[0-3]):?([0-5][0-9])Z?$/D', $value, $match)) {
@@ -150,7 +187,8 @@ final class FlightPhase
         }
         return ['phase' => $phase, 'identity' => $identity, 'stamp' => $stamp, 'altitude' => (float) $altitude,
             'airborne' => $wasAirborne || $airborne, 'stopped' => $groundAtDestination && $wasAirborne && $speed <= 2,
-            'ground_at_origin' => $groundAtOrigin, 'takeoff_at' => $takeoffAt, 'landing_at' => $landingAt,
+            'ground_at_origin' => $groundAtOrigin, 'ground_at_destination' => $groundAtDestination,
+            'takeoff_at' => $takeoffAt, 'landing_at' => $landingAt,
             'distance' => $destination['distance'] ?? null,
             'route_progress' => $progress,
             'eta' => $airborne ? self::estimatedArrival($destination['distance'] ?? null, $speed, $stamp) : null];

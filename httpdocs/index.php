@@ -61,6 +61,12 @@ function opsVersion(): string
     return $version ??= trim((string) @file_get_contents(dirname(__DIR__) . '/VERSION'));
 }
 
+function opsCache(): Cache
+{
+    static $cache;
+    return $cache ??= new Cache(opsConfig()->databaseDirectory());
+}
+
 function opsAsset(string $url): string
 {
     $parts = explode('#', $url, 2);
@@ -199,13 +205,9 @@ function runOps(): never
 
     $directory = $config->databaseDirectory();
     $http = new CurlHttp();
-    $openCache = static function () use ($directory): Cache {
-        static $cache;
-        return $cache ??= new Cache($directory);
-    };
-    $operations = static function () use ($http, $openCache, $config): Vamsys {
+    $operations = static function () use ($http, $config): Vamsys {
         static $operations;
-        return $operations ??= new Vamsys($http, $openCache(), $config->get('VAMSYS_CLIENT_ID'),
+        return $operations ??= new Vamsys($http, opsCache(), $config->get('VAMSYS_CLIENT_ID'),
             $config->get('VAMSYS_CLIENT_SECRET'), $config->get('VAMSYS_SCOPE'));
     };
     $access = new OpsAccess($http, $config, $operations);
@@ -308,7 +310,14 @@ function runOps(): never
         writeOpsSessionCookie(session_id(), $expires);
     }
     session_write_close();
-    $cache = $openCache();
+    $cache = opsCache();
+    if ($method === 'POST' && field($_POST, 'action') === 'snooze-release') {
+        if (!$actor['admin']) {
+            page(403, 'Only OPS admins can dismiss update notices.');
+        }
+        (new ReleaseUpdates($cache))->snooze(opsVersion(), $actor['id'], field($_POST, 'release'));
+        redirect($access->redirectUri . (field($_POST, 'return_to') === 'Settings' ? '?action=settings' : ''));
+    }
     $log = new OpsLog($directory);
     $settings = new Settings($directory);
     $routes = $config->routes();
@@ -317,7 +326,7 @@ function runOps(): never
     $showTelex = $enabledNetworks['vatsim'] || $enabledNetworks['ivao'];
     $hoppie = $showTelex ? Hoppie::configured($config, $http, $stations, $cache) : [];
     $activeFlights = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds(), new DeliveryState($directory));
-    $snapshotForOps = static fn (): ?array => $activeFlights->snapshot(enabledNetworks: $enabledNetworks);
+    $snapshotForOps = static fn (): ?array => $activeFlights->snapshot(enabledNetworks: $enabledNetworks, includeBookings: true);
     if ($method === 'GET' && $action === 'flight-info') {
         $key = ActiveFlights::lookupKey(field($_GET, 'aircraft'));
         $callsign = ActiveFlights::callsign($key);
@@ -333,14 +342,25 @@ function runOps(): never
         $sources = $snapshot['sources'] ?? [];
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
         $only = ActiveFlights::hoppieRoute($flight);
-        $options = $station === null ? [] : hoppieOptions($hoppie, $station, $callsign, $only);
+        $blockedReason = flightTelexBlockedReason($flight);
+        $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $callsign, $only);
         $liveRoutes = array_keys($options, null, true);
-        $presence = $station === null || ($ambiguous && $only === null) ? null : hoppiePresence($hoppie, $station, $callsign, $only);
+        $presence = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
+            ? null : hoppiePresence($hoppie, $station, $callsign, $only);
         $linkRoute = $liveRoutes[0] ?? null;
+        $disabledReason = $blockedReason ?? match (true) {
+            $hoppie === [] => Hoppie::MISSING_LOGON,
+            !empty($flight['vamsys']['booking_only']) => $options[$only ?? array_key_first($hoppie)]
+                ?? 'This callsign is not reachable on Hoppie.',
+            default => null,
+        };
         respond(['flightInfo' => renderFlightInfo($callsign, $flight, $sources, $station, $presence,
-            $snapshot['updated'] ?? time(), $station !== null && $hoppie !== [] && (!$ambiguous || $only !== null)
+            $snapshot['updated'] ?? time(), $blockedReason === null && $station !== null && $hoppie !== [] && (!$ambiguous || $only !== null)
                 && ($liveRoutes !== [] || canOpenFlightTelex($config, $flight, $sources, null)), $key, $linkRoute,
-            $showTelex && $hoppie === [] ? Hoppie::MISSING_LOGON : null, $showTelex)]);
+            $showTelex ? $disabledReason : null, $showTelex && $blockedReason === null)]);
+    }
+    if ($method === 'GET' && $action === 'active-flights') {
+        respond(['activeFlights' => activeFlightsPanel($snapshotForOps(), $routes, $hoppie, $config, $showTelex)]);
     }
     if ($action === 'settings') {
         fleetSettings($method, $settings, $operations(), $csrf, $access->redirectUri, $actor,
@@ -524,7 +544,27 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
         '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></nav>',
         '<div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',
         '>Data shown may be outdated. If this message persists, please contact your system administrator to check if the cron is running.</p></div>';
+    if ($actor['admin']) {
+        $release = (new ReleaseUpdates(opsCache()))->available(opsVersion(), $actor['id']);
+        if ($release !== null) {
+            renderReleaseNotice($release, $home, $csrf, $current);
+        }
+    }
     renderActionNotice($notice);
+}
+
+function renderReleaseNotice(string $release, string $home, string $csrf, string $current): void
+{
+    echo '<aside class="release-notice" aria-label="Software update"><p>ACARS &amp; OPS ', escape($release),
+        ' is available.</p><form method="post" action="', escape($home), '">',
+        '<input type="hidden" name="csrf" value="', escape($csrf), '">',
+        '<input type="hidden" name="release" value="', escape($release), '">',
+        '<input type="hidden" name="return_to" value="', escape($current), '">',
+        '<button name="action" value="snooze-release">Later</button>',
+        '<a class="button" href="', escape(ReleaseUpdates::url($release)),
+        '" target="_blank" rel="noopener noreferrer">Update manually</a>',
+        '<button name="action" value="snooze-release" aria-label="Dismiss update notice for 24 hours"',
+        ' title="Dismiss for 24 hours">×</button></form></aside>';
 }
 
 function fleetSettings(

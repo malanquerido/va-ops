@@ -34,7 +34,7 @@ final class Arrivals
         $this->etaBuffer = $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120);
     }
 
-    public function run(array $availableStations, ?array $flights = null): array|ApiFailure|null
+    public function run(array $availableStations, ?array $flights = null, array $matches = [], array $previousLegs = []): array|ApiFailure|null
     {
         if ($availableStations === []) {
             return null;
@@ -77,6 +77,11 @@ final class Arrivals
                 continue;
             }
             $id = (string) $id;
+            $booked = $callsign;
+            $match = $matches[$id] ?? null;
+            if ($match !== null) {
+                $callsign = ActiveFlights::callsign($match['key']);
+            }
             $station = Config::stationForCallsign($callsign, $this->routes);
             if ($station === null || !in_array($station, $availableStations, true)
                 || $this->delivery->arrivalStatus($id) !== null) {
@@ -86,14 +91,32 @@ final class Arrivals
             $key = ($network === Hoppie::IVAO ? 'arrival:ivao:' : 'arrival:') . $id;
             $pending = $this->ops?->deferredAutomatic($key);
             if ($pending !== null) {
-                if ($pending['status'] === 'pending' && $pending['station'] === $station && $pending['aircraft'] === $callsign) {
-                    if ($this->hasLanded($flight, $callsign, $icao)) {
-                        $this->ops->setStatus($pending['id'], 'rejected', 'The aircraft landed before ARRINFO could be sent.');
-                    } elseif ($this->delivery->reserveArrival($id)) {
-                        $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report);
-                        if ($status !== 'unknown') {
-                            $this->delivery->finishArrival($id, $status === 'sent');
-                        }
+                if ($pending['status'] !== 'pending') {
+                    continue;
+                }
+                if ($this->hasLanded($flight, $callsign, $icao)) {
+                    $this->ops->setStatus($pending['id'], 'expired', 'The aircraft landed before ARRINFO could be sent.');
+                    continue;
+                }
+                if ($match === null && ($pending['station'] !== $station || $pending['aircraft'] !== $callsign)) {
+                    continue;
+                }
+                if ($match !== null || isset($previousLegs[$callsign])) {
+                    $reason = matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $match['ready'] ?? false, $this->report);
+                    if ($reason !== null) {
+                        $this->ops->setStatus($pending['id'], 'pending', $reason);
+                        continue;
+                    }
+                    if ($pending['station'] !== $station || $pending['aircraft'] !== $callsign) {
+                        $text = $this->message($station, $callsign, $icao, $flight, !empty($options['single_line']));
+                        $this->ops->retargetPending($pending['id'], $station, $callsign, $text);
+                        $pending = array_replace($pending, ['station' => $station, 'aircraft' => $callsign, 'body' => $text]);
+                    }
+                }
+                if ($this->delivery->reserveArrival($id)) {
+                    $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report);
+                    if ($status !== 'unknown') {
+                        $this->delivery->finishArrival($id, $status === 'sent');
                     }
                 }
                 continue;
@@ -102,7 +125,8 @@ final class Arrivals
                 continue;
             }
             try {
-                $unavailable = $this->hoppie->unavailableReason($station, $callsign);
+                $unavailable = $match === null && !isset($previousLegs[$callsign]) ? $this->hoppie->unavailableReason($station, $callsign)
+                    : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $match['ready'] ?? false, $this->report);
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
                 break;

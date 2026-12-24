@@ -25,8 +25,15 @@ final class Departures
     }
 
     /** @return array<string, true> Callsigns that received or may have received DEPINFO this run. */
-    public function run(array $availableStations, array $flightMap, ?Closure $sayFlights = null, ?int $now = null): array
-    {
+    public function run(
+        array $availableStations,
+        array $flightMap,
+        ?Closure $sayFlights = null,
+        ?int $now = null,
+        array $matchedBookings = [],
+        array $trackerAliases = [],
+        array $previousLegs = [],
+    ): array {
         if ($availableStations === [] || !$this->settings->departureInfoEnabled()) {
             return [];
         }
@@ -109,6 +116,10 @@ final class Departures
                     $seenTrackerCallsigns[$callsign] = true;
                     [$airport, $arrival] = SayIntentions::trackerAirports($flight);
                     $trackerPlans[$callsign] = ['airport' => $airport, 'arrival' => $arrival];
+                    if (isset($trackerAliases[$callsign])) {
+                        unset($trackerPlans[$callsign]);
+                        continue;
+                    }
                     if (isset($vatsimCallsigns[$callsign]) || isset($ivaoCallsigns[$callsign])
                         || departureBooking($flightMap, $callsign, $airport, 'IVAO', $arrival) !== []) {
                         continue;
@@ -139,7 +150,12 @@ final class Departures
             if (!in_array($station, $availableStations, true)) {
                 continue;
             }
-            $booking = departureBooking($flightMap, $callsign, $airport, $usesIvao ? 'IVAO' : 'VATSIM',
+            $matched = $matchedBookings[$callsign] ?? null;
+            if ($matched === null && isset($previousLegs[$callsign])) {
+                continue;
+            }
+            $newBooking = $matched['new_booking'] ?? null;
+            $booking = $matched['flight'] ?? departureBooking($flightMap, $callsign, $airport, $usesIvao ? 'IVAO' : 'VATSIM',
                 $usesIvao ? ($candidate['arrival'] ?? null) : null);
             $airport ??= icaoCode($booking['departureAirport']['icao'] ?? null);
             $candidate['arrival'] ??= icaoCode($booking['arrivalAirport']['icao'] ?? null)
@@ -150,22 +166,31 @@ final class Departures
             if ($airport === null) {
                 continue;
             }
-            $session = $candidate['session'];
+            $session = FlightMatching::legSession($candidate['session'], $newBooking);
             $key = OpsLog::DEPARTURE_KEY_PREFIX . $session;
             $phase = strtolower(FlightPhase::vamsys($booking) ?? '');
             $moving = $candidate['moving'] || str_starts_with($phase, 'push') || str_starts_with($phase, 'taxi') || !empty($progress['atd']);
             $delivery = $this->delivery->observeDeparture($session, $callsign, $airport, $now, $moving);
-            if ($delivery['status'] === 'closed') {
-                $pending = $this->ops?->deferredAutomatic($key);
-                if (($pending['status'] ?? null) === 'pending') {
-                    $this->ops->setStatus((int) $pending['id'], 'expired', 'Departure Info expired after the aircraft started moving.');
+            $pending = $this->ops?->deferredAutomatic($key);
+            if (($pending['status'] ?? null) === 'pending') {
+                if ($delivery['status'] === 'closed') {
+                    $this->ops->setStatus($pending['id'], 'expired', 'The aircraft left its parking position before DEPINFO could be sent.');
+                    continue;
+                }
+                if ($this->ops->expirePendingDeparture($pending, $now)) {
+                    continue;
                 }
             }
             if ($delivery['status'] !== 'waiting' || $candidate['arrival'] === null || ($policy['enabled'] && empty($options['selected']))) {
                 continue;
             }
+            $std = self::scheduledDeparture($progress['std'] ?? null, $delivery['first_seen']);
+            if ($std !== null && $std <= $now - OpsLog::DEPARTURE_WAIT_SECONDS) {
+                continue;
+            }
             $singleLine = !empty($options['single_line']);
-            $viffSession = isset($candidate['vatsim_pilot']) ? Viff::flightSession($candidate['vatsim_pilot']) : null;
+            $viffSession = isset($candidate['vatsim_pilot'])
+                ? FlightMatching::legSession(Viff::flightSession($candidate['vatsim_pilot']), $newBooking) : null;
             $clearance = [];
             $buildForSend = function () use ($station, $callsign, $airport, $candidate, $booking, $singleLine, $viffSession, &$clearance): string {
                 $clearance = $viffSession === null ? [] : $this->viffClearance($callsign, $airport, $candidate['vatsim_pilot']);
@@ -175,10 +200,15 @@ final class Departures
                 if (!$this->airports->onGround($airport, ...$candidate['position'])) {
                     continue;
                 }
-                $pending = $this->ops?->deferredAutomatic($key);
+                $unavailable = $matched === null ? null : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign,
+                    $booking['booking']['callsign'], $matched['ready'], $this->report);
                 if ($pending !== null) {
+                    if ($pending['status'] === 'pending' && $unavailable !== null) {
+                        $this->ops->setStatus($pending['id'], 'pending', $unavailable);
+                        continue;
+                    }
                     if ($pending['status'] === 'pending' && $pending['station'] === $station
-                        && $this->delivery->reserveDeparture($session, $now)) {
+                        && $this->delivery->reserveDeparture($session, $now, $newBooking !== null)) {
                         $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report,
                             refreshBody: $buildForSend);
                         if ($status !== 'unknown') {
@@ -191,17 +221,17 @@ final class Departures
                     }
                     continue;
                 }
-                $unavailable = $this->hoppie->unavailableReason($station, $callsign);
+                $unavailable = $matched === null ? $this->hoppie->unavailableReason($station, $callsign) : $unavailable;
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
                 break;
             }
             if ($unavailable !== null) {
                 $this->ops?->deferAutomatic($key, $station, $callsign, 'automatic_out',
-                    $this->message($station, $callsign, $airport, $candidate, $booking, $singleLine), $unavailable, $network);
+                    $this->message($station, $callsign, $airport, $candidate, $booking, $singleLine), $unavailable, $network, $std);
                 continue;
             }
-            if (!$this->delivery->reserveDeparture($session, $now)) {
+            if (!$this->delivery->reserveDeparture($session, $now, $newBooking !== null)) {
                 continue;
             }
             $text = $buildForSend();
@@ -216,7 +246,7 @@ final class Departures
             }
             $this->delivery->finishDeparture($session, $sent, $now);
             if (!$sent && $this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
-                $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection(), $network);
+                $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection(), $network, $std);
                 continue;
             }
             $this->ops?->record($station, $callsign, 'automatic_out', $text, $sent ? 'sent' : 'rejected',
@@ -253,6 +283,22 @@ final class Departures
         if ($session !== null && $clearance !== []) {
             $this->delivery->saveViffTimings($session, array_replace($this->delivery->viffTimings($session), $clearance), $now);
         }
+    }
+
+    private static function scheduledDeparture(mixed $value, int $firstSeen): ?int
+    {
+        $timestamp = FlightPhase::timestamp($value);
+        if ($timestamp !== null) {
+            return $timestamp;
+        }
+        $clock = FlightPhase::utcTime($value);
+        if ($clock === null) {
+            return null;
+        }
+        $minute = (int) substr($clock, 0, 2) * 60 + (int) substr($clock, 2, 2);
+        // Anchor time-only schedules to the nearest UTC day at first sighting.
+        $difference = $minute * 60 - $firstSeen % 86400;
+        return $firstSeen + ($difference + 129600) % 86400 - 43200;
     }
 
     public function message(

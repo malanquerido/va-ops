@@ -143,6 +143,8 @@ If your website uses a Content Security Policy, allow the OPS origin in its `scr
 
 ## Deploy an update
 
+OPS admins see a notice when the scheduled worker finds a newer GitHub release. **Later** and **×** hide that release for 24 hours for the current admin. **Update manually** opens the release page.
+
 1. Create `.maintenance` on the server and back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3`. Use a consistent [SQLite backup](https://www.sqlite.org/backup.html), or let in-flight requests and worker runs finish before copying the files.
 2. Download `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive.
 3. Deploy the supplied `.maintenance` marker and leave `MAINTENANCE=0`. The next cron run performs smoke checks and removes the marker on success. If it stays in place, check cron output. After it clears, verify OPS sign-in.

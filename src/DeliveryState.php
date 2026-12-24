@@ -79,13 +79,13 @@ final class DeliveryState
             ->fetchArray(SQLITE3_ASSOC);
     }
 
-    public function reserveDeparture(string $session, int $now): bool
+    public function reserveDeparture(string $session, int $now, bool $newBooking = false): bool
     {
         $this->departureQuery("UPDATE departure_info AS target SET status = 'pending', updated_at = ?
-            WHERE session = ? AND status = 'waiting' AND NOT EXISTS (
+            WHERE session = ? AND status = 'waiting' AND (? OR NOT EXISTS (
                 SELECT 1 FROM departure_info AS recent WHERE recent.callsign = target.callsign
                 AND recent.airport = target.airport AND recent.status IN ('pending', 'sent') AND recent.updated_at >= ?
-            )", [$now, $session, $now - 1800]);
+            ))", [$now, $session, (int) $newBooking, $now - 1800]);
         return $this->db->changes() === 1;
     }
 

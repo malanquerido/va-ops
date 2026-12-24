@@ -6,6 +6,31 @@ namespace VaAcars;
 
 use Closure;
 
+function matchedTelexBlock(
+    Hoppie $hoppie,
+    array $routes,
+    string $station,
+    string $recipient,
+    string $booked,
+    bool $ready,
+    Closure $report,
+): ?string {
+    if (!$ready) {
+        return "Waiting to confirm the flight's live callsign.";
+    }
+    $bookedStation = Config::stationForCallsign($booked, $routes);
+    if ($bookedStation === null) {
+        return 'The booked callsign has no Hoppie station.';
+    }
+    try {
+        return $recipient === $booked ? $hoppie->unavailableReason($station, $recipient)
+            : $hoppie->matchedRecipientUnavailableReason($station, $recipient, $bookedStation, $booked);
+    } catch (ApiFailure $error) {
+        $report($error->getMessage(), $error);
+        return 'Waiting for Hoppie to confirm the recipient.';
+    }
+}
+
 /** Recheck reachability. DEPINFO eligibility is checked by the departure worker. */
 function retryAutomaticTelex(
     OpsLog $log,
@@ -22,7 +47,7 @@ function retryAutomaticTelex(
     $now = time();
     if (empty($message['waits_at_gate']) && $message['stamp'] + OpsLog::AUTOMATIC_WAIT_SECONDS <= $now) {
         $log->expireAutomatic($now);
-        return 'rejected';
+        return 'expired';
     }
     $station = $message['station'];
     $aircraft = $message['aircraft'];

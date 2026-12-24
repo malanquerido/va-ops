@@ -10,6 +10,9 @@ let latestMessage = Number(board?.dataset.latestMessage ?? 0);
 let updatePending = false;
 let readRevision = 0;
 let composerRequest;
+let flightSortRequest;
+let flightSortRevision = 0;
+const flightSortParameters = ['flight_sort', 'flight_order'];
 const pendingReads = new Map();
 const pendingResends = new Set();
 const pendingDeletes = new Set();
@@ -521,11 +524,50 @@ document.addEventListener('click', async event => {
     }
 });
 
+async function applyFlightSort(parameters, focus) {
+    flightSortRequest?.abort();
+    const request = new AbortController();
+    flightSortRequest = request;
+    flightSortRevision++;
+    const endpoint = new URL(window.location.href);
+    endpoint.searchParams.set('action', 'active-flights');
+    for (const name of flightSortParameters) endpoint.searchParams.set(name, parameters.get(name));
+    activeFlightsPanel.setAttribute('aria-busy', 'true');
+    try {
+        const data = await jsonRequest(endpoint, { signal: request.signal });
+        if (flightSortRequest !== request) return;
+        if (typeof data.activeFlights !== 'string') throw new Error('Could not sort active flights.');
+        const destination = new URL(window.location.href);
+        for (const name of flightSortParameters) destination.searchParams.set(name, parameters.get(name));
+        window.history.replaceState(null, '', destination);
+        activeFlightsPanel.innerHTML = data.activeFlights;
+        activeFlightsPanel.querySelector(focus)?.focus({ preventScroll: true });
+    } catch (error) {
+        if (flightSortRequest === request) {
+            beginActionFeedback(pageActionNotice)('error', error.name === 'TypeError' ? 'Could not sort active flights.' : error.message);
+        }
+    } finally {
+        if (flightSortRequest === request) {
+            flightSortRequest = undefined;
+            activeFlightsPanel.removeAttribute('aria-busy');
+        }
+    }
+}
+
+activeFlightsPanel?.addEventListener('click', event => {
+    const link = event.target.closest('[data-flight-sort-link]');
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const region = link.closest('.flight-sort-mobile') ? '.flight-sort-mobile' : 'thead';
+    applyFlightSort(new URL(link.href).searchParams, region + ' [data-flight-sort-link="' + CSS.escape(link.dataset.flightSortLink) + '"]');
+});
+
 async function pollMessages(refresh = false) {
     if ((!board && !activeFlightsPanel) || updatePending || pendingReads.size > 0 || pendingResends.size > 0 || pendingDeletes.size > 0 || listingRequest || filterTimer !== undefined) return;
     updatePending = true;
     const revision = readRevision;
     const view = viewRevision;
+    const flightView = flightSortRevision;
     const url = new URL(window.location.href);
     url.searchParams.set('action', 'message-updates');
     url.searchParams.set('after', latestMessage);
@@ -538,7 +580,8 @@ async function pollMessages(refresh = false) {
             dataHealthWarning.hidden = !data.dataOutdated;
         }
         const messages = board?.querySelector('[data-messages]');
-        if (activeFlightsPanel && typeof data.activeFlights === 'string' && !activeFlightsPanel.contains(document.activeElement)) {
+        if (activeFlightsPanel && typeof data.activeFlights === 'string' && flightView === flightSortRevision
+            && !flightSortRequest && !activeFlightsPanel.contains(document.activeElement)) {
             activeFlightsPanel.innerHTML = data.activeFlights;
         }
         if (messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
@@ -581,8 +624,7 @@ function updateMessageListing(data) {
 }
 
 function initMessageFilters(form) {
-    const heading = form.querySelector('[data-time-heading]');
-    const sortButtons = form.querySelectorAll('[data-sort-order]');
+    const sortButtons = form.querySelectorAll('[data-message-sort]');
     const clearButtons = form.querySelectorAll('[data-clear-filter]');
     let cancelFeedback;
     const filterToggle = board.querySelector('[data-message-filter-toggle]');
@@ -601,10 +643,25 @@ function initMessageFilters(form) {
         }
     }
 
-    function showSortOrder(order) {
-        heading.setAttribute('aria-sort', order === 'asc' ? 'ascending' : 'descending');
+    function defaultSortOrder(field) {
+        return field === 'time' ? 'desc' : 'asc';
+    }
+
+    function nextSortOrder(field, current, order) {
+        return field === current ? (order === 'asc' ? 'desc' : 'asc') : defaultSortOrder(field);
+    }
+
+    function showSortOrder(sort, order) {
         for (const button of sortButtons) {
-            button.setAttribute('aria-pressed', String(button.dataset.sortOrder === order));
+            const field = button.dataset.messageSort;
+            const heading = button.closest('[data-message-sort-heading]');
+            if (field === sort) heading.setAttribute('aria-sort', order === 'asc' ? 'ascending' : 'descending');
+            else heading.removeAttribute('aria-sort');
+            button.dataset.sortDirection = field === sort ? order : '';
+            const direction = nextSortOrder(field, sort, order) === 'asc' ? 'ascending' : 'descending';
+            const hint = 'Sort messages by ' + button.dataset.sortLabel + ', ' + direction;
+            button.setAttribute('aria-label', hint);
+            button.title = hint;
         }
     }
 
@@ -633,9 +690,16 @@ function initMessageFilters(form) {
             if (listingRequest !== request) return;
             if (!data.listing) throw new Error('Could not refresh the message list.');
             updateMessageListing(data);
-            showSortOrder(destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc');
+            showSortOrder(destination.searchParams.get('message_sort') === 'callsign' ? 'callsign' : 'time',
+                destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc');
             showUnread(data.unread);
             if (data.notifications) notifyNewMessage(Number(data.latest), data.notifications);
+            if (mode) {
+                const current = new URL(window.location.href);
+                for (const name of flightSortParameters) {
+                    if (current.searchParams.has(name)) destination.searchParams.set(name, current.searchParams.get(name));
+                }
+            }
             if (mode === 'push') {
                 window.history.pushState(null, '', destination);
             }
@@ -667,7 +731,9 @@ function initMessageFilters(form) {
                 if (Array.from(term).length >= 3) url.searchParams.set(name, term);
                 continue;
             }
-            if (value !== '' && !(name === 'order' && value === 'desc')) url.searchParams.set(name, value);
+            if (value !== '' && !(name === 'order' && value === 'desc') && !(name === 'message_sort' && value === 'time')) {
+                url.searchParams.set(name, value);
+            }
         }
         url.hash = window.location.hash;
         if (url.href === window.location.href && !listingRequest) {
@@ -703,7 +769,9 @@ function initMessageFilters(form) {
     });
     for (const button of sortButtons) {
         button.addEventListener('click', () => {
-            form.elements.order.value = button.dataset.sortOrder;
+            const field = button.dataset.messageSort;
+            form.elements.order.value = nextSortOrder(field, form.elements.message_sort.value, form.elements.order.value);
+            form.elements.message_sort.value = field;
             applyFilters();
         });
     }
@@ -723,7 +791,7 @@ function initMessageFilters(form) {
         if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         for (const element of form.elements) {
-            if (element.name) element.value = element.name === 'order' ? 'desc' : '';
+            if (element.name) element.value = element.name === 'order' ? 'desc' : element.name === 'message_sort' ? 'time' : '';
         }
         syncClearButtons();
         loadListing(new URL(link.href), 'push');
@@ -732,7 +800,8 @@ function initMessageFilters(form) {
         const url = new URL(window.location.href);
         for (const element of form.elements) {
             if (!element.name) continue;
-            const value = url.searchParams.get(element.name) ?? (element.name === 'order' ? 'desc' : '');
+            const value = url.searchParams.get(element.name)
+                ?? (element.name === 'order' ? 'desc' : element.name === 'message_sort' ? 'time' : '');
             element.value = element.type === 'datetime-local' && /^\d{4}-\d{2}-\d{2}$/.test(value)
                 ? value + (element.name === 'date_from' ? 'T00:00' : 'T23:59') : value;
         }

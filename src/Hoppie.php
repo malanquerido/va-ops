@@ -225,6 +225,27 @@ final class Hoppie
         return self::presenceMessage($this->presenceForSend($station, $recipient, $receivedFromRecipient), $station, $recipient);
     }
 
+    public function matchedRecipientUnavailableReason(string $station, string $recipient, string $bookedStation, string $booked): ?string
+    {
+        $liveStatus = $this->cachedPresence($station, $recipient, self::SEND_PRESENCE_MAX_AGE);
+        $bookedStatus = $this->cachedPresence($bookedStation, $booked, self::SEND_PRESENCE_MAX_AGE);
+        if ($liveStatus === null || $bookedStatus === null) {
+            $statuses = $this->refreshPresence($station, [$recipient => $station, $booked => $bookedStation]);
+            $liveStatus = $statuses[$recipient];
+            $bookedStatus = $statuses[$booked];
+        }
+        if ($liveStatus === 'online' && $bookedStatus === 'online') {
+            return 'Both the live and booked callsigns are reachable on Hoppie.';
+        }
+        if ($bookedStatus === 'online') {
+            return 'Only the booked callsign is reachable on Hoppie.';
+        }
+        if ($bookedStatus !== 'offline') {
+            return 'Waiting to confirm that the booked callsign is offline on Hoppie.';
+        }
+        return self::presenceMessage($liveStatus, $station, $recipient);
+    }
+
     private function presenceForSend(string $station, string $recipient, bool $receivedFromRecipient = false): ?string
     {
         $status = $this->cachedPresence($station, $recipient, self::SEND_PRESENCE_MAX_AGE);

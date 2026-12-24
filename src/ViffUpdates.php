@@ -25,8 +25,14 @@ final class ViffUpdates
     }
 
     /** @param array<string, true> $departureNotices Callsigns notified by DEPINFO this run. */
-    public function run(array $availableStations, array $flightMap, ?int $now = null, array $departureNotices = []): void
-    {
+    public function run(
+        array $availableStations,
+        array $flightMap,
+        ?int $now = null,
+        array $departureNotices = [],
+        array $matchedBookings = [],
+        array $previousLegs = [],
+    ): void {
         if ($availableStations === [] || !$this->settings->telexEnabled('viff') || !$this->viff->available()) {
             return;
         }
@@ -46,23 +52,31 @@ final class ViffUpdates
             $station = Config::stationForCallsign($callsign, $this->routes);
             $airport = icaoCode($pilot['departure'] ?? null);
             $speed = $pilot['groundspeed'] ?? null;
-            $session = Viff::flightSession($pilot);
+            $matched = $matchedBookings[$callsign] ?? null;
+            if ($matched === null && isset($previousLegs[$callsign])) {
+                continue;
+            }
+            $session = FlightMatching::legSession(Viff::flightSession($pilot), $matched['new_booking'] ?? null);
             if (isset($departureNotices[$callsign]) || $station === null || !in_array($station, $availableStations, true) || $airport === null
                 || !is_numeric($speed) || $speed < 0 || $session === null) {
                 continue;
             }
-            $booking = departureBooking($flightMap, $callsign, $airport);
+            $booking = $matched['flight'] ?? departureBooking($flightMap, $callsign, $airport);
             $registration = strtoupper(telexField($booking['aircraft']['registration'] ?? null, ''));
             $options = $policy['aircraft'][$registration] ?? [];
-            if (($policy['enabled'] && empty($options['selected'])) || !empty($booking['progress']['atd'])) {
+            if ($policy['enabled'] && empty($options['selected'])) {
                 continue;
             }
+            $key = 'viff:' . $session;
             $previous = $this->delivery->viffTimings($session);
-            if ($previous['airborne']) {
-                continue;
-            }
-            if ($speed >= self::TAKEOFF_SPEED) {
-                $this->delivery->saveViffTimings($session, array_replace($previous, ['airborne' => 1]), $now);
+            if (!empty($booking['progress']['atd']) || $previous['airborne'] || $speed >= self::TAKEOFF_SPEED) {
+                if (!$previous['airborne'] && empty($booking['progress']['atd'])) {
+                    $this->delivery->saveViffTimings($session, array_replace($previous, ['airborne' => 1]), $now);
+                }
+                $pending = $this->ops?->deferredAutomatic($key);
+                if (($pending['status'] ?? null) === 'pending') {
+                    $this->ops->setStatus($pending['id'], 'expired', 'The aircraft had already departed before SLOTINFO could be sent.');
+                }
                 continue;
             }
             if ($speed > self::MAX_TAXI_SPEED) {
@@ -72,15 +86,18 @@ final class ViffUpdates
                 if (!$this->airports->onGround($airport, $pilot['latitude'] ?? null, $pilot['longitude'] ?? null, $pilot['altitude'] ?? null)) {
                     continue;
                 }
-                $key = 'viff:' . $session;
+                $unavailable = $matched === null ? null : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign,
+                    $booking['booking']['callsign'], $matched['ready'], $this->report);
                 $pending = $this->ops?->deferredAutomatic($key);
                 if (($pending['status'] ?? null) === 'pending') {
-                    if ($pending['station'] === $station) {
+                    if ($unavailable !== null) {
+                        $this->ops->setStatus($pending['id'], 'pending', $unavailable);
+                    } elseif ($pending['station'] === $station) {
                         retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report);
                     }
                     continue;
                 }
-                if ($this->hoppie->unavailableReason($station, $callsign) !== null) {
+                if ($matched === null && $this->hoppie->unavailableReason($station, $callsign) !== null) {
                     continue;
                 }
                 $observed = $this->viff->departure($callsign, $airport, $pilot);
@@ -116,6 +133,10 @@ final class ViffUpdates
             $singleLine = !empty($options['single_line']);
             $body = implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines);
             $text = frameTelex($station, $body, 'SLOTINFO', $singleLine);
+            if ($unavailable !== null) {
+                $this->ops?->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $unavailable);
+                continue;
+            }
             try {
                 $sent = $this->hoppie->send($station, $callsign, $text, automatic: true);
             } catch (ApiFailure $error) {

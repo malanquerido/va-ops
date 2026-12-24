@@ -29,6 +29,38 @@ final class Vamsys
         return $response['data'];
     }
 
+    /** @return array{checked: int, bookings: array}|null */
+    public function currentBookings(int $now, \Closure $report): ?array
+    {
+        $key = 'vamsys-current-bookings:' . $this->clientId;
+        $cached = $this->cache->cached($key);
+        if ($cached !== null && $cached['checked'] > $now - 120) {
+            return $cached;
+        }
+        try {
+            $bookings = iterator_to_array($this->pages('vAMSYS current bookings', '/bookings', ['filter[status]' => 'current']), false);
+            $snapshot = ['checked' => $now, 'bookings' => $bookings];
+            $this->cache->store($key, $snapshot, 300);
+            return $snapshot;
+        } catch (ApiFailure $error) {
+            $report($error->getMessage(), $error);
+            return $cached;
+        }
+    }
+
+    public function bookingReference(string $kind, string $id): array
+    {
+        if ($kind === 'pilot') {
+            return $this->pilot($id) ?? [];
+        }
+        $endpoint = match ($kind) {
+            'airport' => '/airports/' . $id,
+            'fleet' => '/fleet/' . $id,
+        };
+        $data = $this->get('vAMSYS booking references', $endpoint)['data'] ?? null;
+        return is_array($data) ? $data : [];
+    }
+
     public function activities(): iterable
     {
         return $this->pages('vAMSYS activities', '/activities', ['filter[visible]' => 'true']);

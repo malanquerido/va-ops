@@ -8,13 +8,13 @@ use RuntimeException;
 
 function loadRuntime(string $entry): void
 {
-    $core = ['Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'ActiveFlights'];
+    $core = ['Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightMatching', 'ActiveFlights'];
     $modules = match ($entry) {
         'ops' => [...$core, 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
-            'OpsAccess', 'OpsDispatch', 'OpsDashboard', 'FlightInfo'],
+            'OpsAccess', 'OpsDispatch', 'OpsDashboard', 'FlightInfo', 'ReleaseUpdates'],
         'cli' => [...$core, 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
             'Requests', 'Airports', 'Arrivals', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
-            'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck'],
+            'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck', 'ReleaseUpdates', 'BookingBoard'],
         'public-flights' => [...$core, 'PublicFlights'],
         'public-events' => ['PublicEvents'],
         default => throw new RuntimeException('Unknown application entry point.'),
