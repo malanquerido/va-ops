@@ -32,6 +32,37 @@ final class OpsLog
         $this->db = openDatabase($directory, 'acars.sqlite3');
     }
 
+    private ?array $board = null;
+    private array $awaitingBoard = [];
+
+    public function registry(): FlightRegistry
+    {
+        return new FlightRegistry($this->db);
+    }
+
+    /** Inbound messages are logged immediately, before this worker pass has matched its feeds. */
+    public function useFlights(?array $board, ?string $network = null): void
+    {
+        $this->board = $board;
+        if ($network !== null) {
+            foreach ($board['flights'] ?? [] as $row) {
+                $alias = $row['vamsys']['hoppie_callsign'] ?? null;
+                if ($alias && ($id = FlightRegistry::resolve($board, $alias, $network)) !== null) {
+                    $this->registry()->rememberAddress($id, $network, $alias);
+                }
+            }
+        }
+        foreach ($this->awaitingBoard[$network] ?? [] as $id => $call) {
+            $flight = FlightRegistry::resolve($board, $call, $network);
+            if ($flight !== null) {
+                $this->registry()->rememberAddress($flight, $network, $call);
+                $this->query('UPDATE messages SET operational_flight_id = ? WHERE id = ? AND operational_flight_id IS NULL',
+                    [$flight, $id]);
+            }
+        }
+        unset($this->awaitingBoard[$network]);
+    }
+
     public static function delayMinutes(string $text): ?int
     {
         return preg_match('/^DLY[ \t]+([1-9][0-9]{0,2})(?:[ \t]+[A-Z0-9][ -~]{0,79})?$/iD', trim($text), $delay)
@@ -51,11 +82,19 @@ final class OpsLog
         ?string $dispatcherName = null,
         ?int $stamp = null,
     ): int {
+        $flight = FlightRegistry::resolve($this->board, $aircraft, $network);
         $this->query(
-            'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$stamp ?? time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor]
+            'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor, operational_flight_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM operational_flights WHERE id = ?))',
+            [$stamp ?? time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor, $flight]
         );
         $id = $this->db->lastInsertRowID();
+        if ($flight !== null && isset(Hoppie::LABELS[$network])) {
+            $this->registry()->rememberAddress($flight, $network, $aircraft);
+        }
+        if ($this->board === null && str_ends_with($kind, '_in')) {
+            $this->awaitingBoard[$network][$id] = $aircraft;
+        }
         if ($type !== 'telex' || $network !== 'hoppie' || $error !== null) {
             $this->query('INSERT INTO message_details VALUES (?, ?, ?, ?)',
                 [$id, $type, $network, $error]);
@@ -141,23 +180,27 @@ final class OpsLog
     }
 
     public function history(string $aircraft, array $stations, int $limit = Settings::DEFAULT_PAGE_SIZE, int $offset = 0, ?int $through = null,
-        ?string $network = null): array
+        ?string $network = null, ?int $flightId = null): array
     {
-        [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network);
+        [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network, $flightId);
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
             . $where . ' ORDER BY COALESCE(m.changed_at, m.stamp) DESC, m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
     }
 
-    public function countHistory(string $aircraft, array $stations, int $through, ?string $network): int
+    public function countHistory(string $aircraft, array $stations, int $through, ?string $network, ?int $flightId = null): int
     {
-        [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network);
+        [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network, $flightId);
         $tables = 'messages m' . ($network === null ? '' : ' LEFT JOIN message_details d ON d.message_id = m.id');
         return (int) $this->query('SELECT COUNT(*) FROM ' . $tables . $where, $parameters)->fetchArray(SQLITE3_NUM)[0];
     }
 
-    private static function historyCriteria(string $aircraft, array $stations, ?int $through, ?string $network): array
+    private static function historyCriteria(string $aircraft, array $stations, ?int $through, ?string $network, ?int $flightId): array
     {
         $placeholders = implode(', ', array_fill(0, count($stations), '?'));
+        if ($flightId !== null) {
+            return [" WHERE m.operational_flight_id = ? AND m.station IN ($placeholders)" . ($through === null ? '' : ' AND m.id <= ?'),
+                [$flightId, ...$stations, ...($through === null ? [] : [$through])]];
+        }
         return [" WHERE m.aircraft = ? AND m.station IN ($placeholders)" . ($through === null ? '' : ' AND m.id <= ?')
             . ($network === null ? '' : " AND COALESCE(d.network, 'hoppie') = ?"),
             [$aircraft, ...$stations, ...($through === null ? [] : [$through]), ...($network === null ? [] : [$network])]];
@@ -188,7 +231,7 @@ final class OpsLog
 
     public function flightMessage(int $id): ?array
     {
-        return $this->query("SELECT m.aircraft, m.stamp, COALESCE(d.network, 'hoppie') AS network
+        return $this->query("SELECT m.aircraft, m.stamp, m.operational_flight_id, COALESCE(d.network, 'hoppie') AS network
             FROM messages m LEFT JOIN message_details d ON d.message_id = m.id WHERE m.id = ?", [$id])
             ->fetchArray(SQLITE3_ASSOC) ?: null;
     }
@@ -373,6 +416,8 @@ final class OpsLog
     {
         $this->query('DELETE FROM messages WHERE stamp < ?', [$cutoff]);
         $this->query('DELETE FROM message_submissions WHERE stamp < ?', [$cutoff]);
+        $this->query('DELETE FROM operational_flights WHERE last_seen < ? AND NOT EXISTS
+            (SELECT 1 FROM messages WHERE operational_flight_id = operational_flights.id)', [time() - 172800]);
     }
 
     public function prepareDispatch(
@@ -414,6 +459,13 @@ final class OpsLog
             && preg_match(Hoppie::STATION_PATTERN, $message['aircraft']) === 1 && trim($message['body']) !== '';
     }
 
+    public function belongsToAnotherFlight(array $message): bool
+    {
+        $id = $message['operational_flight_id'] ?? null;
+        return $id !== null
+            && FlightRegistry::resolve($this->board, $message['aircraft'], $message['network']) !== $id;
+    }
+
     public function prepareResend(
         int $originalId,
         array $stations,
@@ -428,6 +480,9 @@ final class OpsLog
                 . ' WHERE m.id = ?', [$originalId])->fetchArray(SQLITE3_ASSOC);
             if ($original === false || !self::canResend($original, $stations)) {
                 throw new InvalidArgumentException('This automatic TELEX cannot be resent.');
+            }
+            if ($this->belongsToAnotherFlight($original)) {
+                throw new InvalidArgumentException('This TELEX no longer matches the active flight.');
             }
             if (!in_array($original['network'], $hoppieNetworks, true)) {
                 throw new InvalidArgumentException('Set the Hoppie logon for this TELEX route in .env to resend.');

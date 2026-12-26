@@ -75,6 +75,8 @@ An OPS session starts with 24 hours. Active use keeps at least 12 hours on the s
 
 At the departure stand, pilots connect with their flight callsign and send `LOGON` or `START` by TELEX to their ground station. Send `HELP` for enabled commands. Eligible flights can receive automatic Departure Info when they connect to Hoppie while still parked at their departure airport. Automatic Departure Info expires when pushback or movement begins. vIFF slot updates can still be sent during taxi when relevant values change. Arrival Info can include UKCP stands even without an arrival ATIS. On the VATSIM Hoppie route, send `STAND` to check the current UKCP assignment for your VATSIM flight plan destination. If no stand is available, try again closer to arrival. Assignments are advisory and may change. Follow ATC instructions. Admins can disable the standalone request in **Pilot requests** without changing Arrival Info. [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation) · [VATSIM UK stand guide](https://www.vatsim.uk/pilots/stand-guide)
 
+OPS keeps recent messages with the confirmed flight, including earlier callsigns on the same leg. The ACARS archive retains older or ambiguous messages without assigning them by callsign. A linked callsign opens FLT INFO while that flight remains listed.
+
 The TELEX composer shows the delivery route below the editor. Replies stay on the incoming Hoppie subnetwork. When both subnetworks have the same callsign, select the matching flight or reply to a received message. If the recipient or route changes while drafting, reopen the composer to review the new route before sending.
 
 ### Onward flights and OPS overview

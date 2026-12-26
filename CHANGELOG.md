@@ -4,6 +4,7 @@
 
 ### New
 
+- Keep ACARS conversations and FLT INFO links with the confirmed flight across callsign changes, shared cockpits and diversions. Reusing the callsign starts a separate conversation for the next flight.
 - Open FLT INFO from matched ACARS callsigns, show the last successful refresh in UTC and display when pending or expired messages changed.
 - Allow five closely related aircraft pairs on SayIntentions while keeping the booked aircraft type.
 - Show a provisional SayIntentions link for a compatible scheduled booking before the destination is available. Split the rows if the flight plan conflicts. Mark provisional network links with a yellow question mark and an explanatory tooltip.

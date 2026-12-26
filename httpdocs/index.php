@@ -454,6 +454,7 @@ function runOps(): never
     }
     $dispatcherName = $actor['name'] !== '' ? $actor['name'] : 'Pilot #' . $actor['id'];
     if ($method === 'POST' && field($_POST, 'action') === 'resend') {
+        $log->useFlights($snapshotForOps());
         $id = (int) (filter_var(field($_POST, 'message_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0);
         try {
             $submission = $log->prepareResend($id, $stations, $actor['id'], field($_POST, 'submission'),
@@ -474,6 +475,12 @@ function runOps(): never
     $flight = $flights['flights'][$aircraft === '' ? $callsign : $aircraft] ?? [];
     $ambiguous = isset($flights['flights'][$callsign], $flights['flights'][$callsign . ':ivao']);
     $only = $target['network'] ?? ActiveFlights::hoppieRoute($flight);
+    $log->useFlights($flights);
+    $currentFlight = FlightRegistry::resolve($flights, $callsign, $only) ?? 0;
+    $historyFlight = $messageId > 0 ? ($log->flightMessage($messageId)['operational_flight_id'] ?? 0) : $currentFlight;
+    if ($action === 'composer-history' && field($_GET, 'ops_flight') !== (string) $historyFlight) {
+        page(409, 'The flight changed. Reopen the TELEX dialog.');
+    }
     $sayRecipient = $target !== null && !isset($target['network']) && !$ambiguous && ($flights['sources']['sayintentions'] ?? false)
         ? opsSayRecipient($config, $flight) : null;
     $view = $acarsView ? messageFilterQuery() : flightListQuery();
@@ -488,8 +495,8 @@ function runOps(): never
             'min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, $preferences['page_size']),
         ]]) ?: 1);
         $through = filter_var(field($_GET, 'history_through'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        respond(['history' => composerHistory($log, $historyAircraft, $stations, $conversationUrl . '&action=composer-history',
-            $preferences['page_size'], $page, $through === false ? null : $through, $only)]);
+        respond(['history' => composerHistory($log, $historyAircraft, $stations, $conversationUrl . '&action=composer-history&ops_flight=' . $historyFlight,
+            $preferences['page_size'], $page, $through === false ? null : $through, $only, $historyFlight)]);
     }
     $options = $target === null ? [] : hoppieOptions($hoppie, $target['station'], $target['aircraft'], $only);
     $networks = $target === null ? [] : composerRoutes($options, $target, $sayRecipient, $ambiguous && $only === null);
@@ -498,6 +505,10 @@ function runOps(): never
         $hoppie === [] => 'Hoppie is not configured.',
         default => 'No reachable TELEX route.',
     };
+    if ($historyFlight !== $currentFlight) {
+        $networks = [];
+        $unavailable = 'This message does not belong to the current flight.';
+    }
     if ($method === 'POST') {
         if ($target === null || field($_POST, 'action') !== 'send') {
             page(403, 'Reply to a manual message or open a conversation with a listed online pilot.');
@@ -506,7 +517,8 @@ function runOps(): never
             page(409, $unavailable);
         }
         // The form only confirms the preview. Resolve recipients and routes again on the server.
-        if (field($_POST, 'delivery_routes') !== implode(',', $networks)
+        if (!FlightRegistry::draftMatches(field($_POST, 'ops_flight'), $historyFlight, $currentFlight)
+            || field($_POST, 'delivery_routes') !== implode(',', $networks)
             || field($_POST, 'recipient') !== $target['aircraft']
             || (in_array('sayintentions', $networks, true) && (string) $sayRecipient['flight_id'] !== field($_POST, 'say_flight'))) {
             page(409, 'Delivery route changed. Reopen the TELEX dialog before sending.');
@@ -535,7 +547,7 @@ function runOps(): never
     if ($target !== null) {
         ob_start();
         renderComposer($log, $settings, $target, $stations, $csrf, $conversationUrl, $networks,
-            $preferences['page_size'], $sayRecipient, $only, $unavailable);
+            $preferences['page_size'], $sayRecipient, $only, $unavailable, $historyFlight);
         $composer = ob_get_clean();
     }
     if ($action === 'composer') {

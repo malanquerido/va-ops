@@ -866,12 +866,13 @@ function composerHistory(
     int $page = 1,
     ?int $through = null,
     ?string $network = null,
+    ?int $flightId = null,
 ): string {
     $through ??= $log->latestMessageId();
-    $total = $log->countHistory($aircraft, $stations, $through, $network);
+    $total = $log->countHistory($aircraft, $stations, $through, $network, $flightId);
     $lastPage = max(1, (int) ceil($total / $size));
     $page = min($page, $lastPage);
-    $rows = $log->history($aircraft, $stations, $size, ($page - 1) * $size, $through, $network);
+    $rows = $log->history($aircraft, $stations, $size, ($page - 1) * $size, $through, $network, $flightId);
     ob_start();
     renderMessages($rows);
     if ($total > 0) {
@@ -897,26 +898,14 @@ function compactTelexPreview(string $message): ?string
 
 function messageFlight(array $message, ?array $snapshot): ?array
 {
-    $callsign = $message['aircraft'];
-    $network = $message['network'] ?? null;
-    $route = in_array($network, [Hoppie::VATSIM, Hoppie::IVAO], true) ? $network : null;
+    $id = $message['operational_flight_id'] ?? null;
+    if (!$id) {
+        return null;
+    }
     $matches = [];
     foreach ($snapshot['flights'] ?? [] as $key => $candidate) {
-        if (ActiveFlights::callsign($key) !== $callsign && ($candidate['vamsys']['hoppie_callsign'] ?? null) !== $callsign
-            && !in_array($callsign, array_column($candidate, 'callsign'), true)) {
-            continue;
-        }
-        $candidateRoute = ActiveFlights::hoppieRoute($candidate);
-        if ($route !== null && $candidateRoute !== null && $candidateRoute !== $route) {
-            continue;
-        }
-        foreach ($candidate as $source => $details) {
-            if (empty($snapshot['sources'][$source]) || ($details['since'] ?? PHP_INT_MAX) > $message['stamp']) {
-                unset($candidate[$source]);
-            }
-        }
-        if ($candidate !== []) {
-            $matches[$key] = $candidate;
+        if (FlightRegistry::rowId($candidate, $snapshot['sources']) === $id) {
+            $matches[$key] = array_intersect_key($candidate, array_filter($snapshot['sources']));
         }
     }
     if (count($matches) !== 1) {
@@ -1124,6 +1113,7 @@ function renderComposer(
     ?array $sayRecipient = null,
     ?string $historyNetwork = null,
     string $disabledReason = 'No reachable TELEX route.',
+    int $flightId = 0,
 ): void {
     $aircraft = $target['aircraft'];
     $via = array_map(static fn (string $network): string => Hoppie::LABELS[$network] ?? 'SayIntentions', $networks);
@@ -1134,6 +1124,7 @@ function renderComposer(
         '<button type="button" data-close-dialog>Close</button></header>';
     renderActionNotice();
     echo '<form method="post" action="', escape($url), '" data-send-telex>',
+        '<input type="hidden" name="ops_flight" value="', $flightId, '">',
         '<input type="hidden" name="delivery_routes" value="', escape(implode(',', $networks)), '">',
         '<input type="hidden" name="recipient" value="', escape($aircraft), '">',
         $usesSi ? '<input type="hidden" name="say_flight" value="' . (int) $sayRecipient['flight_id'] . '">' : '',
@@ -1160,9 +1151,9 @@ function renderComposer(
         ' data-disabled-reason="', $networks ? 'OPS is waiting for the TELEX network to respond.' : escape($disabledReason),
         '">SEND</button><button type="reset">Reset</button></div>',
         '</form><h3>Recent messages</h3>';
-    $historyUrl = $url . '&action=composer-history';
+    $historyUrl = $url . '&action=composer-history&ops_flight=' . $flightId;
     echo '<div data-composer-history data-url="', escape($historyUrl), '">',
-        composerHistory($log, $aircraft, $stations, $historyUrl, $pageSize, network: $historyNetwork), '</div>',
+        composerHistory($log, $aircraft, $stations, $historyUrl, $pageSize, network: $historyNetwork, flightId: $flightId), '</div>',
         '</dialog>';
 }
 

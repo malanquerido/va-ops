@@ -20,6 +20,18 @@ function expectMigrationFailure(callable $run, string $reason): void
 
 function exerciseMigrations(string $root): void
 {
+    $legacy = new SQLite3(':memory:');
+    $legacy->enableExceptions(true);
+    foreach (range(1, 4) as $step) {
+        (require glob(__DIR__ . "/../migrations/acars/00{$step}_*.php")[0])($legacy);
+    }
+    $legacy->exec("INSERT INTO messages(stamp,station,aircraft,kind,body,status)
+        VALUES(123,'EXV','EXV123','manual_in','OLD LEG','received')");
+    (require __DIR__ . '/../migrations/acars/005_operational_flights.php')($legacy);
+    expect($legacy->querySingle("SELECT count(*) FROM messages WHERE body='OLD LEG' AND operational_flight_id IS NULL") === 1,
+        'Upgrade v4 archives without assigning historical messages to current callsigns.');
+    $legacy->close();
+
     $directory = $root . '/migration-fixture';
     $lock = openWorkerLock($directory);
     $runner = new MigrationRunner($directory);

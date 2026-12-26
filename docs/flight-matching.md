@@ -55,3 +55,11 @@ A unique scheduled booking may preview a fresh SI session with matching callsign
 `Flight` projects the cached row for Flights, FLT INFO and the public feed using the available sources. Pilot briefings and automatic notices look up the same vAMSYS booking by ID. A confirmed diversion replaces the destination and clears the old arrival forecast. The second shared cockpit booking is excluded from automatic dispatch.
 
 `RecipientResolver` keeps the ATC callsign for operational lookups and selects the delivery address from the worker's cached Hoppie presence on the relevant network. For flight-specific requests an ambiguous address, a blocked leg or a stale alias produces `CHECK ACTIVE FLIGHT`. Only an unknown address can fall back to a standalone plan lookup where supported.
+
+## Operational flight records
+
+ACARS migration 005 adds an internal flight ID. The worker stores source sessions, callsigns, route endpoints and the diversion destination. It keeps positions in the live cache. A scheduled booking stays separate from a network track during provisional matching. When the matcher confirms a group, OPS consolidates its source references and messages, including both shared cockpit bookings.
+
+A new booking or a changed departure on a continuous ATC connection starts a separate leg. A reconnect needs a surviving identifier such as a confirmed booking. A Hoppie callsign alone cannot carry history across sessions. A flight with no remaining messages is eligible for daily cleanup after 48 hours of inactivity.
+
+The worker logs inbound messages before processing feeds. Only messages from that polling pass can acquire a flight reference when routing is resolved. Unassigned and pre-upgrade messages stay in ACARS. FLT INFO links, composer history and draft checks use the stored ID. A changed or unavailable flight blocks retries of previously associated messages until the original flight is confirmed or the retry window expires.

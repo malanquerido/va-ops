@@ -167,7 +167,7 @@ runCli(static function (): int {
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
-                etaBufferMinutes: $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120));
+                etaBufferMinutes: $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120), registry: $log->registry());
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
             if (!empty($boardSnapshot['sources']['vatsim'])) {
@@ -196,6 +196,12 @@ runCli(static function (): int {
             [$networkMatches, $decisions] = $opsWorker->recipients($networkMatches, $boardFlights, $cache, $settings, time());
             $matchedBookings = FlightMatching::dispatchBookings($departureFlightMap, $networkMatches);
             $requestBoard = RecipientResolver::requestBoard($boardSnapshot, $source, $decisions);
+            if ($vamsys === null) {
+                $log->registry()->sync($tracks, [$source => true], time());
+                $log->useFlights(['flights' => $tracks, 'sources' => [$source => true]], $network);
+            } else {
+                $log->useFlights($requestBoard, $network);
+            }
             $previousLegs = $requestBoard['previous_legs'][$source] ?? [];
             $requests->respond($batches, $requestBoard);
             if (is_array($flightMap)) {

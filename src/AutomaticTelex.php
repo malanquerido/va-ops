@@ -49,6 +49,10 @@ function retryAutomaticTelex(
         $log->expireAutomatic($now);
         return 'expired';
     }
+    if ($log->belongsToAnotherFlight($message)) {
+        $log->setStatus($id, 'pending', 'Waiting for the original flight to be confirmed.');
+        return 'pending';
+    }
     $station = $message['station'];
     $aircraft = $message['aircraft'];
     try {

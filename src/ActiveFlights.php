@@ -175,6 +175,7 @@ final class ActiveFlights
         ?Ukcp $ukcp = null,
         ?Connections $connections = null,
         int $etaBufferMinutes = 8,
+        ?FlightRegistry $registry = null,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);
@@ -567,6 +568,9 @@ final class ActiveFlights
         if ($bookingBoard !== null && $sources['vamsys']) {
             $connections?->attach($rows, $bookingRows, $now, $bookingBoard->partial, $links);
         }
+        // Scheduled bookings are independent until a confirmed match. Never persist preview links.
+        $registry?->sync($bookingRows, $sources, $now);
+        $registry?->sync($rows, $sources, $now);
         ksort($rows, SORT_NATURAL);
         $this->cache->store(self::CACHE_KEY, [
             'updated' => $checked === [] ? $now : max($checked),

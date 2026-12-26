@@ -32,7 +32,8 @@ final class OpsWorker
                     continue;
                 }
                 $sample = FlightPhase::vatsim($pilot, $previous[$callsign][$source]['sample'] ?? [], $airports, time());
-                $tracks[$callsign][$source] = ['session' => $pilot['logon_time'] ?? '', 'arrival' => $pilot['arrival'] ?? '',
+                $tracks[$callsign][$source] = ['callsign' => $callsign, 'cid' => $pilot['cid'] ?? 0,
+                    'departure' => $pilot['departure'] ?? null, 'session' => $pilot['logon_time'] ?? '', 'arrival' => $pilot['arrival'] ?? '',
                     'sample' => $sample];
             }
             if ($tracks !== $previous) {

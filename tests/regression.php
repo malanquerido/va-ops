@@ -177,23 +177,21 @@ function exercise(string $directory): void
                 'aircraft' => 'A321', 'phase' => 'Climbing'],
         ]],
     ];
-    expect(messageFlight(['aircraft' => 'EXV123', 'stamp' => 110], $snapshot)['tooltip']
-        === "PIC: Example Pilot\nDEP: EDDH\nARR: EGLL\nA/C: A321\nSTS: Climbing"
-        && messageFlight(['aircraft' => 'EXV123', 'stamp' => 102], $snapshot)['tooltip']
-        === "PIC: VATSIM Pilot\nDEP: EDDH\nARR: EGLL\nA/C: A320\nSTS: EST Cruising"
-        && messageFlight(['aircraft' => 'EXV123', 'stamp' => 90], $snapshot) === null,
-        'Attach live flight details to messages from the matching session only.');
-    $snapshot['sources']['ivao'] = true;
-    $snapshot['flights']['EXV123:ivao']['ivao'] = ['callsign' => 'EXV123', 'since' => 100, 'departure' => 'EDDM'];
-    $snapshot['flights']['EXV123']['vamsys']['callsign'] = 'EXV456';
-    expect(str_contains(messageFlight(['aircraft' => 'EXV123', 'stamp' => 110, 'network' => Hoppie::IVAO], $snapshot)['tooltip'] ?? '', 'DEP: EDDM')
-        && str_contains(messageFlight(['aircraft' => 'EXV456', 'stamp' => 110, 'network' => Hoppie::VATSIM], $snapshot)['tooltip'] ?? '', 'PIC: Example Pilot'),
-        'Identify the message network and match the original booked callsign after a flight is merged.');
+    $snapshot['flights']['EXV123']['vatsim']['ops_id'] = 1;
+    $snapshot['flights']['EXV123']['vamsys']['ops_id'] = 1;
     $message = ['aircraft' => 'EXV123', 'stamp' => 110];
-    expect(messageFlight($message, $snapshot) === null
-        && messageFlight(['network' => Hoppie::IVAO] + $message, $snapshot)['key'] === 'EXV123:ivao'
-        && messageFlight(['stamp' => 90] + $message, $snapshot) === null,
-        'Only link one matching session and preserve the network suffix.');
+    expect(messageFlight(['operational_flight_id' => 1] + $message, $snapshot)['tooltip']
+        === "PIC: Example Pilot\nDEP: EDDH\nARR: EGLL\nA/C: A321\nSTS: Climbing"
+        && messageFlight($message, $snapshot) === null,
+        'Only stored flight associations link to live details, even with matching timestamps.');
+    $snapshot['sources']['ivao'] = true;
+    $snapshot['flights']['EXV123:ivao']['ivao'] = ['callsign' => 'EXV123', 'ops_id' => 2, 'departure' => 'EDDM'];
+    expect(FlightRegistry::resolve($snapshot, 'EXV123', null) === null
+        && FlightRegistry::resolve($snapshot, 'EXV123', Hoppie::IVAO) === 2
+        && FlightRegistry::resolve($snapshot, 'EXV123', Hoppie::VATSIM) === 1
+        && messageFlight(['operational_flight_id' => 2] + $message, $snapshot)['key'] === 'EXV123:ivao',
+        'Only associate a unique recipient on the correct network and preserve the network suffix.');
+    exerciseOperationalFlights($directory);
     exerciseHoppiePresenceCache($cache);
     exerciseHoppieSubnetworkThrottle($cache);
     exerciseMissingHoppieRoute($cache, new OpsLog($directory));
@@ -315,7 +313,7 @@ function exercise(string $directory): void
     exerciseRetention($directory, $delivery, $workerState);
     exerciseFleet($directory, $settings, $delivery, $cache, $report);
     exerciseUkcp($cache);
-    exerciseActiveFlights($cache, $delivery, $report);
+    exerciseActiveFlights($cache, $delivery, $report, new OpsLog($directory));
     exerciseDepartureInfo($directory, $cache, $report);
     exerciseViffUpdates($directory, $cache, $report);
     exerciseMigrations($directory);
@@ -1767,7 +1765,75 @@ function exerciseRuntimeStorage(string $directory): void
     rmdir($directory);
 }
 
-function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $report): void
+function exerciseOperationalFlights(string $directory): void
+{
+    $log = new OpsLog($directory);
+    $registry = $log->registry();
+    $sources = ['vatsim' => true, 'vamsys' => true, 'sayintentions' => true];
+    $now = time();
+    $track = ['callsign' => 'EXV91', 'session' => 'logon', 'cid' => 42, 'departure' => 'EDDF', 'arrival' => 'EGLL'];
+    $rows = ['EXV91' => ['vatsim' => $track]];
+    $in = $log->record('EXV', 'EXV91', 'manual_in', 'FIRST LEG', 'received');
+    $registry->sync($rows, $sources, $now);
+    $log->useFlights(['sources' => $sources, 'flights' => $rows], Hoppie::VATSIM);
+    $id = $log->flightMessage($in)['operational_flight_id'];
+    expect($id > 0, 'Attach messages polled before feed refresh to the first confirmed leg.');
+    $scheduled = ['EXV91:booking-1' => ['vamsys' => ['session' => 'b1', 'callsign' => 'EXV91', 'booking_only' => true]]];
+    $registry->sync($scheduled, $sources, $now);
+    $bookingId = $scheduled['EXV91:booking-1']['vamsys']['ops_id'];
+    expect($bookingId !== $id, 'Scheduled bookings cannot absorb a live conversation by callsign alone.');
+    $rows['EXV91']['vamsys'] = ['session' => 'b1', 'callsign' => 'EXV91', 'crew' => ['session' => 'b2', 'callsign' => 'EXV92']];
+    $rows['EXV91']['sayintentions'] = ['session' => 'si91', 'callsign' => 'EXV91'];
+    $registry->sync($rows, $sources, $now + 60);
+    $id = $log->flightMessage($in)['operational_flight_id'];
+    expect($id === $bookingId, 'Confirmation combines both independently recorded flight histories.');
+    $db = openDatabase($directory, 'acars.sqlite3');
+    expect($db->querySingle("SELECT count(*) FROM flight_sources WHERE flight = $id") === 5,
+        'Attach both crew bookings and SI to the existing track.');
+    $rows = ['EXV93' => ['vamsys' => ['session' => 'b2', 'callsign' => 'EXV92', 'original_arrival' => 'EGLL',
+        'arrival' => 'EGKK', 'hoppie_callsign' => 'EXV94'], 'vatsim' => ['session' => 'next', 'callsign' => 'EXV93'] + $track]];
+    $registry->sync($rows, $sources, $now + 120);
+    $board = ['flights' => $rows, 'sources' => $sources];
+    $log->useFlights($board);
+    $out = $log->record('EXV', 'EXV94', 'automatic_out', 'DIVERSION', 'sent');
+    expect(messageFlight($log->flightMessage($in), $board)['key'] === 'EXV93'
+        && $db->querySingle("SELECT diverted_to FROM operational_flights WHERE id = $id") === 'EGKK'
+        && $log->countHistory('EXV94', ['EXV'], $out, null, $id) === 2
+        && count($log->history('EXV94', ['EXV'], flightId: $id)) === 2,
+        'Reconnect, callsign change, alternate Hoppie address and diversion preserve history.');
+    $history = composerHistory($log, 'EXV94', ['EXV'], '?action=composer-history&ops_flight=' . $id, 1, 2, $out, flightId: $id);
+    expect(str_contains($history, 'FIRST LEG') && str_contains($history, 'ops_flight=' . $id),
+        'History pagination keeps the flight reference after an address change.');
+    $rows['EXV93']['vamsys']['session'] = 'b3';
+    $registry->sync($rows, $sources, $now + 180);
+    $board['flights'] = $rows;
+    $log->useFlights($board);
+    $next = $log->record('EXV', 'EXV94', 'manual_out', 'SECOND LEG', 'sent');
+    $new = $log->flightMessage($next)['operational_flight_id'];
+    expect($new && $new !== $id && messageFlight($log->flightMessage($out), $board) === null
+        && array_column($log->history('EXV94', ['EXV'], flightId: $new), 'id') === [$next],
+        'Same ATC session with another booking starts a clean conversation.');
+    expect(!FlightRegistry::draftMatches((string) $id, $new, $new)
+        && !FlightRegistry::draftMatches((string) $id, $id, $new)
+        && FlightRegistry::draftMatches((string) $new, $new, $new)
+        && $log->belongsToAnotherFlight($log->flightMessage($out)),
+        'Reject old drafts, retries and replies after a turnaround.');
+    $board['flights']['EXV93']['vatsim']['provisional'] = true;
+    expect(FlightRegistry::resolve($board, 'EXV94', Hoppie::VATSIM) === null, 'Never infer ownership from provisional matches.');
+    $rows = ['EXV91' => ['ivao' => ['sample' => ['landing_at' => $now]] + $track]];
+    $registry->sync($rows, ['ivao' => true], $now);
+    $first = $rows['EXV91']['ivao']['ops_id'];
+    $rows['EXV91']['ivao']['arrival'] = 'EDDM';
+    $rows['EXV91']['ivao']['sample'] = [];
+    $registry->sync($rows, ['ivao' => true], $now + 60);
+    expect($first !== $id && $first !== $rows['EXV91']['ivao']['ops_id'],
+        'Keep networks distinct and separate a new plan after landing without a new logon.');
+    foreach ([$in, $out, $next] as $message) {
+        $log->deleteMessage($message);
+    }
+}
+
+function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $report, OpsLog $log): void
 {
     $cache->expire('vatsim');
     $now = time();
@@ -1807,8 +1873,11 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         static fn (): array => SayIntentions::flights($http, 'tracker-fixture'), sayTelexEnabled: true,
         airports: new Airports(new FakeHttp(['OurAirports catalogue' => [
             "icao_code,latitude_deg,longitude_deg,elevation_ft\nEDDF,50.0379,8.5622,364\nEGLL,51.47,-0.45,83\n",
-        ]]), $cache), now: $now);
+        ]]), $cache), now: $now, registry: $log->registry());
     $flights = $board->snapshot()['flights'];
+    $ids = array_column($flights['EXV123'], 'ops_id');
+    expect(count($ids) === 3 && count(array_unique($ids)) === 1,
+        'All three confirmed sources share one persisted ID after publication and cache reload.');
     $liveSources = ['vatsim' => true, 'vamsys' => true, 'sayintentions' => true];
     expect(ActiveFlights::timing($flights['EXV123'], $liveSources)['value'] === '2350Z',
         'Use the filed EOBT when vIFF has no known TOBT for this flight.');
