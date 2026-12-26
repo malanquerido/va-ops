@@ -870,6 +870,7 @@ test('message filters debounce callsign input and replace the listing without na
     assert.equal(readToggle.textContent, 'Mark unread');
     respondToResend({ ok: true, json: async () => ({ unread: 0 }) });
     await read;
+    assert.equal(notice.hidden, true);
     assert.equal(readRow.dataset.unreadId, undefined);
     assert.equal(unreadLabel.hidden, true);
     assert.equal(readToggle.textContent, 'Mark unread');
@@ -881,6 +882,8 @@ test('message filters debounce callsign input and replace the listing without na
     response = { ...response, unread: 1 };
     respondToResend({ ok: true, json: async () => ({ unread: 1 }) });
     await unread;
+    assert.equal(notice.textContent, '1 unread message across all pages');
+    assert.equal(notice.hidden, false);
     assert.equal(readRow.dataset.unreadId, '25');
     assert.equal(unreadLabel.hidden, false);
     assert.equal(readToggle.textContent, 'Mark read');

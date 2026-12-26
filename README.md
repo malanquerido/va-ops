@@ -56,6 +56,8 @@ The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES
 
 **Flights** shows company flights from vAMSYS, Hoppie and the enabled VATSIM, IVAO and SayIntentions feeds. Open **FLT INFO** for the route, timings and telemetry. **ACARS** shows the TELEX log and lets you reply or resend through Hoppie. In **Settings**, **Results per page** and **App refresh rate** apply to both views. Settings also covers alerts, pilot requests, automatic notifications, fleet eligibility and templates.
 
+Select the unread count above the ACARS filters to see all incoming manual messages you have not marked as read. The total includes other pages and messages outside the current filters. Resolving a delay and marking its message as read are separate actions. Select **Show all messages** to leave the unread view.
+
 ![Example Air OPS dashboard showing active flights and the TELEX message log](docs/images/ops-dashboard.png)
 
 <details>
@@ -85,15 +87,15 @@ On the Flights dashboard, select a count to filter the list. **Open delays** goe
 
 Send `DLY 20 WX` by TELEX to report 20 minutes of delay due to weather. Use 1–999 minutes and an optional short reason. In **ACARS**, select **Type → Open delays**. **Claim** takes responsibility, **Release** hands the report back and **Resolve** closes it. Admins can release another dispatcher's report. Reading or closing a report does not contact the aircraft. The original TELEX remains in the log and can be answered separately. Delay reports do not change the schedule or add minutes to the ETA.
 
-Admins can enable **DLY** in **Pilot requests** for an immediate receipt when reachable (off by default). This confirms receipt only. OPS never queues a delay receipt for later delivery.
+OPS acknowledges delay reports by default when the callsign is reachable. Admins can disable **DLY** in **Pilot requests**. Previously saved choices are preserved. This confirms receipt only. OPS never queues a delay receipt for later delivery.
 
 Automatic TELEX targets a reachable callsign on its Hoppie subnetwork. When the worker observes a landing, it expires pending automatic messages for that callsign and pauses automatic delivery, even if the callsign is still online. A new incoming TELEX such as `LOGON` or `START` reopens the link. OPS can only detect a PDC if the station actually receives it. When requesting clearance from ATC, send a separate company TELEX to resume automatic messages. Manual dispatch remains available subject to normal Hoppie checks. Landing detection depends on available flight telemetry.
 
-### UKCP arrival stands
+### Arrival stand updates
 
 For airborne company flights within 150 NM of a supported VATSIM destination, **FLT INFO** shows the arrival stand and its [UKCP source](https://github.com/VATSIM-UK/uk-controller-api/blob/HEAD/docs/openapi.yaml) when available. `AUTO` is a system assignment, `USER` a user assignment, and `RESERVATION` and `VAA` identify the other allocators. The worker shares one assignment list across all flights and pilot requests in a run. Opening the dashboard does not contact UKCP.
 
-To receive changes, an admin must enable **Send UKCP stand updates after Arrival Info** under automatic TELEX (off by default). Keep automatic Arrival Info enabled. After a successful automatic ARRINFO with a matching VATSIM track, the worker reports a late assignment or a changed stand. Two successful lookups at least 30 seconds apart must show no assignment before OPS reports its disappearance. A provider outage does not count. Source-only changes are silent. No updates are sent within 4 NM or after landing. A change of flight, destination or network session ends tracking for that combination. Clearing the cache also clears watches, which expire after six hours without changes. Use `STAND` for a fresh check.
+To receive changes, an admin must enable **Send stand updates after Arrival Info** under automatic TELEX (off by default). UKCP is currently the only provider. Keep automatic Arrival Info enabled. After a successful automatic ARRINFO with a matching VATSIM track, the worker reports a late assignment or a changed stand. Two successful lookups at least 30 seconds apart must show no assignment before OPS reports its disappearance. A provider outage does not count. Source-only changes are silent. No updates are sent within 4 NM or after landing. A change of flight, destination or network session ends tracking for that combination. Clearing the cache also clears watches, which expire after six hours without changes. Use `STAND` for a fresh check.
 
 In **Pilot requests**, the VATSIM and IVAO controls require their respective feeds to be enabled in `.env`. An enabled feed makes its command available by default. A choice saved in OPS is retained when the feed is turned off and on again. `FRIENDS` includes VATSIM and IVAO data only when their feed and command are enabled.
 

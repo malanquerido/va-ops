@@ -144,8 +144,11 @@ function refreshPreviews(root, expandAll = false) {
 function showUnread(count) {
     if (!acarsAlerts) return;
     const notice = board?.querySelector('[data-message-notice]');
-    const label = count === 1 ? 'New message' : `${count} unread messages`;
-    if (notice) notice.textContent = count > 0 ? label : '';
+    const label = count === 1 ? '1 unread message' : `${count} unread messages`;
+    if (notice) {
+        notice.hidden = count === 0;
+        notice.textContent = count > 0 ? label + ' across all pages' : '';
+    }
     document.title = count > 0 && acarsAlerts.dataset.alerts === '1' ? `${label} · ${pageTitle}` : pageTitle;
 }
 
@@ -293,7 +296,7 @@ async function toggleMessageRead(button) {
         readRevision++;
         const current = board.querySelector(`[data-read-toggle="${id}"]`);
         current?.removeAttribute('aria-disabled');
-        if (pendingReads.size === 0) void pollMessages();
+        if (pendingReads.size === 0) void pollMessages(new URL(window.location.href).searchParams.get('type') === 'unread');
     }
 }
 
@@ -613,7 +616,7 @@ async function pollMessages(refresh = false) {
     url.searchParams.set('action', 'message-updates');
     url.searchParams.set('after', latestMessage);
     if (activeFlightsPanel) url.searchParams.set('active_flights', '1');
-    if (board && (refresh || board.querySelector('[data-pending-delivery], [data-open-delay]'))) url.searchParams.set('refresh', '1');
+    if (board && (refresh || url.searchParams.get('type') === 'unread' || board.querySelector('[data-pending-delivery], [data-open-delay]'))) url.searchParams.set('refresh', '1');
     try {
         const data = await jsonRequest(url);
         if (revision !== readRevision || view !== viewRevision || pendingReads.size > 0) return;
@@ -668,6 +671,8 @@ function initMessageFilters(form) {
     const sortButtons = form.querySelectorAll('[data-message-sort]');
     const clearButtons = form.querySelectorAll('[data-clear-filter]');
     let cancelFeedback;
+    const unreadReset = board.querySelector('[data-unread-reset]');
+    if (unreadReset) unreadReset.hidden = new URL(window.location.href).searchParams.get('type') !== 'unread';
     const filterToggle = board.querySelector('[data-message-filter-toggle]');
     if (filterToggle) {
         filterToggle.hidden = false;
@@ -731,6 +736,7 @@ function initMessageFilters(form) {
             if (listingRequest !== request) return;
             if (!data.listing) throw new Error('Could not refresh the message list.');
             updateMessageListing(data);
+            if (unreadReset) unreadReset.hidden = destination.searchParams.get('type') !== 'unread';
             showSortOrder(destination.searchParams.get('message_sort') === 'callsign' ? 'callsign' : 'time',
                 destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc');
             showUnread(data.unread);

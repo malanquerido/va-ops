@@ -7,13 +7,15 @@
 - Review projected delays and tight connections together in Flight Watch.
 - Request possible onward departures with CONX and review short transfer times in FLT INFO.
 - Filter the Flights overview by scheduled, airborne or tight connections and jump to open delay reports.
-- Track DLY reports in ACARS with the Open delays filter, ownership, handover and resolution. Optionally acknowledge receipt when the aircraft is reachable.
+- Track DLY reports in ACARS with the Open delays filter, ownership, handover and resolution. Acknowledge receipt by default when the aircraft is reachable. Saved opt-outs remain in effect.
 - Send `STAND` on VATSIM to request the current UKCP arrival stand. OPS admins can toggle the command in Pilot requests.
 - Show the UKCP stand and assignment source in FLT INFO and include the source in STAND replies when available.
 - Optionally notify crews of first assignments, changes and withdrawals after automatic Arrival Info.
 
 ### Changed
 
+- Rename the automatic stand update setting to “Send stand updates after Arrival Info” and retain its saved value.
+- Link the personal ACARS unread total to an unread-only view. Label mobile sorting controls on ACARS and Flights.
 - Display flight counts and filters in a responsive dashboard with highlighted alerts.
 - Expire pending automatic TELEX after landing and wait for fresh aircraft contact on the same Hoppie network.
 - Check UKCP for Arrival Info even when the destination has no arrival ATIS.

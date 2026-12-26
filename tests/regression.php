@@ -1879,7 +1879,7 @@ function exerciseTurnaround(string $directory, Settings $settings, Cache $cache)
         && $log->deferredAutomatic('ivao-fixture')['status'] === 'pending', 'End only the landed callsign and network queue.');
     $worker->syncContacts([], ['EXV' => [['type' => 'cpdlc', 'text' => 'REQUEST LOGON', 'from' => 'EXV709']]]);
     expect($client->awaitingContact('EXV709') && !$client->awaitingContact('EXV710'), 'A protocol notice cannot lift the hold.');
-    $settings->setTelexEnabled('DLY', true);
+    expect($settings->telexEnabled('DLY'), 'Delay receipts are enabled by default.');
     $requests = new Requests($client, $vatsim, ['EXV'], $report, $settings, $cache, $log);
     $batches = ['EXV' => $requests->receive('EXV')];
     $worker->syncContacts($flight, $batches);
@@ -1899,6 +1899,7 @@ function exerciseTurnaround(string $directory, Settings $settings, Cache $cache)
     expect(count($offline->calls) === 2 && !in_array('EXV710', array_column($log->pendingAutomaticReplies('EXV'), 'aircraft'), true),
         'An offline callsign receives no immediate or deferred delay acknowledgement.');
     $settings->setTelexEnabled('DLY', false);
+    expect(!(new Settings($directory))->telexEnabled('DLY'), 'An explicit opt-out survives a settings reload.');
 
     $log->record('EXV', 'EXV709', 'manual_in', 'DLY 1234', 'received');
     $log->record('EXV', 'EXV709', 'manual_in', 'DLY 0', 'received');
@@ -2244,6 +2245,11 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
         && str_contains($history, 'history_through=' . $thread[1]['id']) && !str_contains($history, '<option value="4"'),
         'Keep the conversation page total and destinations pinned to the same message ceiling.');
     expect($log->latest(['callsign' => 'EXV987'], '456')[2]['unread'] === 1, 'Unread state is independent for each user.');
+    $unread = ['type' => 'unread', 'callsign' => 'EXV987'];
+    expect($log->countMessages($unread, '123') === 0 && $log->countMessages($unread, '456') === 1
+        && array_column($log->latest($unread, '456'), 'id') === [$manual]
+        && $log->countMessages(['type' => 'unread'], '456') === $log->unread('456')['count'],
+        'Unread totals and filtered messages use the same per-dispatcher read receipts and exclude automatic commands.');
     $log->markRead('456', $manual);
     $log->markUnread('123', $manual);
     expect($log->latest(['callsign' => 'EXV987'], '123')[2]['unread'] === 1

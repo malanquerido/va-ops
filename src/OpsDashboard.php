@@ -77,7 +77,7 @@ function opsPageNumber(string $name): int
 function messagePage(OpsLog $log, array $filters, array $actor, array $routes, int $size, int $page, ?array $flights = null,
     array $hoppieNetworks = [Hoppie::VATSIM]): array
 {
-    $total = $log->countMessages($filters);
+    $total = $log->countMessages($filters, $actor['id']);
     $lastPage = max(1, (int) ceil($total / $size));
     $page = min($page, $lastPage);
     $rows = $log->latest($filters, $actor['id'], $size, ($page - 1) * $size);
@@ -189,7 +189,9 @@ function renderAcarsTable(
         '" data-latest-message="', $log->latestMessageId(),
         '" data-refresh-seconds="', $preferences['refresh_seconds'],
         '"><h2 tabindex="-1">ACARS</h2>',
-        '<p data-message-notice class="action-status" role="status"></p>',
+        '<div class="message-summary" role="status">',
+        '<a data-message-notice href="./acars?type=unread#messages-dashboard" hidden></a>',
+        '<a data-unread-reset data-clear-filters href="./acars#messages-dashboard" hidden>Show all messages</a></div>',
         '<button type="button" class="message-filter-toggle" data-message-filter-toggle',
         ' aria-expanded="false" aria-controls="message-filter-row" hidden>Show filters</button>';
     $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], opsPageNumber('message_page'), $flights, array_keys($hoppie));
@@ -200,6 +202,7 @@ function renderAcarsTable(
         '<input type="hidden" name="message_sort" value="', $sort, '">',
         '<div class="table-wrap"><table class="responsive-table messages" role="table"><thead>';
     renderMessageFilters($stations, $log->types());
+    echo '<tr class="mobile-sort-label" aria-hidden="true"><td colspan="5">Sort by</td></tr>';
     renderMessageHeadings(true, $order, $sort);
     echo '</thead><tbody id="message-rows" data-messages>', $listing['rows'], '</tbody></table></div></form>',
         '<div data-pagination>', $listing['pagination'], '</div></section>';
@@ -516,7 +519,7 @@ function renderActiveFlightSortHeading(string $field, string $label, string $col
 
 function renderMobileFlightSort(string $column, string $order, array $query): void
 {
-    echo '<div class="flight-sort-mobile" role="group" aria-label="Sort active flights">';
+    echo '<div class="flight-sort-mobile" role="group" aria-label="Sort active flights"><strong class="mobile-sort-label">Sort by</strong>';
     foreach (activeFlightSortColumns() as $field => $label) {
         echo '<span>', escape($label);
         renderActiveFlightSortLink($field, $label, $column, $order, $query);
@@ -737,7 +740,7 @@ function renderMessageFilters(array $stations, array $types): void
     renderMessageFilter('station', 'Station', $values, options: ['' => 'All stations', ...array_combine($stations, $stations)]);
     renderMessageFilter('callsign', 'Callsign', $values, 'maxlength="16" spellcheck="false"');
     echo '</div></td><td><div class="message-filter-controls">';
-    renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', 'delays' => 'Open delays', ...array_combine($types, array_map('strtoupper', $types))]);
+    renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', 'unread' => 'Unread messages', 'delays' => 'Open delays', ...array_combine($types, array_map('strtoupper', $types))]);
     echo '</div></td><td><div class="message-filter-controls">';
     renderMessageFilter('message', 'Search messages', $values, 'maxlength="120" placeholder="At least 3 characters" autocomplete="off"');
     echo '</div></td><td class="message-filter-actions"><a class="filter-icon" data-clear-filters href="./acars#messages-dashboard"',
@@ -801,7 +804,7 @@ function renderMessageHeadings(bool $actions, ?string $order = null, string $sor
     }
     echo '<th>Status</th>';
     if ($actions) {
-        echo '<th data-message-heading><div class="message-heading-tools">Message',
+        echo '<th data-message-heading><div class="message-heading-tools"><span class="message-heading-label">Message</span>',
             '<button type="button" class="message-header-icon" data-expand-all aria-controls="message-rows"',
             ' aria-expanded="false" aria-label="Expand all messages" title="Expand all messages" hidden>',
             '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',

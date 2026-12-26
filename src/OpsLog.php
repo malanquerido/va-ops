@@ -16,6 +16,9 @@ final class OpsLog
     public const DEPARTURE_WAIT_SECONDS = 7200;
     private const WAITS_AT_GATE = "EXISTS (SELECT 1 FROM automatic_messages queued
         WHERE queued.message_id = m.id AND queued.delivery_key GLOB '" . self::DEPARTURE_KEY_PREFIX . "*')";
+    private const UNREAD = "m.status = 'received' AND m.kind = 'manual_in' AND NOT EXISTS (
+        SELECT 1 FROM message_reads r WHERE r.actor = ? AND r.message_id = m.id
+    )";
     private const MESSAGE_FIELDS = "m.*, COALESCE(d.type, 'telex') AS type,
         COALESCE(d.network, 'hoppie') AS network, d.error, a.name AS dispatcher_name,
         CASE WHEN m.status = 'pending' THEN " . self::WAITS_AT_GATE . ' ELSE 0 END AS waits_at_gate';
@@ -153,7 +156,7 @@ final class OpsLog
 
     public function latest(array $filters = [], string $actor = '', int $limit = 20, int $offset = 0): array
     {
-        [$where, $parameters] = self::messageCriteria($filters);
+        [$where, $parameters] = self::messageCriteria($filters, $actor);
         $order = ($filters['order'] ?? '') === 'asc' ? 'ASC' : 'DESC';
         $sort = ($filters['sort'] ?? '') === 'callsign' ? "m.aircraft $order, m.stamp DESC, m.id DESC" : "m.stamp $order, m.id $order";
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ", t.minutes AS delay_minutes, t.owner, t.owner_name, t.resolved, t.revision,
@@ -162,18 +165,22 @@ final class OpsLog
             . $where . " ORDER BY $sort LIMIT ? OFFSET ?", [$actor, ...$parameters, $limit, $offset]);
     }
 
-    public function countMessages(array $filters): int
+    public function countMessages(array $filters, string $actor = ''): int
     {
-        [$where, $parameters] = self::messageCriteria($filters);
+        [$where, $parameters] = self::messageCriteria($filters, $actor);
         $tables = 'messages m' . (($filters['type'] ?? '') === '' ? '' : ' LEFT JOIN message_details d ON d.message_id = m.id');
         return (int) $this->query('SELECT COUNT(*) FROM ' . $tables . $where, $parameters)->fetchArray(SQLITE3_NUM)[0];
     }
 
-    private static function messageCriteria(array $filters): array
+    private static function messageCriteria(array $filters, string $actor): array
     {
         $conditions = [];
         $parameters = [];
-        if (($filters['type'] ?? '') === 'delays') {
+        if (($filters['type'] ?? '') === 'unread') {
+            $conditions[] = self::UNREAD;
+            $parameters[] = $actor;
+            unset($filters['type']);
+        } elseif (($filters['type'] ?? '') === 'delays') {
             $conditions[] = 'm.id IN (SELECT message_id FROM delay_reports WHERE resolved = 0)';
             unset($filters['type']);
         }
@@ -225,10 +232,8 @@ final class OpsLog
 
     public function unread(string $actor): array
     {
-        return $this->query("SELECT COUNT(*) AS count, COALESCE(MAX(m.id), 0) AS latest FROM messages m
-            WHERE m.status = 'received' AND m.kind = 'manual_in' AND NOT EXISTS (
-                SELECT 1 FROM message_reads r WHERE r.actor = ? AND r.message_id = m.id
-            )", [$actor])->fetchArray(SQLITE3_ASSOC);
+        return $this->query('SELECT COUNT(*) AS count, COALESCE(MAX(m.id), 0) AS latest FROM messages m WHERE '
+            . self::UNREAD, [$actor])->fetchArray(SQLITE3_ASSOC);
     }
 
     public function latestMessageId(): int

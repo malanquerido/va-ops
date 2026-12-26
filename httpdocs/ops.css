@@ -212,7 +212,9 @@ textarea.telex-text, .telex-frame .telex-editor { white-space: break-spaces; wor
 .filter-input select + .filter-icon { inset-inline-end: 1.2rem; }
 .message-filter-actions .filter-icon { width: 2.5rem; height: 2.5rem; }
 .message-heading-tools { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
-.flight-sort-mobile { display: none; }
+.flight-sort-mobile, .mobile-sort-label { display: none; }
+.message-summary { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-size: .9rem; }
+.message-summary:has(a:not([hidden])) { margin-bottom: .85rem; }
 .flight-sort-icon { flex-shrink: 0; text-decoration: none; }
 .message-header-icon[data-sort-direction="asc"],
 .message-header-icon[data-sort-direction="desc"] { background: #233942; color: #85dec6; }
@@ -612,6 +614,15 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .templates { align-items: stretch; }
     .templates button { flex: 1 1 13rem; }
     .flight-sort-mobile { display: flex; flex-wrap: wrap; gap: .125rem .5rem; margin-bottom: .5rem; }
+    .mobile-sort-label {
+        display: block;
+        flex-basis: 100%;
+        color: #a9bdc5;
+        font-size: .8rem;
+        font-weight: 650;
+        letter-spacing: .06em;
+        text-transform: uppercase;
+    }
     .flight-sort-mobile > span { display: inline-flex; align-items: center; gap: .125rem; }
     .responsive-table .flight-sort-icon { display: none; }
     .responsive-table, .responsive-table tbody, .responsive-table tr { display: block; }
@@ -662,11 +673,16 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         clip-path: none;
         white-space: normal;
     }
+    [data-message-filters] .mobile-sort-label { border: 0; padding: .25rem 0 0; }
+    [data-message-filters] .mobile-sort-label td { padding: 0; }
+    [data-message-filters] .message-heading-label { display: none; }
+    [data-message-filters] .message-column-headings [data-message-heading] { margin-left: auto; }
     [data-message-filters] .message-column-headings {
         display: flex;
-        justify-content: space-between;
+        justify-content: flex-start;
         align-items: center;
-        gap: .35rem;
+        gap: .75rem;
+        padding-top: 0;
     }
     [data-message-filters] .message-column-headings th:not([data-message-sort-heading], [data-message-heading]) {
         position: absolute;
