@@ -201,6 +201,19 @@ final class FlightMatching
         return [$links, $sessions];
     }
 
+    /** Display only. Allow for different polling times once the aircraft has left the stand. */
+    public static function canPreviewAirborneSi(array $booking, array $track, int $now): bool
+    {
+        $route = self::route($booking);
+        return !empty($booking['airborne']) && empty($booking['landed']) && !empty($track['sample']['airborne'])
+            && empty($track['sample']['landing_at']) && self::fresh($track, $now)
+            && $booking['callsign'] === $track['callsign'] && $route !== null && $route === self::route($track)
+            && (empty($booking['registration']) || empty($track['registration'])
+                || (is_string($track['registration']) && strcasecmp(str_replace('-', '', $booking['registration']),
+                    str_replace('-', '', $track['registration'])) === 0))
+            && self::near($booking['position'], $track['position'], 10 * 1852 / 111195);
+    }
+
     public static function canPreviewScheduled(array $booking, ?array $track, int $now): bool
     {
         return $track !== null && $track['on_ground'] && self::fresh($track, $now)

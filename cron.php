@@ -158,7 +158,8 @@ runCli(static function (): int {
             $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report, $sayFlights,
                 SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
-                connections: $ops !== null ? new Connections($config, $delivery) : null,
+                connections: $ops !== null ? new Connections($config, $delivery,
+                    new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
                 etaBufferMinutes: $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120));
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];

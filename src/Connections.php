@@ -9,7 +9,7 @@ final class Connections
 {
     private int $minimum;
 
-    public function __construct(Config $config, private ?DeliveryState $delivery = null)
+    public function __construct(Config $config, private ?DeliveryState $delivery = null, private ?Timetable $timetable = null)
     {
         $this->minimum = $config->number('CONX_MIN_TRANSFER_MIN', 45, 1, 180);
     }
@@ -27,6 +27,7 @@ final class Connections
     public function attach(array &$rows, array $scheduled, int $now, bool $partial, array $links = []): void
     {
         $departures = [];
+        $booked = [];
         foreach ([$rows, $scheduled] as $set) {
             foreach ($set as $key => $flight) {
                 foreach ($links[$key] ?? [] as $source => $track) {
@@ -39,14 +40,17 @@ final class Connections
                 }
                 $leg = $flight['vamsys'] ?? [];
                 $live = $flight['vatsim'] ?? $flight['ivao'] ?? [];
+                $off = $leg['scheduled_off_blocks_at'] ?? null;
+                if ($off === null && empty($leg['booking_only'])) {
+                    $off = self::clock($leg['eobt'] ?? $leg['std'] ?? null, $now);
+                }
+                if ($off !== null && isset($leg['departure'], $leg['callsign'])) {
+                    $booked[$leg['departure']][$leg['callsign']][] = $off;
+                }
                 if (empty($leg['departure']) || empty($leg['arrival']) || !empty($leg['landed']) || !empty($leg['airborne'])
                     || !empty($leg['atd']) || !empty($live['sample']['airborne']) || !empty($flight['sayintentions']['sample']['airborne'])
                     || !in_array(strtolower($leg['phase'] ?? ''), ['scheduled', 'preflight', 'parked', 'on ground', 'boarding'], true)) {
                     continue;
-                }
-                $off = $leg['scheduled_off_blocks_at'] ?? null;
-                if ($off === null && empty($leg['booking_only'])) {
-                    $off = self::clock($leg['eobt'] ?? $leg['std'] ?? null, $now);
                 }
                 $target = $live['tobt'] ?? $live['eobt'] ?? null;
                 if (isset($flight['vatsim']['viff_session']) && $this->delivery !== null) {
@@ -60,16 +64,15 @@ final class Connections
                 }
                 if ($target !== null) {
                     $off = self::clock($target, $off ?? $now);
+                    if ($off !== null) {
+                        $booked[$leg['departure']][$leg['callsign']][] = $off;
+                    }
                 }
                 if ($off !== null && $off > $now) {
                     $departures[$leg['departure']][] = ['at' => $off, 'callsign' => $leg['callsign'], 'to' => $leg['arrival']];
                 }
             }
         }
-        foreach ($departures as &$list) {
-            usort($list, static fn (array $a, array $b): int => $a['at'] <=> $b['at'] ?: strcmp($a['callsign'], $b['callsign']));
-        }
-        unset($list);
         foreach ($rows as $key => &$flight) {
             unset($flight['vamsys']['connections']);
             $leg = $flight['vamsys'] ?? [];
@@ -87,7 +90,19 @@ final class Connections
             $eta -= $eta % 60;
             $options = [];
             $seen = [];
-            foreach ($departures[$airport] ?? [] as $out) {
+            $list = $departures[$airport] ?? [];
+            $table = $this->timetable?->onward($airport, $eta);
+            foreach ($table['options'] ?? [] as $out) {
+                // A booking (even an already departed one) supersedes its timetable occurrence.
+                foreach ($booked[$airport][$out['callsign']] ?? [] as $scheduledAt) {
+                    if (abs($scheduledAt - $out['at']) < 43200) {
+                        continue 2;
+                    }
+                }
+                $list[] = $out;
+            }
+            usort($list, static fn (array $a, array $b): int => $a['at'] <=> $b['at'] ?: strcmp($a['callsign'], $b['callsign']));
+            foreach ($list as $out) {
                 $minutes = intdiv($out['at'] - $eta, 60);
                 if ($minutes > 180) {
                     break;
@@ -103,7 +118,7 @@ final class Connections
                 }
             }
             $flight['vamsys']['connections'] = ['airport' => $airport, 'eta' => $eta, 'minimum' => $this->minimum,
-                'partial' => $partial, 'options' => $options];
+                'partial' => $partial || !empty($table['partial']), 'options' => $options];
         }
     }
 

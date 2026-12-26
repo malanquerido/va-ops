@@ -443,7 +443,7 @@ function flightListQuery(): array
     ], static fn (mixed $value): bool => $value !== null);
 }
 
-function flightWatchDelay(array $leg, ?array $timing): ?string
+function flightWatchDelay(array $leg, ?array $timing): ?int
 {
     $label = $timing['label'] ?? '';
     if (!in_array($label, ['ETA', 'OBT', 'TSAT', 'ATD'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])) {
@@ -451,7 +451,7 @@ function flightWatchDelay(array $leg, ?array $timing): ?string
     }
     $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
     $minutes = FlightPhase::scheduleDifference($scheduled, $timing['value'] ?? null);
-    return $minutes > 15 ? $label . ' +' . $minutes . ' min' : null;
+    return $minutes > 15 ? $minutes : null;
 }
 
 function activeFlightRows(array $snapshot, string $column, string $order): array
@@ -690,7 +690,8 @@ function renderActiveFlights(
             '</td><td data-label="A/C">', escape($aircraft), '</td>';
         echo '<td data-label="Time">', $timing === null || $timing['value'] === '—' ? '—'
             : '<span class="message-token" title="' . escape($timing['description']) . '"><small class="muted">'
-                . escape($timing['label']) . '</small> ' . escape($timing['value']) . '</span>';
+                . escape($timing['label']) . '</small> ' . escape($timing['value'])
+                . ($row['delay'] === null ? '' : ' <small class="watch-delay">(+' . $row['delay'] . ')</small>') . '</span>';
         if (isset($timing['forecast']) && !in_array($timing['label'], ['ETA', 'ELDT'], true)) {
             echo '<br><span class="message-token" title="Estimated time of arrival (ETA). Based on ', escape($timing['forecast']['basis']),
                 '"><small class="muted">ETA</small> ', escape($timing['forecast']['value']), '</span>';
@@ -701,9 +702,6 @@ function renderActiveFlights(
             echo '<small class="muted" title="Estimated from ', $phaseSource, ' telemetry">EST</small> ';
         }
         echo escape($actual ?? $estimated ?? '—');
-        if ($row['delay'] !== null) {
-            echo ' <small class="watch-delay">', escape($row['delay']), '</small>';
-        }
         if (!empty($row['firstConnection']['tight'])) {
             echo ' <small class="tight-conx">CONX ', (int) $row['firstConnection']['minutes'], ' min</small>';
         }

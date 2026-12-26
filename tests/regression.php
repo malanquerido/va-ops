@@ -323,6 +323,7 @@ function exercise(string $directory): void
     exerciseStandUpdates($directory, $settings, $cache);
     exerciseAircraftSpeeds();
     exerciseForecast($cache);
+    exerciseTimetable($cache);
     exerciseConnections($directory, $settings, $cache);
     exerciseTurnaround($directory, $settings, $cache);
 }
@@ -733,6 +734,23 @@ function exerciseScheduledMatching(Cache $cache): void
             "$source: losing Pegasus coordinates does not restore a rejected preview.");
 
         $live['progress'] = array_replace($live['progress'], $position);
+        if ($source === 'sayintentions') {
+            $climb = $live;
+            $climb['progress'] = ['currentPhase' => 'Climbing', 'groundSpeed' => 210, 'altitude' => 11000] + $position;
+            $matches = $publish([$climb], $now + 42, $itinerary, false);
+            $preview = $board->snapshot(now: $now + 42, includeBookings: true);
+            expect(count($preview['flights']) === 1 && isset($preview['flights'][$callsign]['sayintentions'])
+                && !isset($preview['flights'][$callsign]['sayintentions']['recipient'])
+                && count($board->snapshot(now: $now + 42)['flights']) === 2 && empty($matches[$source][$id]['ready']),
+                'Rejoin an unconfirmed SI preview in climb without changing the dispatch target.');
+            $publish([$climb], $now + 43, $itinerary, false, $destination);
+            expect(count($board->snapshot(now: $now + 43, includeBookings: true)['flights']) === 2,
+                'Keep distant tracks separate even when the callsign, route and type agree.');
+            $climb['aircraft']['code'] = 'A320';
+            $publish([$climb], $now + 44, $itinerary, false);
+            expect(count($board->snapshot(now: $now + 44, includeBookings: true)['flights']) === 2,
+                'Do not combine conflicting aircraft types.');
+        }
         $matches = $publish([$live], $now + 50, $itinerary);
         expect(!$matches[$source][$id]['ready'], "$source: a rejected preview requires a fresh match.");
         $matches = $publish([$live], $now + 85, $itinerary);
@@ -1648,7 +1666,7 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         'Offer radio actions only for fresh VATSIM frequencies or a live SayIntentions flight.');
     expect(str_contains($radioBriefing, '<dt>Current squawk</dt><dd>2000</dd>')
         && str_contains($radioBriefing, '<dt>Assigned squawk</dt><dd>5301</dd>')
-        && str_contains($radioBriefing, '<h3>Filed route</h3><p>DCT TEST</p></div>')
+        && str_contains($radioBriefing, '<h3>Route</h3><p>DCT TEST</p></div>')
         && str_contains($radioBriefing, '<h3>Remarks</h3><p>RMK/TEST &amp; TRAINING</p></div>')
         && !str_contains($silentBriefing, '<h3>Remarks</h3>'),
         'Display the reported and assigned squawks separately and escape filed remarks like the route.');
@@ -1833,7 +1851,7 @@ function exerciseForecast(Cache $cache): void
         && !str_contains($info, 'Aircraft profile'), 'Identify the forecast feed in FLT INFO.');
     $ground = ActiveFlights::timing($row, $sources);
     expect($ground['label'] === 'TSAT' && $ground['forecast']['value'] === '0212Z'
-        && flightWatchDelay($row['vamsys'], $ground) === 'TSAT +22 min', 'A later TSAT limits TOBT across midnight.');
+        && flightWatchDelay($row['vamsys'], $ground) === 22, 'A later TSAT limits TOBT across midnight.');
     $row['vatsim']['ctot'] = '0040Z';
     expect(FlightForecast::takeoff($row) === '0040Z' && FlightForecast::arrival($row)['value'] === '0225Z'
         && FlightForecast::arrival($row)['eldt'] === '0217Z', 'Compare CTOT with planned wheels-up across midnight.');
@@ -1874,7 +1892,7 @@ function exerciseForecast(Cache $cache): void
     };
     $rows = $publish('Climbing', 0);
     $timing = ActiveFlights::timing($rows['EXV810'], $sources);
-    expect($timing['value'] === '0207Z' && flightWatchDelay($rows['EXV810']['vamsys'], $timing) === 'ETA +17 min'
+    expect($timing['value'] === '0207Z' && flightWatchDelay($rows['EXV810']['vamsys'], $timing) === 17
         && !isset($rows['EXV810']['vamsys']['eldt_at']), 'Ignore climb speed and a volatile feed ETA.');
     $onward = ['vamsys' => ['callsign' => 'EXV811', 'phase' => 'Scheduled', 'departure' => 'EDDF',
         'arrival' => 'EDDM', 'scheduled_off_blocks_at' => strtotime('2026-06-06 02:32 UTC')]];
@@ -1909,6 +1927,61 @@ function exerciseForecast(Cache $cache): void
     expect(FlightForecast::arrival(['sayintentions' => ['sample' => ['airborne' => true], 'airspeed' => 300]]) === null,
         'Do not substitute SI airspeed for groundspeed.');
     expect(!$http->calls, 'Forecasting requires no provider calls.');
+}
+
+function exerciseTimetable(Cache $cache): void
+{
+    $now = strtotime('2026-06-05 23:30 UTC');
+    $route = ['type' => 'scheduled', 'departure_id' => 9010, 'arrival_id' => 9011, 'hidden' => false,
+        'departure_time' => '00:20:00', 'service_days' => ['saturday'], 'start_date' => '2026-06-06T00:00:00Z',
+        'end_date' => '2026-06-06T23:59:59Z'];
+    $http = new FakeHttp([
+        'vAMSYS OAuth' => [['access_token' => 'timetable-test', 'expires_in' => 3600]],
+        'vAMSYS timetable airports' => [['data' => [['id' => 9010, 'icao' => 'EDDF']]]],
+        'vAMSYS timetable routes' => [
+            ['data' => [
+                ['callsign' => 'EXV101'] + $route,
+                ['callsign' => 'EXV102', 'service_days' => ['friday']] + $route,
+                ['callsign' => 'EXV103', 'end_date' => '2026-06-05T23:59:59Z'] + $route,
+                ['callsign' => 'EXV104', 'hidden' => true] + $route,
+                ['callsign' => 'EXV105', 'departure_time' => '02:51:00'] + $route,
+                ['callsign' => 'EXV106'] + $route,
+            ], 'meta' => ['next_cursor' => 'more']],
+            ['data' => [['flight_number' => 'EXV107', 'service_days' => null, 'departure_time' => '02:50:00'] + $route]],
+        ],
+        'vAMSYS booking references' => [['data' => ['icao' => 'EDDM']]],
+    ]);
+    $api = new Vamsys($http, $cache, 'routes-test', 'test', '');
+    $report = static fn (string $message) => throw new RuntimeException($message);
+    $make = static fn () => new Timetable($api, $cache, 'routes-test', $report);
+    $table = $make();
+    $first = $table->onward('EDDF', $now + 1200);
+    expect($first['partial'] && array_column($first['options'], 'callsign') === ['EXV101', 'EXV106']
+        && $first === $table->onward('EDDF', $now + 1200) && count($http->calls) === 4,
+        'Fetch one page per worker, share airport data, check operating dates, UTC weekday, visibility and three-hour window.');
+    $rows = ['EXV100' => ['vamsys' => ['callsign' => 'EXV100', 'arrival' => 'EDDF', 'airborne' => true, 'eta' => '2350Z']]];
+    $scheduled = [['vamsys' => ['departure' => 'EDDF', 'arrival' => 'EDDM', 'phase' => 'Scheduled',
+        'callsign' => 'EXV106', 'scheduled_off_blocks_at' => $now + 3600]]];
+    $service = new Connections(Config::load(__DIR__, useEnvironment: false), timetable: $make());
+    $service->attach($rows, $scheduled, $now, false);
+    $result = $rows['EXV100']['vamsys']['connections'];
+    expect(!$result['partial'] && array_column($result['options'], 'minutes') === [30, 40, 180]
+        && !empty($result['options'][0]['timetable']) && empty($result['options'][1]['timetable'])
+        && end($http->calls)['query']['page[cursor]'] === 'more',
+        'Combine the next cached route page with bookings. Prefer a booked time over a timetable duplicate.');
+    $html = renderFlightInfo('EXV100', $rows['EXV100'], ['vamsys' => true], null, null, $now, false);
+    expect(str_contains($html, 'Timetable') && str_contains($html, 'EXV107'), 'Identify unbooked services in FLT INFO.');
+    $rows['EXV100']['vamsys']['connections']['options'] = [];
+    $html = renderFlightInfo('EXV100', $rows['EXV100'], ['vamsys' => true], null, null, $now, false);
+    expect(str_contains($html, '<p class="muted">No flights found within 3 hours.</p>')
+        && !str_contains($html, 'Possible connections') && !str_contains($html, 'Tight below'), 'Compact empty connection block.');
+    $offline = new FakeHttp(['vAMSYS timetable airports' => [new ApiFailure('fixture down')]]);
+    $api = new Vamsys($offline, $cache, 'routes-test', 'test', '');
+    $fallback = new Connections(Config::load(__DIR__, useEnvironment: false),
+        timetable: new Timetable($api, $cache, 'unavailable', static fn () => null));
+    $fallback->attach($rows, $scheduled, $now, false);
+    $result = $rows['EXV100']['vamsys']['connections'];
+    expect($result['partial'] && array_column($result['options'], 'callsign') === ['EXV106'], 'Keep bookings during route outages.');
 }
 
 function exerciseConnections(string $directory, Settings $settings, Cache $cache): void
@@ -1985,8 +2058,8 @@ function exerciseConnections(string $directory, Settings $settings, Cache $cache
         $board['flights']['EXV703'] = ['vamsys' => ['callsign' => 'EXV703', 'std' => '2350Z', 'eobt' => '0006Z']];
         $board['flights']['EXV704'] = ['vamsys' => ['callsign' => 'EXV704', 'std' => '2350Z', 'eobt' => '0005Z']];
         $html = activeFlightsPanel($board, ['EXV' => 'EXV'], [], $config, false);
-        expect(str_contains($html, 'Flight Watch <strong>2') && str_contains($html, 'ETA +25 min')
-            && str_contains($html, 'CONX 25 min') && str_contains($html, 'OBT +16 min')
+        expect(str_contains($html, 'Flight Watch <strong>2') && str_contains($html, '2350Z <small class="watch-delay">(+25)</small>')
+            && str_contains($html, 'CONX 25 min') && str_contains($html, '0006Z <small class="watch-delay">(+16)</small>')
             && !str_contains($html, 'EXV704') && !str_contains($html, 'EXV702'),
             'Count each watched flight once, handle UTC rollover and exclude landed flights and delays of exactly 15 minutes.');
         $board['sources']['vamsys'] = false;

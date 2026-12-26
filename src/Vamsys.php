@@ -61,6 +61,33 @@ final class Vamsys
         return is_array($data) ? $data : [];
     }
 
+    public function airportId(string $icao): ?string
+    {
+        $response = $this->get('vAMSYS timetable airports', '/airports', ['filter[icao]' => $icao]);
+        foreach ($response['data'] ?? [] as $row) {
+            if (icaoCode($row['icao'] ?? null) === $icao && validBookingId($row['id'] ?? null)) {
+                return (string) $row['id'];
+            }
+        }
+        return null;
+    }
+
+    public function scheduledRoutes(string $id, ?string $cursor): array
+    {
+        $query = ['filter[departure_id]' => $id, 'filter[type]' => 'scheduled', 'filter[hidden]' => 'false', 'page[size]' => 50];
+        if ($cursor !== null) {
+            $query['page[cursor]'] = $cursor;
+        }
+        $service = 'vAMSYS timetable routes';
+        $page = $this->get($service, '/routes', $query);
+        $next = $page['meta']['next_cursor'] ?? null;
+        if (!is_array($page['data'] ?? null) || !array_is_list($page['data'])
+            || ($next !== null && (!is_string($next) || $next === '' || $next === $cursor))) {
+            throw new ApiFailure("{$service}: invalid page.", service: $service);
+        }
+        return $page;
+    }
+
     public function activities(): iterable
     {
         return $this->pages('vAMSYS activities', '/activities', ['filter[visible]' => 'true']);

@@ -160,19 +160,21 @@ function renderFlightInfo(
     echo '</div></div>';
     if (isset($vamsys['connections'])) {
         $conx = $vamsys['connections'];
-        echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
-            '<p class="muted"><span title="Estimated in-block time">EIBT</span> ', gmdate('Hi', $conx['eta']), 'Z · Off-block times in UTC · Tight below ', (int) $conx['minimum'], ' min',
-            $conx['partial'] ? ' · Partial data' : '', '</p>';
         if (!$conx['options']) {
-            echo '<p>No onward flights found within three hours.</p>';
+            echo '<div class="flight-info-card flight-info-empty"><p class="muted">No flights found within 3 hours.</p>';
+        } else {
+            echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
+                '<p class="muted"><span title="Estimated in-block time">EIBT</span> ', gmdate('Hi', $conx['eta']),
+                'Z · Off-block times in UTC · Tight below ', (int) $conx['minimum'], ' min',
+                $conx['partial'] ? ' · Partial data' : '', '</p>';
         }
         foreach ($conx['options'] as $out) {
             echo '<p>', gmdate('Hi', $out['at']), 'Z · ', escape($out['callsign']), ' → ', escape($out['to']), ' · ',
-                (int) $out['minutes'], ' min', $out['tight'] ? ' <strong class="tight-conx">Tight</strong>' : '', '</p>';
+                (int) $out['minutes'], ' min', !empty($out['timetable']) ? ' · Timetable' : '', $out['tight'] ? ' <strong class="tight-conx">Tight</strong>' : '', '</p>';
         }
         echo '</div>';
     }
-    $flightPlanText = ['Filed route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
+    $flightPlanText = ['Route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
     foreach ($flightPlanText as $heading => $value) {
         $text = is_string($value) ? trim($value) : '';
         if ($text !== '') {

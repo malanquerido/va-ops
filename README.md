@@ -46,7 +46,7 @@ For a host managed through a crontab, use the appropriate PHP binary and script 
 - **IVAO** is off by default. Set `IVAO_ENABLED=1` to include matching flights in Active Flights, FLT INFO, the live-flights widget and `FRIENDS` replies. Pilots can send `IVAO` for the IVAO company flight list when the command is enabled in OPS. Its public feed needs no key. TELEX still uses the configured Hoppie subnetwork. [IVAO Tracker API](https://api.ivao.aero/docs?api=tracker)
 - **SayIntentions.AI** currently adds live flights when configured. TELEX from the OPS web app via SayIntentions is planned. [SayIntentions Active Flights API](https://kb.sayintentions.ai/article/active-flights-api)
 
-The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES`. OPS associates IVAO flights with vAMSYS bookings when the selected network and both airports agree. Flights sharing a callsign can appear separately when OPS cannot make that match.
+The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES`. OPS associates IVAO flights with vAMSYS bookings when the selected network and both airports agree. Flights sharing a callsign can appear separately when OPS cannot make that match. If a scheduled SayIntentions preview missed confirmation while parked, OPS can combine the live rows for display when both aircraft are airborne within 10 NM, the callsign, route and type agree and registrations do not conflict. This does not authorize TELEX.
 
 ## OPS web app
 
@@ -87,7 +87,7 @@ After three consecutive cruise observations, during subsequent step climbs or du
 
 **Flight Watch** lists flights with a tight connection or a projected delay of more than 15 minutes. It compares ETA with scheduled arrival in flight and the departure reference with scheduled departure on the ground. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
 
-**Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX uses existing vAMSYS live flights and current bookings across the company, including other networks. Partial data can occur while airport details load or the booking feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
+**Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX combines vAMSYS live flights and current bookings with visible scheduled routes from the Operations API. FLT INFO labels unbooked services as Timetable. The worker checks operating days and validity at departure in UTC, including connections after midnight. Booked departures take precedence. Routes are cached for six hours per arrival airport. Each run loads at most one route page, one origin lookup and two destination lookups for the timetable. Results can be partial while data loads or a feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
 
 ### Delay reports and turnarounds
 

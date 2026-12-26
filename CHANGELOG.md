@@ -4,6 +4,7 @@
 
 ### New
 
+- Include scheduled vAMSYS timetable departures in CONX and FLT INFO, including connections after midnight.
 - Expand time abbreviations in FLT INFO, identify observed runway times and show the forecast source.
 - Calculate landing times for supported ICAO types above 50 kt. Use ELDT for cockpit ETA and EIBT for onward connections.
 - Review projected delays and tight connections together in Flight Watch.
@@ -16,6 +17,8 @@
 
 ### Changed
 
+- Show delays beside flight times, shorten the forecast basis, simplify empty connections and rename Filed route to Route.
+- Combine matching airborne SayIntentions and vAMSYS rows for display after a missed parking confirmation.
 - Extend speed estimates to additional passenger, cargo, regional and historic aircraft. Accept B77F, MD1F and PA28 fleet codes.
 - Rename the automatic stand update setting to “Send stand updates after Arrival Info” and retain its saved value.
 - Estimate arrival from the departure delay until cruise stabilizes. Consider available vIFF TOBT, TSAT and CTOT before ATD and show the forecast basis in FLT INFO.

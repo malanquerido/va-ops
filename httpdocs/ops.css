@@ -437,9 +437,9 @@ select option { font-weight: 400; }
 a.flight-connection.button { text-decoration: none; }
 .flight-connection[data-state="unknown"] { border-color: color-mix(in srgb, #537782 75%, var(--status-pending)); }
 .flight-info-communications { display: grid; align-content: start; gap: .65rem; min-width: 0; }
-.flight-info-radio p { margin: 0; }
+.flight-info-radio p, .flight-info-empty p { margin: 0; }
 .radio-available { color: var(--status-success); margin-inline-start: .35rem; }
-.flight-info-plan { margin-top: .65rem; }
+.flight-info-plan, .flight-info-empty { margin-top: .65rem; }
 .flight-info-plan p { margin: 0; font: .9rem/1.55 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .flight-info-updated { margin: .65rem 0 0; font-size: .8rem; }
 .composer form { display: grid; gap: .6rem; }

@@ -82,7 +82,11 @@ final class ActiveFlights
                         $snapshot['bookings'][$key][$source] = $track;
                     } elseif (isset($snapshot['flights'][$key]['vamsys'])) {
                         $snapshot['flights'][$key][$source] = $track;
-                        $snapshot['flights'][$key]['vamsys']['no_live_telex'] = true;
+                        if (!empty($snapshot['si_previews'][$key]) && $source === 'sayintentions') {
+                            unset($snapshot['flights'][$key][$source]['recipient']);
+                        } else {
+                            $snapshot['flights'][$key]['vamsys']['no_live_telex'] = true;
+                        }
                     } else {
                         continue;
                     }
@@ -535,6 +539,7 @@ final class ActiveFlights
             }
         }
         $pendingLinks = [];
+        $siPreviews = [];
         // Keep presentation-only links out of the worker's flight snapshot.
         foreach ($bookings as $id => $booking) {
             $callsign = $booking['callsign'];
@@ -542,6 +547,11 @@ final class ActiveFlights
                 foreach (array_keys($booking['scheduled_checks']) as $source) {
                     $networkKey = $source === 'ivao' ? $callsign . ':ivao' : $callsign;
                     if (isset($tracks[$source][$networkKey]) && empty($matches[$source][$id]['ready'])) {
+                        if ($source === 'sayintentions' && !isset($matches[$source][$id])
+                            && FlightMatching::canPreviewAirborneSi($booking, $tracks[$source][$networkKey], $now)) {
+                            $pendingLinks[$callsign][$source] = $callsign . ':' . $source;
+                            $siPreviews[$callsign] = true;
+                        }
                         $scheduledChecks[$id][$source] = '';
                     }
                 }
@@ -614,6 +624,7 @@ final class ActiveFlights
             'flights' => $rows,
             'bookings' => $bookingRows,
             'booking_links' => $links + $pendingLinks + $arrivedLinks,
+            'si_previews' => $siPreviews,
             'arrived_sessions' => $arrivedSessions,
             'previous_legs' => $previousLegs,
         ], 2 * $this->liveDataMaxAgeSeconds);

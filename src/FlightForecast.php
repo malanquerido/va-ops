@@ -82,7 +82,7 @@ final class FlightForecast
                 $at = $landing + 60 * $taxi;
                 return ['value' => gmdate('Hi', $at) . 'Z', 'at' => $at, 'eldt' => gmdate('Hi', $landing) . 'Z',
                     'source' => isset($leg['eldt_at']) ? 'vAMSYS' : $source,
-                    'basis' => (isset($leg['eldt_at']) ? 'Remaining distance' : 'Direct distance') . ' and groundspeed'];
+                    'basis' => (isset($leg['eldt_at']) ? 'Dist. left' : 'Direct dist.') . ' / GS'];
             }
         }
         if (isset($leg['eta']) && (($airborne && !$initial) || $sta === null)) {
@@ -93,18 +93,18 @@ final class FlightForecast
             $departure = self::departure($flight);
             $std = $leg['std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
             $delay = FlightPhase::scheduleDifference($std, $departure['value'] ?? null);
-            $basis = $delay === null ? 'STA' : 'STA adjusted by ' . $departure['label'] . ' vs STD';
+            $basis = $delay === null ? 'STA' : 'STA adj. by ' . $departure['label'] . '/STD';
             $origin = isset($network['eobt']) || isset($network['tobt']) || isset($network['tsat']) ? $source : 'vAMSYS';
             if (isset($leg['atd']) || $delay === null) {
                 $origin = 'vAMSYS';
             }
             if ($std !== null && isset($sample['takeoff_at'])) {
                 $delay = FlightPhase::scheduleDifference(self::shift($std, self::TAXI_OUT), gmdate('Hi', $sample['takeoff_at']) . 'Z');
-                $basis = 'STA adjusted by observed take-off vs planned take-off';
+                $basis = 'STA adj. by ATOT/plan';
                 $origin = $source;
             } elseif (!$airborne && $std !== null && isset($network['ctot']) && self::takeoff($flight) === $network['ctot']) {
                 $delay = FlightPhase::scheduleDifference(self::shift($std, self::TAXI_OUT), $network['ctot']);
-                $basis = 'STA adjusted by CTOT vs planned take-off';
+                $basis = 'STA adj. by CTOT/plan';
                 $origin = 'VATSIM';
             }
             $minutes = $delay ?? 0;
