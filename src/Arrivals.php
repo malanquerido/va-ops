@@ -89,7 +89,7 @@ final class Arrivals
                 $callsign = ActiveFlights::callsign($match['key']);
             }
             $station = Config::stationForCallsign($callsign, $this->routes);
-            if ($station === null || !in_array($station, $availableStations, true)) {
+            if ($station === null || !in_array($station, $availableStations, true) || $this->hoppie->awaitingContact($callsign)) {
                 continue;
             }
             $track = $boardFlights[$callsign]['vatsim'] ?? [];
@@ -146,7 +146,7 @@ final class Arrivals
                 }
                 continue;
             }
-            if (!$inRange) {
+            if (!$inRange || self::reportedLanded($flight)) {
                 continue;
             }
             try {

@@ -4,12 +4,14 @@
 
 ### New
 
+- Track DLY reports in ACARS with the Open delays filter, ownership, handover and resolution. Optionally acknowledge receipt when the aircraft is reachable.
 - Send `STAND` on VATSIM to request the current UKCP arrival stand. OPS admins can toggle the command in Pilot requests.
 - Show the UKCP stand and assignment source in FLT INFO and include the source in STAND replies when available.
 - Optionally notify crews of first assignments, changes and withdrawals after automatic Arrival Info.
 
 ### Changed
 
+- Expire pending automatic TELEX after landing and wait for fresh aircraft contact on the same Hoppie network.
 - Check UKCP for Arrival Info even when the destination has no arrival ATIS.
 - Hide scheduled bookings more than two hours after their off-block time. Grounded flights already matched to a live network remain visible as preflight or their reported phase.
 - Use standard button styling for FLT INFO radio and network links, with disabled offline network controls and a muted amber border for unknown network status.

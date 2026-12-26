@@ -19,6 +19,7 @@ final class Settings
         'FRIENDS' => 'Company flights on all sources',
         'ARRINFO' => 'Arrival information',
         'DEPINFO' => 'Departure information',
+        'DLY' => 'Acknowledge delay reports',
         'STAND' => 'Arrival stand (VATSIM UK)',
         'TEST' => 'Check the ACARS link',
         'METAR' => 'Airport weather',
@@ -140,7 +141,7 @@ final class Settings
             return false;
         }
         $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
-        return (bool) ($result['enabled'] ?? ($name !== 'stand_updates'));
+        return (bool) ($result['enabled'] ?? !in_array($name, ['stand_updates', 'DLY'], true));
     }
 
     public function setTelexEnabled(string $name, bool $enabled): void

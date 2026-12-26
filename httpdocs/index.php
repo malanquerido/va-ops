@@ -409,6 +409,18 @@ function runOps(): never
             $config, opsDataOutdated($flights, $hoppie), false, $acarsView);
     }
     $formAction = field($_POST, 'action');
+    if ($method === 'POST' && $formAction === 'delay') {
+        $command = field($_POST, 'command');
+        $id = field($_POST, 'message_id');
+        $revision = field($_POST, 'revision');
+        if (!in_array($command, ['claim', 'release', 'resolve'], true) || !ctype_digit($id) || !ctype_digit($revision)) {
+            page(422, 'Invalid delay action.');
+        }
+        if (!$log->updateDelay((int) $id, (int) $revision, $command, $actor)) {
+            page(409, 'This report changed or belongs to another dispatcher. Check the updated list.');
+        }
+        respond(['saved' => true]);
+    }
     if ($method === 'POST' && in_array($formAction, ['read', 'unread'], true)) {
         $id = (int) field($_POST, 'message_id');
         if ($formAction === 'unread') {

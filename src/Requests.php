@@ -63,7 +63,8 @@ final class Requests
                 $airport = icaoCode(trim(substr($command, 5)));
                 $command = 'METAR';
             }
-            $automatic = $message['type'] !== 'telex' || isset(Settings::TELEX_REPLIES[$command]);
+            // Reports remain unread, replyable TELEX even when their receipt is acknowledged.
+            $automatic = $message['type'] !== 'telex' || ($command !== 'DLY' && isset(Settings::TELEX_REPLIES[$command]));
             $this->ops?->record($station, $from, $automatic ? 'automatic_in' : 'manual_in', $message['text'], 'received',
                 type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt);
             $requests[] = $message + ['command' => $command, 'airport' => $airport,
@@ -105,6 +106,9 @@ final class Requests
     {
         $from = $message['from'];
         $network = $this->hoppie->network();
+        if ($this->hoppie->awaitingContact($from)) {
+            return;
+        }
         if ($message['type'] !== 'telex') {
             if ($message['type'] === 'cpdlc'
                 && preg_match('~\A/data2/[0-9]+//Y/REQUEST LOGON\z~i', trim($message['text']))
@@ -118,11 +122,18 @@ final class Requests
 
         $command = $message['command'];
         $airport = $message['airport'];
+        if ($command === 'DLY') {
+            return;
+        }
+        $delay = OpsLog::delayMinutes($command);
+        if ($delay !== null && $this->ops !== null) {
+            $command = 'DLY';
+        }
         if (!isset(Settings::TELEX_REPLIES[$command]) || !$this->settings->telexEnabled($command)) {
             return;
         }
         $logonReply = $message['logon_reply'];
-        $replyKey = ($logonReply ? 'LOGON' : $command) . ':' . ($airport ?? '');
+        $replyKey = ($logonReply ? 'LOGON' : $command) . ':' . ($airport ?? $delay ?? '');
         if (isset($this->repliedCommands[$from][$replyKey])) {
             return;
         }
@@ -135,6 +146,7 @@ final class Requests
         }
         $this->repliedCommands[$from][$replyKey] = true;
         $reply = match ($command) {
+            'DLY' => [frameTelex($station, "DLY {$delay} MIN RECEIVED", 'SYSINFO')],
             'HELP' => $this->help($station),
             'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
             'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
@@ -143,7 +155,7 @@ final class Requests
             'METAR' => $this->weather($station, $airport),
             'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
         };
-        $this->sendReplies($station, $from, $reply, $unavailable, $logonReply);
+        $this->sendReplies($station, $from, $reply, $unavailable, $logonReply, defer: $command !== 'DLY');
     }
 
     private function replyUnavailableReason(string $station, string $recipient): ?string
@@ -156,17 +168,24 @@ final class Requests
         }
     }
 
-    private function sendReplies(string $station, string $recipient, array $parts, ?string $unavailable, bool $logonReply = false): void
+    private function sendReplies(string $station, string $recipient, array $parts, ?string $unavailable,
+        bool $logonReply = false, bool $defer = true): void
     {
         $key = $logonReply ? OpsLog::LOGON_KEY_PREFIX . $this->hoppie->network() . ':' . $recipient : null;
         foreach ($parts as $part) {
             if ($unavailable !== null) {
+                if (!$defer) {
+                    return;
+                }
                 $this->ops?->deferAutomatic($key, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
                 continue;
             }
             try {
                 $sent = $this->hoppie->send($station, $recipient, $part, automatic: true, logonReply: $logonReply);
                 if (!$sent && $this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
+                    if (!$defer) {
+                        return;
+                    }
                     $unavailable = $this->hoppie->rejection();
                     $this->ops->deferAutomatic($key, $station, $recipient, 'automatic_reply_out', $part, $unavailable, $this->hoppie->network());
                     continue;
@@ -192,6 +211,7 @@ final class Requests
         $commands = [
             'ARRINFO' => 'ARRINFO - ARRIVAL INFO',
             'DEPINFO' => 'DEPINFO - DEPARTURE INFO',
+            'DLY' => 'DLY 20 WX - DELAY MIN',
             'FRIENDS' => 'FRIENDS - ALL FLIGHTS',
             'HELP' => 'HELP - COMMANDS',
             'IVAO' => 'IVAO - IVAO FLIGHTS',
@@ -232,6 +252,7 @@ final class Requests
     private function flightFeedAvailable(string $command): bool
     {
         return match ($command) {
+            'DLY' => $this->ops !== null,
             'STAND' => $this->hoppie->network() === Hoppie::VATSIM && $this->vatsim->enabled() && $this->arrivals !== null,
             'VATSIM' => $this->vatsim->enabled(),
             'IVAO' => $this->ivao !== null,

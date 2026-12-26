@@ -16,6 +16,7 @@ let flightListingRevision = 0;
 const pendingReads = new Map();
 const pendingResends = new Set();
 const pendingDeletes = new Set();
+const pendingDelays = new Set();
 const resendSubmissions = new Map();
 let notificationWorker;
 let viewRevision = 0;
@@ -205,6 +206,29 @@ async function resendTelex(button) {
     report(result.success ? 'success' : 'error', result.message ||
         (result.success ? 'TELEX resent.' : 'Could not resend the TELEX.'));
     if (result.success) void pollMessages(true);
+}
+
+async function updateDelay(button) {
+    const id = button.closest('tr').dataset.messageId;
+    if (pendingDelays.has(id)) return;
+    const group = button.closest('[data-delay-revision]');
+    const body = new URLSearchParams({ action: 'delay', command: button.dataset.delayAction,
+        csrf: board.dataset.csrf, message_id: id, revision: group.dataset.delayRevision });
+    pendingDelays.add(id);
+    readRevision++;
+    for (const control of group.querySelectorAll('button')) control.disabled = true;
+    const report = beginActionFeedback(pageActionNotice, 'Updating delay report…');
+    try {
+        const data = await jsonRequest(window.location.pathname, { method: 'POST', body });
+        if (!data?.saved) throw new Error('Could not confirm the update.');
+        report('success', 'Delay report updated.');
+    } catch (error) {
+        report('error', error instanceof TypeError ? 'Could not confirm the update.' : error.message);
+    } finally {
+        pendingDelays.delete(id);
+        for (const control of group.querySelectorAll('button')) control.disabled = false;
+        void pollMessages(true);
+    }
 }
 
 async function deleteMessage(button) {
@@ -450,6 +474,11 @@ document.addEventListener('click', async event => {
         await openFlightInfo(flightInfoButton);
         return;
     }
+    const delay = event.target.closest('[data-delay-action]');
+    if (delay && board) {
+        await updateDelay(delay);
+        return;
+    }
     const remove = event.target.closest('[data-delete-message]');
     if (remove && board) {
         await deleteMessage(remove);
@@ -570,7 +599,7 @@ if (activeFlightsPanel) {
 }
 
 async function pollMessages(refresh = false) {
-    if ((!board && !activeFlightsPanel) || updatePending || pendingReads.size > 0 || pendingResends.size > 0 || pendingDeletes.size > 0 || listingRequest || filterTimer !== undefined) return;
+    if ((!board && !activeFlightsPanel) || updatePending || pendingReads.size > 0 || pendingResends.size > 0 || pendingDeletes.size > 0 || pendingDelays.size > 0 || listingRequest || filterTimer !== undefined) return;
     updatePending = true;
     const revision = readRevision;
     const view = viewRevision;
@@ -579,7 +608,7 @@ async function pollMessages(refresh = false) {
     url.searchParams.set('action', 'message-updates');
     url.searchParams.set('after', latestMessage);
     if (activeFlightsPanel) url.searchParams.set('active_flights', '1');
-    if (board && (refresh || board.querySelector('[data-pending-delivery]'))) url.searchParams.set('refresh', '1');
+    if (board && (refresh || board.querySelector('[data-pending-delivery], [data-open-delay]'))) url.searchParams.set('refresh', '1');
     try {
         const data = await jsonRequest(url);
         if (revision !== readRevision || view !== viewRevision || pendingReads.size > 0) return;

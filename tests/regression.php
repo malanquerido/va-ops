@@ -321,6 +321,7 @@ function exercise(string $directory): void
     exerciseScheduledMatching($cache);
     exerciseBookingBoard($cache);
     exerciseStandUpdates($directory, $settings, $cache);
+    exerciseTurnaround($directory, $settings, $cache);
 }
 
 function exerciseFlightMatching(): void
@@ -1752,6 +1753,66 @@ function exercisePublicEvents(string $directory, Cache $cache): void
     $events->refresh($vamsys, $now + 1800);
     expect($events->response(true, $now + 1800)['events'] === [] && count($http->calls) === 5,
         'Replace the snapshot when an empty activity list is fetched successfully.');
+}
+
+function exerciseTurnaround(string $directory, Settings $settings, Cache $cache): void
+{
+    $log = new OpsLog($directory);
+    $report = static function (string $message): void { throw new RuntimeException($message); };
+    $http = new FakeHttp([
+        'Hoppie poll' => ['ok {EXV709 telex {DLY 20 WX}}'],
+        'Hoppie ping' => ['ok {EXV EXV709}'],
+        'Hoppie telex' => ['ok'],
+    ]);
+    $client = new Hoppie($http, 'turnaround', ['EXV']);
+    $vatsim = new Vatsim($http, $cache);
+    $worker = new OpsWorker($log, $client, $vatsim, ['EXV' => 'EXV'], $report);
+    $flight = ['EXV709' => ['vatsim' => ['session' => 'a', 'arrival' => 'EGLL',
+        'sample' => ['ground_at_destination' => true, 'airborne' => true]]]];
+    $log->deferAutomatic('arrival:99142', 'EXV', 'EXV709', 'automatic_out', 'OLD', 'Offline.');
+    $log->deferAutomatic('ivao-fixture', 'EXV', 'EXV709', 'automatic_out', 'OTHER', 'Offline.', Hoppie::IVAO);
+    $worker->syncContacts($flight, []);
+    expect($client->awaitingContact('EXV709') && !$client->send('EXV', 'EXV709', 'OLD', automatic: true)
+        && !$http->calls && $log->deferredAutomatic('arrival:99142')['status'] === 'expired'
+        && $log->deferredAutomatic('ivao-fixture')['status'] === 'pending', 'End only the landed callsign and network queue.');
+    $worker->syncContacts([], ['EXV' => [['type' => 'cpdlc', 'text' => 'REQUEST LOGON', 'from' => 'EXV709']]]);
+    expect($client->awaitingContact('EXV709') && !$client->awaitingContact('EXV710'), 'A protocol notice cannot lift the hold.');
+    $settings->setTelexEnabled('DLY', true);
+    $requests = new Requests($client, $vatsim, ['EXV'], $report, $settings, $cache, $log);
+    $batches = ['EXV' => $requests->receive('EXV')];
+    $worker->syncContacts($flight, $batches);
+    $requests->respond($batches);
+    expect(!$client->awaitingContact('EXV709') && str_contains(end($http->calls)['form']['packet'], 'DLY 20 MIN RECEIVED'),
+        'A new TELEX allows replies after the reachability check.');
+    $flight['EXV709']['vamsys'] = ['session' => '92174', 'network' => 'VATSIM', 'landed' => true];
+    $worker->syncContacts($flight, []);
+    expect(!$client->awaitingContact('EXV709'), 'A delayed vAMSYS landing for the same flight cannot rearm the hold.');
+    $flight['EXV709']['vamsys']['session'] = '92175';
+    $worker->syncContacts($flight, []);
+    expect($client->awaitingContact('EXV709'), 'A new booking can land with the same callsign.');
+    $worker->syncContacts([], ['EXV' => [['type' => 'pdc', 'text' => 'REQUEST', 'from' => 'EXV709']]]);
+    expect(!$client->awaitingContact('EXV709'), 'A directly observed PDC is new contact.');
+    $offline = new FakeHttp(['Hoppie poll' => ['ok {EXV710 telex {DLY 12 ATC}}'], 'Hoppie ping' => ['ok {EXV}']]);
+    (new Requests(new Hoppie($offline, 'offline-test', ['EXV']), $vatsim, ['EXV'], $report, $settings, $cache, $log))->poll('EXV');
+    expect(count($offline->calls) === 2 && !in_array('EXV710', array_column($log->pendingAutomaticReplies('EXV'), 'aircraft'), true),
+        'An offline callsign receives no immediate or deferred delay acknowledgement.');
+    $settings->setTelexEnabled('DLY', false);
+
+    $log->record('EXV', 'EXV709', 'manual_in', 'DLY 1234', 'received');
+    $log->record('EXV', 'EXV709', 'manual_in', 'DLY 0', 'received');
+    $filters = ['type' => 'delays', 'callsign' => 'EXV709'];
+    $rows = $log->latest($filters, '42');
+    expect(count($rows) === 1 && $rows[0]['delay_minutes'] === 20 && $rows[0]['unread']
+        && $log->countMessages($filters) === 1, 'Only valid reports create tasks and they remain unread.');
+    $id = $rows[0]['id'];
+    $a = ['id' => '42', 'name' => 'Alpha', 'admin' => false];
+    $b = ['id' => '43', 'name' => 'Bravo', 'admin' => false];
+    expect($log->updateDelay($id, 0, 'claim', $a) && !$log->updateDelay($id, 0, 'claim', $b)
+        && !$log->updateDelay($id, 1, 'resolve', $b) && !$log->updateDelay($id, 1, 'release', $b),
+        'Prevent competing claims and protect ownership.');
+    expect($log->updateDelay($id, 1, 'release', $a) && $log->updateDelay($id, 2, 'claim', $b)
+        && $log->updateDelay($id, 3, 'resolve', $b) && $log->countMessages($filters) === 0
+        && $log->replyTarget($id)['aircraft'] === 'EXV709', 'Handover and resolution retain the original reply address.');
 }
 
 function exerciseStandUpdates(string $directory, Settings $settings, Cache $cache): void

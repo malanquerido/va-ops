@@ -82,7 +82,7 @@ function messagePage(OpsLog $log, array $filters, array $actor, array $routes, i
     $page = min($page, $lastPage);
     $rows = $log->latest($filters, $actor['id'], $size, ($page - 1) * $size);
     ob_start();
-    renderMessageRows($rows, $routes, $actor['admin'], $flights, $hoppieNetworks);
+    renderMessageRows($rows, $routes, $actor['admin'], $flights, $hoppieNetworks, $actor['id']);
     $messages = ob_get_clean();
 
     $query = messageFilterQuery();
@@ -650,7 +650,7 @@ function renderMessageFilters(array $stations, array $types): void
     renderMessageFilter('station', 'Station', $values, options: ['' => 'All stations', ...array_combine($stations, $stations)]);
     renderMessageFilter('callsign', 'Callsign', $values, 'maxlength="16" spellcheck="false"');
     echo '</div></td><td><div class="message-filter-controls">';
-    renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', ...array_combine($types, array_map('strtoupper', $types))]);
+    renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', 'delays' => 'Open delays', ...array_combine($types, array_map('strtoupper', $types))]);
     echo '</div></td><td><div class="message-filter-controls">';
     renderMessageFilter('message', 'Search messages', $values, 'maxlength="120" placeholder="At least 3 characters" autocomplete="off"');
     echo '</div></td><td class="message-filter-actions"><a class="filter-icon" data-clear-filters href="./acars#messages-dashboard"',
@@ -816,7 +816,7 @@ function messageFlightTooltip(array $message, ?array $snapshot): ?string
 }
 
 function renderMessageRows(array $messages, ?array $routes = null, bool $canDelete = false, ?array $flights = null,
-    array $hoppieNetworks = [Hoppie::VATSIM]): void
+    array $hoppieNetworks = [Hoppie::VATSIM], string $actorId = ''): void
 {
     if ($messages === []) {
         echo '<tr><td class="empty-messages" colspan="', $routes === null ? 4 : 5, '">No messages found.</td></tr>';
@@ -834,6 +834,9 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             'automatic_in' => $incomingTelex ? ['command', 'Command'] : ['protocol', 'Protocol'],
             default => ['automatic', 'Automatic'],
         };
+        if (isset($row['delay_minutes'])) {
+            $label = 'Delay +' . (int) $row['delay_minutes'] . ' min';
+        }
         $muted = in_array($origin, ['command', 'protocol', 'automatic'], true);
         $network = Hoppie::LABELS[$row['network']] ?? 'SayIntentions';
         [$status, $tone] = match ($row['status']) {
@@ -883,6 +886,11 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             '>', escape($status), '</span></div><span class="muted">',
             escape(strtoupper($row['type'])), ' · ', escape($network), '</span>',
             '</td><td class="telex', $incomingTelex ? ' telex-incoming' : '', '" data-label="Message">';
+        if (isset($row['delay_minutes'])) {
+            $state = $row['resolved'] ? 'Resolved by ' : ($row['owner'] === null ? 'Open' : 'Handling: ');
+            echo '<small class="message-dispatcher"', $row['resolved'] ? '' : ' data-open-delay', '>',
+                escape($state . ($row['owner_name'] ?? '')), '</small>';
+        }
         if ($routes === null) {
             echo '<pre class="telex-text"><span>', escape($row['body']), '</span></pre>';
         } else {
@@ -931,6 +939,18 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
                     echo '>RESEND</button>';
                 }
                 echo '</div>';
+            }
+            if (isset($row['delay_minutes']) && !$row['resolved']) {
+                $actions = $row['owner'] === null ? ['claim'] : ($row['owner'] === $actorId
+                    ? ['resolve', 'release'] : ($canDelete ? ['release'] : []));
+                if ($actions !== []) {
+                    echo '<div class="message-action-buttons" data-delay-revision="', (int) $row['revision'], '">';
+                    foreach ($actions as $action) {
+                        echo '<button type="button" class="message-read-toggle" data-delay-action="', $action, '">',
+                            ucfirst($action), '</button>';
+                    }
+                    echo '</div>';
+                }
             }
             if ($row['kind'] === 'manual_in' && $row['status'] === 'received') {
                 echo '<div class="message-read-action"><button type="button" class="message-read-toggle" data-read-toggle="',

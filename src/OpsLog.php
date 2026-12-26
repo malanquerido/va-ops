@@ -62,6 +62,16 @@ final class OpsLog
             message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
             account INTEGER NOT NULL, flight_id INTEGER NOT NULL
         )');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS delay_reports (
+            message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+            minutes INTEGER NOT NULL, owner TEXT, owner_name TEXT, resolved INTEGER NOT NULL DEFAULT 0,
+            revision INTEGER NOT NULL DEFAULT 0
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS open_delays ON delay_reports (resolved, message_id)');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS arrival_contacts (
+            network TEXT NOT NULL, aircraft TEXT NOT NULL, track TEXT, booking TEXT,
+            waiting INTEGER NOT NULL, PRIMARY KEY (network, aircraft)
+        )');
         $this->db->exec('CREATE TABLE IF NOT EXISTS message_reads (
             message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
             actor TEXT NOT NULL, PRIMARY KEY (message_id, actor)
@@ -85,6 +95,12 @@ final class OpsLog
             $this->db->exec('ROLLBACK');
             throw $error;
         }
+    }
+
+    public static function delayMinutes(string $text): ?int
+    {
+        return preg_match('/^DLY[ \t]+([1-9][0-9]{0,2})(?:[ \t]+[A-Z0-9][ -~]{0,79})?$/iD', trim($text), $delay)
+            ? (int) $delay[1] : null;
     }
 
     public function record(
@@ -112,7 +128,27 @@ final class OpsLog
         if ($dispatcherName !== null) {
             $this->query('INSERT INTO message_dispatchers (message_id, name) VALUES (?, ?)', [$id, $dispatcherName]);
         }
+        if ($kind === 'manual_in' && $type === 'telex' && $status === 'received'
+            && ($minutes = self::delayMinutes($body)) !== null) {
+            $this->query('INSERT INTO delay_reports (message_id, minutes) VALUES (?, ?)', [$id, $minutes]);
+        }
         return $id;
+    }
+
+    public function updateDelay(int $id, int $revision, string $action, array $actor): bool
+    {
+        // Only one dispatcher can claim a revision, even across simultaneous browser requests.
+        [$change, $guard, $values] = match ($action) {
+            'claim' => ['owner = ?, owner_name = ?', 'owner IS NULL', [$actor['id'], $actor['name'] ?: $actor['id'], $id, $revision]],
+            'release' => $actor['admin']
+                ? ['owner = NULL, owner_name = NULL', 'owner IS NOT NULL', [$id, $revision]]
+                : ['owner = NULL, owner_name = NULL', 'owner = ?', [$id, $revision, $actor['id']]],
+            'resolve' => ['resolved = 1', 'owner = ?', [$id, $revision, $actor['id']]],
+            default => throw new InvalidArgumentException('Invalid delay action.'),
+        };
+        $this->query("UPDATE delay_reports SET $change, revision = revision + 1
+            WHERE message_id = ? AND revision = ? AND resolved = 0 AND $guard", $values);
+        return $this->db->changes() === 1;
     }
 
     public function latest(array $filters = [], string $actor = '', int $limit = 20, int $offset = 0): array
@@ -120,8 +156,9 @@ final class OpsLog
         [$where, $parameters] = self::messageCriteria($filters);
         $order = ($filters['order'] ?? '') === 'asc' ? 'ASC' : 'DESC';
         $sort = ($filters['sort'] ?? '') === 'callsign' ? "m.aircraft $order, m.stamp DESC, m.id DESC" : "m.stamp $order, m.id $order";
-        return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ", r.actor IS NULL AND m.kind = 'manual_in' AND m.status = 'received' AS unread FROM "
-            . self::MESSAGE_TABLES . ' LEFT JOIN message_reads r ON r.message_id = m.id AND r.actor = ?'
+        return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ", t.minutes AS delay_minutes, t.owner, t.owner_name, t.resolved, t.revision,
+            r.actor IS NULL AND m.kind = 'manual_in' AND m.status = 'received' AS unread FROM "
+            . self::MESSAGE_TABLES . ' LEFT JOIN delay_reports t ON t.message_id = m.id LEFT JOIN message_reads r ON r.message_id = m.id AND r.actor = ?'
             . $where . " ORDER BY $sort LIMIT ? OFFSET ?", [$actor, ...$parameters, $limit, $offset]);
     }
 
@@ -136,6 +173,10 @@ final class OpsLog
     {
         $conditions = [];
         $parameters = [];
+        if (($filters['type'] ?? '') === 'delays') {
+            $conditions[] = 'm.id IN (SELECT message_id FROM delay_reports WHERE resolved = 0)';
+            unset($filters['type']);
+        }
         foreach (['station' => 'm.station = ?', 'callsign' => 'instr(m.aircraft, ?) = 1',
             'type' => "COALESCE(d.type, 'telex') = ?", 'message' => 'instr(lower(m.body), lower(?)) > 0'] as $field => $condition) {
             if (($filters[$field] ?? '') !== '') {
@@ -214,6 +255,55 @@ final class OpsLog
             . " WHERE m.id = ? AND m.kind = 'manual_in'",
             [$messageId]
         )->fetchArray(SQLITE3_ASSOC) ?: null;
+    }
+
+    /** A landing can be visible through both telemetry and a later vAMSYS update. */
+    public function updateContacts(string $network, array $landings, array $contacts): array
+    {
+        $newLandings = [];
+        foreach ($landings as $aircraft => $leg) {
+            $track = $leg['track'] ?? null;
+            $booking = $leg['booking'] ?? null;
+            $old = $this->query('SELECT track, booking FROM arrival_contacts WHERE network = ? AND aircraft = ?',
+                [$network, $aircraft])->fetchArray(SQLITE3_ASSOC);
+            if ($old && ($track === null || $track === $old['track']) && ($booking === null || $booking === $old['booking'])) {
+                continue;
+            }
+            $same = $old && ($booking !== null && $old['booking'] !== null
+                ? $booking === $old['booking'] : $track !== null && $track === $old['track']);
+            if ($same) {
+                $this->query('UPDATE arrival_contacts SET track = COALESCE(?, track), booking = COALESCE(?, booking)
+                    WHERE network = ? AND aircraft = ?', [$track, $booking, $network, $aircraft]);
+                continue;
+            }
+            $newLandings[] = (string) $aircraft;
+            $this->db->exec('BEGIN IMMEDIATE');
+            try {
+                foreach ($this->rows("SELECT m.id FROM messages m LEFT JOIN message_details d ON d.message_id = m.id
+                    WHERE m.aircraft = ? AND m.status = 'pending' AND m.kind IN ('automatic_out', 'automatic_reply_out')
+                    AND COALESCE(d.network, 'hoppie') = ?", [$aircraft, $network]) as $pending) {
+                    $this->setStatus($pending['id'], 'expired', 'The aircraft landed before delivery.');
+                }
+                $this->query('INSERT OR REPLACE INTO arrival_contacts (network, aircraft, track, booking, waiting)
+                    VALUES (?, ?, ?, ?, 1)', [$network, $aircraft, $track, $booking]);
+                $this->db->exec('COMMIT');
+            } catch (\Throwable $error) {
+                $this->db->exec('ROLLBACK');
+                throw $error;
+            }
+        }
+        foreach ($contacts as $aircraft) {
+            $this->query('UPDATE arrival_contacts SET waiting = 0 WHERE network = ? AND aircraft = ? AND waiting = 1',
+                [$network, $aircraft]);
+        }
+        return $newLandings;
+    }
+
+    public function awaitingContact(string $network, string $callsign): bool
+    {
+        $row = $this->query('SELECT waiting FROM arrival_contacts WHERE network = ? AND aircraft = ?',
+            [$network, $callsign])->fetchArray(SQLITE3_NUM);
+        return !empty($row[0]);
     }
 
     public function recentAircraft(string $network = Hoppie::VATSIM): array

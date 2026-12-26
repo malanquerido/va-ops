@@ -120,8 +120,7 @@ runCli(static function (): int {
                     $batches[$station] = $messages;
                 }
             }
-            $requests->respond($batches);
-            $dispatchers[$network] = [array_keys($batches), $arrivals, $departures];
+            $dispatchers[$network] = [$batches, $arrivals, $departures, $requests];
         }
         try {
             $vatsim->data();
@@ -164,11 +163,16 @@ runCli(static function (): int {
         }
         $departureFlightMap = is_array($flightMap) ? $flightMap : [];
         $trackerAliases = FlightMatching::dispatchBookings($departureFlightMap, $matches['sayintentions'] ?? []);
-        foreach ($dispatchers as $network => [$availableStations, $arrivals, $departures]) {
+        foreach ($dispatchers as $network => [$batches, $arrivals, $departures, $requests]) {
+            $client = $hoppie[$network];
+            $opsWorker = new OpsWorker($log, $client, $vatsim, $routes, $report);
+            $tracks = $vamsys === null ? $opsWorker->standaloneTracks($cache, $airports, $ivao) : $boardFlights;
+            $opsWorker->syncContacts($tracks, $batches);
+            $availableStations = array_keys($batches);
             if ($availableStations === []) {
                 continue;
             }
-            $client = $hoppie[$network];
+            $requests->respond($batches);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
             $previousLegs = $boardSnapshot['previous_legs'][$source] ?? [];
@@ -185,7 +189,7 @@ runCli(static function (): int {
                 foreach ($matchedBookings as $matched) {
                     $knownFlights[] = $matched['flight']['booking']['callsign'];
                 }
-                (new OpsWorker($ops, $client, $vatsim, $routes, $report))->refreshOnline($availableStations, $knownFlights);
+                $opsWorker->refreshOnline($availableStations, $knownFlights);
             }
             if (is_array($flightMap)) {
                 $arrivals->run($availableStations, $flightMap, $networkMatches, $previousLegs, $boardFlights);
