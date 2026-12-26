@@ -16,6 +16,7 @@
 
 ### Changed
 
+- Extend speed estimates to additional passenger, cargo, regional and historic aircraft. Accept B77F, MD1F and PA28 fleet codes.
 - Rename the automatic stand update setting to “Send stand updates after Arrival Info” and retain its saved value.
 - Estimate arrival from the departure delay until cruise stabilizes. Consider available vIFF TOBT, TSAT and CTOT before ATD and show the forecast basis in FLT INFO.
 - Add Show unread and Reset filters on mobile ACARS. Group compact mobile sort controls and support sorting flights by destination. Time is used only to order flights with the same status.

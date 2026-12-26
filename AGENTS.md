@@ -5,6 +5,7 @@ ACARS & OPS is a PHP application for virtual airlines. Keep it portable across a
 ## Collaboration and GitHub
 
 - Check the current branch and working tree before changing or staging files. Preserve existing edits and stage only the scope authorized for the current push.
+- Start feature branches from `develop` and target `develop` for MQT testing. A push request applies to the current development branch. Promote tested changes to `main` only with explicit owner approval.
 - Treat discussion and design questions as requests for input. Start implementation when asked to proceed, and resolve routine, reversible details within that scope.
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) for branches and pull requests. The repository owner has final approval for each PR merge. Wait for authorization before pushing, merging, tagging or publishing. A direct push to `main` requires the owner's approval for that change.
 - Check the GitHub Actions **Merge checks** result before merging. Report the resulting commit or PR and distinguish a successful push from completed checks and a verified deployment.

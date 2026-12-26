@@ -20,11 +20,11 @@ The regression suites run offline. The configuration check reads your local `.en
 
 ## Pull requests
 
-Create a branch from `main` and open a pull request with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the README for changes to setup or usage. Reuse shared code and document constraints in the code where they matter.
+Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the README for changes to setup or usage. Reuse shared code and document constraints in the code where they matter.
 
 Read the [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) and confirm your acceptance in the pull request. Each contributor must accept before their contribution can be merged. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
 
-Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Coordinate with the owner before any direct push to `main`.
+Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Use `develop` for MQT integration testing. After testing, propose a release from `develop` to `main` by pull request. Keep `main` stable. Direct pushes to `main` require explicit approval for that change.
 
 ## Releases
 

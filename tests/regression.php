@@ -321,6 +321,7 @@ function exercise(string $directory): void
     exerciseScheduledMatching($cache);
     exerciseBookingBoard($cache);
     exerciseStandUpdates($directory, $settings, $cache);
+    exerciseAircraftSpeeds();
     exerciseForecast($cache);
     exerciseConnections($directory, $settings, $cache);
     exerciseTurnaround($directory, $settings, $cache);
@@ -1787,6 +1788,29 @@ function exercisePublicEvents(string $directory, Cache $cache): void
     $events->refresh($vamsys, $now + 1800);
     expect($events->response(true, $now + 1800)['events'] === [] && count($http->calls) === 5,
         'Replace the snapshot when an empty activity list is fetched successfully.');
+}
+
+function exerciseAircraftSpeeds(): void
+{
+    // Representative passenger, cargo, feeder and heritage types, including fleet-export aliases.
+    $types = [
+        'A19N', 'A20N', 'A21N', 'A306', 'A319', 'A320', 'A321', 'A332', 'A333', 'A339', 'A343', 'A346',
+        'A359', 'A35K', 'A388', 'BCS1', 'BCS3', 'B38M', 'B703', 'B722', 'B736', 'B737', 'B738', 'B739',
+        'B742', 'B744', 'B748', 'B752', 'B753', 'B763', 'B77F', 'B77L', 'B77W', 'B789', 'C172', 'C208',
+        'C408', 'CRJ7', 'CRJ9', 'DC3', 'DC6', 'DC10', 'E190', 'E195', 'E295', 'JU52', 'MD11', 'MD1F',
+        'PA28', 'TBM8', 'TBM9', 'AT46', 'AT72', 'AT75', 'AT76', 'DH8D', 'SF34', 'B190', 'D228',
+    ];
+    foreach ($types as $type) {
+        $at = AircraftSpeeds::landing($type, 80, 320, 0);
+        expect($at !== null && $at > 900, "Calculate a landing estimate including deceleration for {$type}.");
+    }
+    foreach (['B77F' => 'B77L', 'MD1F' => 'MD11', 'PA28' => 'P28A'] as $alias => $icao) {
+        expect(AircraftSpeeds::landing($alias, 80, 420, 0) === AircraftSpeeds::landing($icao, 80, 420, 0),
+            "Use the same speeds for {$alias} and {$icao}.");
+    }
+    expect(AircraftSpeeds::landing('JU52', 30, 120, 0) > AircraftSpeeds::landing('DC3', 30, 120, 0)
+        && AircraftSpeeds::landing('DC3', 30, 180, 0) > AircraftSpeeds::landing('DC6', 30, 180, 0),
+        'Apply distinct approach speeds to classic aircraft.');
 }
 
 function exerciseForecast(Cache $cache): void
