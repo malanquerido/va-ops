@@ -320,6 +320,7 @@ function exercise(string $directory): void
     exerciseReleaseUpdates($cache);
     exerciseScheduledMatching($cache);
     exerciseBookingBoard($cache);
+    exerciseStandUpdates($directory, $settings, $cache);
 }
 
 function exerciseFlightMatching(): void
@@ -1239,7 +1240,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
             'atis' => [],
         ]],
         'UKCP stand catalog' => [['EGLL' => [['id' => 508, 'identifier' => '512A']]]],
-        'UKCP assignments' => [[['callsign' => 'EXV401', 'stand_id' => 508]]],
+        'UKCP assignments' => [[['callsign' => 'EXV401', 'stand_id' => 508, 'assignment_source' => 'system_auto']]],
         'VATSIM METAR' => ["EGLL {$now} 22005KT CAVOK 10/04 Q1013", "EDDH {$now} 22005KT CAVOK 10/04 Q1013",
             "EDDF {$now} 22005KT CAVOK 10/04 Q1013"],
     ]);
@@ -1274,7 +1275,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         && str_contains($all, "PAGE 2/2\nFLIGHT  DEP  ARR  NETW")
         && !str_contains($all, '1234567') && !str_contains($all, 'OTHER1') && !str_contains($all, 'LEBL'),
         'Use names or source labels, preserve aligned routes and repeat the column headers on subsequent pages.');
-    expect(substr_count($all, "STAND FROM EXV\n\nEGLL EXPECT 512A\nSUBJECT TO ATC") === 1
+    expect(substr_count($all, "STAND FROM EXV\n\nEGLL EXPECT 512A\nUKCP AUTO\nSUBJECT TO ATC") === 1
         && str_contains($all, 'GATE  512A') && array_count_values(array_column($http->calls, 'service'))['UKCP assignments'] === 1,
         'Share one UKCP lookup across ARRINFO without ATIS and duplicate STAND requests.');
     expect($arrivals->assignedStand('EGLL', 'EXV401A') === null && $arrivals->assignedStand('EDDH', 'EXV401') === null,
@@ -1751,6 +1752,79 @@ function exercisePublicEvents(string $directory, Cache $cache): void
     $events->refresh($vamsys, $now + 1800);
     expect($events->response(true, $now + 1800)['events'] === [] && count($http->calls) === 5,
         'Replace the snapshot when an empty activity list is fetched successfully.');
+}
+
+function exerciseStandUpdates(string $directory, Settings $settings, Cache $cache): void
+{
+    $settings->setFleetFilter(false);
+    $settings->setAutomaticAcars(true);
+    $settings->setTelexEnabled('arrival_info', true);
+    expect(!$settings->telexEnabled('stand_updates'), 'Stand updates require explicit opt-in.');
+    $settings->setTelexEnabled('stand_updates', true);
+    $cache->store('airport-catalogue', ['loaded_at' => time(), 'locations' => ['EGLL' => [51.47, -0.45, 80]]]);
+    $cache->store('ukcp-stands', ['EGLL' => [['id' => 1, 'identifier' => '501'], ['id' => 2, 'identifier' => '502']]]);
+    $cache->store('ukcp-stands-daily-refresh', []);
+    $delivery = new DeliveryState($directory);
+    $session = gmdate('c', time() - 600);
+    $flight = ['bookingId' => 98847, 'booking' => ['network' => 'VATSIM', 'callsign' => 'EXV701'],
+        'arrivalAirport' => ['icao' => 'EGLL'], 'progress' => ['altitude' => 18000, 'distanceRemaining' => 80]];
+    $run = static function (array|ApiFailure|string $assignments, string|ApiFailure $response = 'ok',
+        int $distance = 80, bool $landed = false) use ($directory, $settings, $cache, $delivery, $session, $flight): array {
+        $pilot = ['callsign' => 'EXV701', 'logon_time' => $session, 'last_updated' => gmdate('c'), 'groundspeed' => 300,
+            'latitude' => 51.47, 'longitude' => 1, 'altitude' => 18000, 'flight_plan' => ['departure' => 'EDDF', 'arrival' => 'EGLL']];
+        $http = new FakeHttp([
+            'UKCP assignments' => [$assignments],
+            'VATSIM feed' => [['pilots' => [$pilot, ['callsign' => 'EXV702'] + $pilot], 'atis' => []]],
+            'VATSIM audio clients' => [[]], 'VATSIM METAR' => ['EGLL ' . gmdate('dHi') . 'Z CAVOK'],
+            'Hoppie ping' => ['ok {EXV EXV701}'], 'Hoppie telex' => [$response],
+        ]);
+        $errors = [];
+        $report = static function (string $message) use (&$errors): void { $errors[] = $message; };
+        $vatsim = new Vatsim($http, $cache, useStoredSnapshot: false);
+        $ukcp = new Ukcp($http, $cache);
+        $board = new ActiveFlights($cache);
+        $board->publish([], new Vamsys($http, $cache, 'fixture', 'test', ''), $vatsim, ['EXV'], $report,
+            airports: new Airports($http, $cache), ukcp: $ukcp);
+        $snapshot = $board->snapshot();
+        $flight['progress']['distanceRemaining'] = $distance;
+        if ($landed) {
+            $flight['progress']['ata'] = '1210Z';
+        }
+        $arrivals = new Arrivals(null, $vatsim, new Hoppie($http, 'fixture', ['EXV']), $settings, $delivery,
+            Config::load($directory, useEnvironment: false), ['EXV' => 'EXV'], $ukcp, $report, new OpsLog($directory), cache: $cache);
+        $arrivals->run(['EXV'], [$flight], boardFlights: $snapshot['flights']);
+        $calls = array_column($http->calls, 'service');
+        expect(count(array_keys($calls, 'UKCP assignments')) === 1, 'Share one request across both flights and ARRINFO.');
+        $html = renderFlightInfo('EXV701', $snapshot['flights']['EXV701'], $snapshot['sources'], 'EXV', null, time(), false);
+        return ['packet' => array_search('Hoppie telex', $calls, true) === false ? '' : end($http->calls)['form']['packet'],
+            'html' => $html, 'errors' => $errors, 'ping' => in_array('Hoppie ping', $calls, true)];
+    };
+    $one = [['callsign' => 'EXV701', 'stand_id' => 1, 'assignment_source' => 'system_auto']];
+    $two = [['callsign' => 'EXV701', 'stand_id' => 2, 'assignment_source' => 'user']];
+    expect(str_contains($run([])['packet'], 'ARRINFO FROM EXV'), 'Start watching after successful ARRINFO.');
+    $first = $run($one);
+    expect(str_contains($first['packet'], 'EXPECT 501') && str_contains($first['html'], '501 (UKCP AUTO)'),
+        'Report a late assignment in the cockpit and flight details.');
+    expect(!$run($one)['ping'] && !$run($two, distance: 3)['ping'] && !$run($two, landed: true)['ping'],
+        'Skip reachability checks for unchanged stands, short final and landed flights.');
+    $change = $run($two);
+    expect(str_contains($change['packet'], "PREVIOUS 501\nEXPECT 502") && str_contains($change['html'], '502 (UKCP USER)'),
+        'Report changes with the previous stand and display the new source.');
+    expect(!$run([])['ping'] && !$run($two)['ping'], 'Ignore a transient disappearance.');
+    expect($run('{}')['errors'] !== [] && $run(new ApiFailure('Outage'))['errors'] !== [], 'Reject malformed and unavailable feeds.');
+    expect(!$run([])['ping'], 'Only a valid response can start confirming a withdrawal.');
+    $key = 'ukcp-watch:98847:EXV701:EGLL:' . $session;
+    $cache->store($key, ['stand' => '502', 'missing' => time() - 60]);
+    expect(str_contains($run([])['packet'], 'NO CURRENT ASSIGNMENT') && !$run([])['ping'], 'Notify once after confirmed withdrawal.');
+    $settings->setTelexEnabled('stand_updates', false);
+    expect(!$run($one)['ping'], 'Respect disabled stand updates.');
+    $settings->setTelexEnabled('stand_updates', true);
+    expect($run($one, new ApiFailure('Uncertain delivery'))['errors'] !== [] && !$run($one)['ping'],
+        'Do not repeat a stand update after unknown acceptance.');
+    $settings->setTelexEnabled('stand_updates', false);
+    foreach (['ukcp-stands', 'ukcp-stands-daily-refresh', 'airport-catalogue', 'vatsim', 'ops-active-flights', 'ops-flight-matching'] as $name) {
+        $cache->expire($name);
+    }
 }
 
 function exerciseUkcp(Cache $cache): void

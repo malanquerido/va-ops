@@ -278,8 +278,12 @@ final class Requests
         if ($airport === null) {
             return frameTelex($station, $failed ? 'DATA UNAVAILABLE' : 'NO ACTIVE FLIGHT PLAN', 'STAND');
         }
-        $stand = $this->arrivals->assignedStand($airport, $callsign);
+        $details = $this->arrivals->standDetails($airport, $callsign);
+        $stand = $details['stand'] ?? null;
         $body = $stand === null ? "{$airport} NO STAND INFO" : "{$airport} EXPECT {$stand}";
+        if (isset($details['source'])) {
+            $body .= "\nUKCP " . $details['source'];
+        }
         return frameTelex($station, $body . "\nSUBJECT TO ATC", 'STAND');
     }
 

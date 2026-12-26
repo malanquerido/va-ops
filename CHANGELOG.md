@@ -5,6 +5,8 @@
 ### New
 
 - Send `STAND` on VATSIM to request the current UKCP arrival stand. OPS admins can toggle the command in Pilot requests.
+- Show the UKCP stand and assignment source in FLT INFO and include the source in STAND replies when available.
+- Optionally notify crews of first assignments, changes and withdrawals after automatic Arrival Info.
 
 ### Changed
 

@@ -128,6 +128,8 @@ function renderFlightInfo(
             'Airspeed' => $speed === null ? $formatNumber($si['airspeed'] ?? null, 'kt') : null,
             'Heading' => $formatNumber($live['heading'] ?? $si['heading'] ?? null, '°'),
             'Dist. to dest.' => $formatNumber($vamsys['distance'] ?? $live['sample']['distance'] ?? null, 'NM'),
+            'Arrival stand' => isset($vatsim['ukcp']['stand'])
+                ? $vatsim['ukcp']['stand'] . ' (UKCP' . (isset($vatsim['ukcp']['source']) ? ' ' . $vatsim['ukcp']['source'] : '') . ')' : null,
             'Current squawk' => $squawk,
             'Assigned squawk' => $assignedSquawk,
             'Assigned squawk (SI)' => $assignedSquawk === null ? flightInfoSquawk($si['assigned_squawk'] ?? null) : null,

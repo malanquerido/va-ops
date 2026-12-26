@@ -107,7 +107,7 @@ runCli(static function (): int {
             }
             $isVatsim = $network === Hoppie::VATSIM;
             $arrivals = new Arrivals($vamsys, $vatsim, $client, $settings, $delivery, $config, $routes,
-                $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao);
+                $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao, $cache);
             $departures = new Departures($vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log,
                 $isVatsim ? $viff : null, $ivao);
             $requests = new Requests($client, $vatsim, array_keys($routes), $report, $settings, $cache, $log,
@@ -157,7 +157,8 @@ runCli(static function (): int {
         if (($ops !== null || $dispatchers !== []) && $vamsys !== null) {
             $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
             $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report, $sayFlights,
-                SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null);
+                SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
+                ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null);
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
         }
@@ -187,7 +188,7 @@ runCli(static function (): int {
                 (new OpsWorker($ops, $client, $vatsim, $routes, $report))->refreshOnline($availableStations, $knownFlights);
             }
             if (is_array($flightMap)) {
-                $arrivals->run($availableStations, $flightMap, $networkMatches, $previousLegs);
+                $arrivals->run($availableStations, $flightMap, $networkMatches, $previousLegs, $boardFlights);
             }
             $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights,
                 matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs);

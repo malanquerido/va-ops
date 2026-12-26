@@ -11,6 +11,8 @@ use Exception;
 
 final class Arrivals
 {
+    private const WATCH_TTL = 21600;
+    private const FINAL_NM = 4;
     private int $minAltitude;
     private int $maxDistance;
     private int $etaBuffer;
@@ -28,13 +30,15 @@ final class Arrivals
         private ?OpsLog $ops = null,
         private ?Airports $airports = null,
         private ?Ivao $ivao = null,
+        private ?Cache $cache = null,
     ) {
         $this->minAltitude = $config->number('ARRIVAL_MIN_ALTITUDE_FT', 10000, 0, 60000);
         $this->maxDistance = $config->number('ARRIVAL_MAX_DISTANCE_NM', 150, 1, 2000);
         $this->etaBuffer = $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120);
     }
 
-    public function run(array $availableStations, ?array $flights = null, array $matches = [], array $previousLegs = []): array|ApiFailure|null
+    public function run(array $availableStations, ?array $flights = null, array $matches = [],
+        array $previousLegs = [], array $boardFlights = []): array|ApiFailure|null
     {
         if ($availableStations === []) {
             return null;
@@ -51,6 +55,8 @@ final class Arrivals
         }
 
         $network = $this->hoppie->network();
+        $monitor = $network === Hoppie::VATSIM && $this->ukcp !== null && $this->cache !== null
+            && $this->settings->telexEnabled('stand_updates');
         $bookingNetwork = $network === Hoppie::IVAO ? 'IVAO' : 'VATSIM';
         foreach ($flights as $flight) {
             $booking = $flight['booking'] ?? [];
@@ -83,8 +89,23 @@ final class Arrivals
                 $callsign = ActiveFlights::callsign($match['key']);
             }
             $station = Config::stationForCallsign($callsign, $this->routes);
-            if ($station === null || !in_array($station, $availableStations, true)
-                || $this->delivery->arrivalStatus($id) !== null) {
+            if ($station === null || !in_array($station, $availableStations, true)) {
+                continue;
+            }
+            $track = $boardFlights[$callsign]['vatsim'] ?? [];
+            $origin = icaoCode($flight['departureAirport']['icao'] ?? null);
+            $watch = $monitor && ($track['arrival'] ?? null) === $icao && !empty($track['session'])
+                && ($origin === null || $origin === ($track['departure'] ?? null))
+                ? "ukcp-watch:{$id}:{$callsign}:{$icao}:" . $track['session'] : null;
+            $status = $this->delivery->arrivalStatus($id);
+            if ($status !== null) {
+                if ($status === 'sent' && $watch !== null && isset($track['ukcp'])
+                    && is_numeric($distance) && $distance > self::FINAL_NM && $distance <= $this->maxDistance
+                    && empty($track['sample']['landing_at']) && ($track['sample']['distance'] ?? 0) > self::FINAL_NM
+                    && ($track['groundspeed'] ?? 0) >= 65 && !self::reportedLanded($flight)) {
+                    $this->updateStand($watch, $track['ukcp'], $station, $callsign, $icao, $booked,
+                        $match['ready'] ?? ($match === null && !isset($previousLegs[$callsign])), !empty($options['single_line']));
+                }
                 continue;
             }
 
@@ -118,6 +139,9 @@ final class Arrivals
                         refreshBody: fn (): string => $this->message($station, $callsign, $icao, $flight, !empty($options['single_line'])));
                     if ($status !== 'unknown') {
                         $this->delivery->finishArrival($id, $status === 'sent');
+                        if ($status === 'sent' && $watch !== null) {
+                            $this->rememberStand($watch, $icao, $callsign);
+                        }
                     }
                 }
                 continue;
@@ -149,6 +173,9 @@ final class Arrivals
                 break;
             }
             $this->delivery->finishArrival($id, $sent);
+            if ($sent && $watch !== null) {
+                $this->rememberStand($watch, $icao, $callsign);
+            }
             if (!$sent && $this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
                 $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection(), $network);
                 continue;
@@ -162,10 +189,72 @@ final class Arrivals
         return $flights;
     }
 
-    private function hasLanded(array $flight, string $callsign, string $icao): bool
+    private function rememberStand(string $key, string $icao, string $callsign): void
+    {
+        // The worker shares one UKCP snapshot with the ARRINFO formatter.
+        $this->cache->store($key, ['stand' => $this->assignedStand($icao, $callsign)], self::WATCH_TTL);
+    }
+
+    private function updateStand(string $key, array $assignment, string $station, string $callsign,
+        string $icao, string $booked, bool $ready, bool $singleLine): void
+    {
+        $previous = $this->cache->cached($key);
+        if (!$ready || $previous === null) {
+            return;
+        }
+        $old = $previous['stand'];
+        $stand = $assignment['stand'];
+        if ($stand === $old) {
+            if (isset($previous['missing'])) {
+                $this->cache->store($key, ['stand' => $old], self::WATCH_TTL);
+            }
+            return;
+        }
+        // Confirm a disappearance in a later poll. An API error never reaches this method.
+        if ($stand === null && !isset($previous['missing'])) {
+            $this->cache->store($key, $previous + ['missing' => time()], self::WATCH_TTL);
+            return;
+        }
+        if (($stand === null && time() - $previous['missing'] < 30)
+            || matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $ready, $this->report) !== null) {
+            return;
+        }
+        $lines = [$icao . ' UKCP' . (isset($assignment['source']) ? ' ' . $assignment['source'] : '')];
+        if ($old !== null) {
+            $lines[] = 'PREVIOUS ' . $old;
+        }
+        $lines[] = $stand === null ? 'NO CURRENT ASSIGNMENT' : 'EXPECT ' . $stand;
+        $lines[] = 'SUBJECT TO ATC';
+        $body = frameTelex($station, implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines), 'STAND', $singleLine);
+
+        // Reserve before sending. With an uncertain response, never repeat the same update blindly.
+        $this->cache->store($key, ['stand' => $stand], self::WATCH_TTL);
+        try {
+            $sent = $this->hoppie->send($station, $callsign, $body, automatic: true);
+        } catch (ApiFailure $error) {
+            $this->ops?->record($station, $callsign, 'automatic_out', $body, 'unknown', network: Hoppie::VATSIM, error: $error->getMessage());
+            ($this->report)($error->getMessage(), $error);
+            return;
+        }
+        if (!$sent) {
+            $this->cache->store($key, $previous, self::WATCH_TTL);
+            if ($this->hoppie->wasBlockedBeforeSend()) {
+                return;
+            }
+        }
+        $this->ops?->record($station, $callsign, 'automatic_out', $body, $sent ? 'sent' : 'rejected',
+            network: Hoppie::VATSIM, error: $this->hoppie->rejection());
+    }
+
+    private static function reportedLanded(array $flight): bool
     {
         $phase = strtolower(FlightPhase::vamsys($flight) ?? '');
-        if (!empty($flight['progress']['ata']) || in_array($phase, ['landed', 'taxiing to gate', 'arrived', 'on blocks'], true)) {
+        return !empty($flight['progress']['ata']) || in_array($phase, ['landed', 'taxiing to gate', 'arrived', 'on blocks'], true);
+    }
+
+    private function hasLanded(array $flight, string $callsign, string $icao): bool
+    {
+        if (self::reportedLanded($flight)) {
             return true;
         }
         if ($this->airports === null) {
@@ -187,12 +276,16 @@ final class Arrivals
 
     public function assignedStand(string $icao, string $callsign): ?string
     {
+        return $this->standDetails($icao, $callsign)['stand'] ?? null;
+    }
+
+    public function standDetails(string $icao, string $callsign): ?array
+    {
         if ($this->hoppie->network() !== Hoppie::VATSIM || $this->ukcp === null) {
             return null;
         }
         try {
-            $stand = trim($this->ukcp->stand($icao, $callsign));
-            return preg_match('/^[A-Z0-9-]{1,12}$/iD', $stand) ? strtoupper($stand) : null;
+            return $this->ukcp->lookup($icao, $callsign);
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
             return null;

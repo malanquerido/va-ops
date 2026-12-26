@@ -172,6 +172,7 @@ final class ActiveFlights
         ?int $now = null,
         ?Ivao $ivao = null,
         bool $includeBookings = false,
+        ?Ukcp $ukcp = null,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);
@@ -313,6 +314,16 @@ final class ActiveFlights
                     ];
                     if ($source === 'vatsim') {
                         $rows[$key][$source]['viff_session'] = Viff::flightSession($pilot);
+                        $destination = $rows[$key][$source]['arrival'];
+                        if ($ukcp !== null && $destination !== null && !empty($sample['airborne'])
+                            && empty($sample['ground_at_destination']) && ($sample['distance'] ?? INF) <= 150) {
+                            try {
+                                $rows[$key][$source]['ukcp'] = $ukcp->lookup($destination, $callsign);
+                            } catch (ApiFailure $error) {
+                                $report($error->getMessage(), $error);
+                                $ukcp = null;
+                            }
+                        }
                     }
                     $ground = $source === 'ivao' ? ($pilot['on_ground'] ?? null) === true
                         : !empty($sample['ground_at_origin']) || !empty($sample['ground_at_destination']);
@@ -445,6 +456,8 @@ final class ActiveFlights
                 if (isset($flight[$source])) {
                     $key = ($flight[$source]['callsign'] ?? self::callsign($callsign)) . ($source === 'ivao' ? ':ivao' : '');
                     $rows[$key][$source] = $flight[$source];
+                    // A retained track is not evidence of a current stand assignment.
+                    unset($rows[$key][$source]['ukcp']);
                 }
             }
         }
