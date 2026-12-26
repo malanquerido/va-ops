@@ -32,7 +32,7 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 
 A unique scheduled booking may preview a fresh SI session with matching callsign, origin and type before SI reports its destination. Conflicting registrations or evidence of flight prevent this preview. Keep the booked destination and Scheduled phase until SI supplies a plan. Recheck on each refresh and separate conflicting plans. The preview does not authorize dispatch.
 
-21. SI may join during taxi or in flight within 10 NM after two fresh observations at least 60 seconds apart. Require matching route, type, callsign and compatible registrations.
+21. SI may join during taxi or in flight within 10 NM after two fresh observations at least 60 seconds apart. Require matching route, compatible type, callsign and compatible registrations. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
 22. Accept an uncontested booked or confirmed ATC alias.
 23. Accept the original or confirmed diversion destination.
 24. Keep the last confirmed diversion during ZZZZ and suspend destination messages.

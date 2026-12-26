@@ -47,6 +47,8 @@ The worker checks expiry on operational reads, removes expired operational recor
 | Worker | Cron events have a 30-day cutoff. Outage state clears on recovery. The last cleanup day is overwritten. |
 | Cache | Each regular run removes expired entries. The flight board lasts twice the configured live data age. Confirmed matches support reconnection for 24 hours. Some snapshots such as airports, fleet and UKCP stands remain until replaced. |
 
+ACARS schema 4 records when pending drafts change or expire. Earlier drafts and expirations show the original recorded time until updated. Retry deadlines still use the original queue time. Successful delivery replaces the displayed time with the send time.
+
 ACARS schema 3 assigns existing landing holds without a timestamp one final 24-hour window starting at migration. The worker caches fingerprints of continuously reported landings to avoid treating them as new events after cleanup.
 
 vIFF timings are scoped to callsign, CID, logon, departure, destination and a recognized next booking where available. Each TOBT, TSAT and CTOT requires confirmation within 15 minutes. A partial response refreshes only the fields supplied. After pushback only CTOT can constrain the forecast. After takeoff no slot time is used. Network presence retains the notification baseline independently of forecast validity. After 30 minutes without the session, the baseline is ignored and removed on the next hourly pass. Pre-upgrade timings need fresh confirmation.

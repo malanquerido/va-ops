@@ -90,7 +90,8 @@ final class OpsLog
     {
         [$where, $parameters] = self::messageCriteria($filters, $actor);
         $order = ($filters['order'] ?? '') === 'asc' ? 'ASC' : 'DESC';
-        $sort = ($filters['sort'] ?? '') === 'callsign' ? "m.aircraft $order, m.stamp DESC, m.id DESC" : "m.stamp $order, m.id $order";
+        $sort = ($filters['sort'] ?? '') === 'callsign' ? "m.aircraft $order, COALESCE(m.changed_at, m.stamp) DESC, m.id DESC"
+            : "COALESCE(m.changed_at, m.stamp) $order, m.id $order";
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ", t.minutes AS delay_minutes, t.owner, t.owner_name, t.resolved, t.revision,
             r.actor IS NULL AND m.kind = 'manual_in' AND m.status = 'received' AS unread FROM "
             . self::MESSAGE_TABLES . ' LEFT JOIN delay_reports t ON t.message_id = m.id LEFT JOIN message_reads r ON r.message_id = m.id AND r.actor = ?'
@@ -125,7 +126,7 @@ final class OpsLog
         }
         foreach (['from' => '>=', 'to' => '<'] as $field => $operator) {
             if (isset($filters[$field])) {
-                $conditions[] = "m.stamp $operator ?";
+                $conditions[] = "COALESCE(m.changed_at, m.stamp) $operator ?";
                 $parameters[] = $filters[$field];
             }
         }
@@ -144,7 +145,7 @@ final class OpsLog
     {
         [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network);
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
-            . $where . ' ORDER BY m.stamp DESC, m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
+            . $where . ' ORDER BY COALESCE(m.changed_at, m.stamp) DESC, m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
     }
 
     public function countHistory(string $aircraft, array $stations, int $through, ?string $network): int
@@ -183,6 +184,13 @@ final class OpsLog
     public function markUnread(string $actor, int $id): void
     {
         $this->query('DELETE FROM message_reads WHERE actor = ? AND message_id = ?', [$actor, $id]);
+    }
+
+    public function flightMessage(int $id): ?array
+    {
+        return $this->query("SELECT m.aircraft, m.stamp, COALESCE(d.network, 'hoppie') AS network
+            FROM messages m LEFT JOIN message_details d ON d.message_id = m.id WHERE m.id = ?", [$id])
+            ->fetchArray(SQLITE3_ASSOC) ?: null;
     }
 
     public function replyTarget(int $messageId): ?array
@@ -254,10 +262,19 @@ final class OpsLog
         ), 'aircraft');
     }
 
-    public function setStatus(int $id, string $status, ?string $error = null, ?int $stamp = null): void
+    public function setStatus(int $id, string $status, ?string $error = null, ?int $stamp = null, ?int $changedAt = null): void
     {
+        // The retry deadline uses stamp. Repeated polls with the same reason are not changes.
+        if ($status === 'pending' && $stamp === null && $this->query(
+            "SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id = m.id
+             WHERE m.id = ? AND m.status = 'pending' AND (d.error IS ? OR ? IS NULL)", [$id, $error, $error]
+        )->fetchArray(SQLITE3_NUM)) {
+            return;
+        }
         $stamp ??= $status === 'sent' ? time() : null;
-        $this->query('UPDATE messages SET status = ?, stamp = COALESCE(?, stamp) WHERE id = ?', [$status, $stamp, $id]);
+        $changed = in_array($status, ['pending', 'expired'], true) ? ($changedAt ?? time()) : null;
+        $this->query('UPDATE messages SET status = ?, stamp = COALESCE(?, stamp), changed_at = ? WHERE id = ?',
+            [$status, $stamp, $changed, $id]);
         if ($error !== null) {
             $this->query('INSERT INTO message_details (message_id, error) SELECT id, ? FROM messages WHERE id = ?
                 ON CONFLICT(message_id) DO UPDATE SET error = excluded.error', [$error, $id]);
@@ -268,13 +285,15 @@ final class OpsLog
 
     public function refreshPendingBody(int $id, string $body): void
     {
-        $this->query("UPDATE messages SET body = ? WHERE id = ? AND status = 'pending'", [$body, $id]);
+        $this->query("UPDATE messages SET body = ?, changed_at = ? WHERE id = ? AND status = 'pending' AND body != ?",
+            [$body, time(), $id, $body]);
     }
 
     public function retargetPending(int $id, string $station, string $aircraft, string $body): void
     {
-        $this->query("UPDATE messages SET station = ?, aircraft = ?, body = ? WHERE id = ? AND status = 'pending'",
-            [$station, $aircraft, $body, $id]);
+        $this->query("UPDATE messages SET station = ?, aircraft = ?, body = ?, changed_at = ?
+            WHERE id = ? AND status = 'pending' AND (station != ? OR aircraft != ? OR body != ?)",
+            [$station, $aircraft, $body, time(), $id, $station, $aircraft, $body]);
     }
 
     public function deferAutomatic(?string $key, string $station, string $aircraft, string $kind, string $text, string $reason,
@@ -318,7 +337,7 @@ final class OpsLog
         }
         $this->setStatus($message['id'], 'expired', $std === null
             ? 'OPS stopped retrying DEPINFO after two hours because no scheduled departure time was available.'
-            : 'OPS stopped retrying DEPINFO two hours after the scheduled departure at ' . gmdate('H:i', $std) . ' UTC.');
+            : 'OPS stopped retrying DEPINFO two hours after the scheduled departure at ' . gmdate('H:i', $std) . ' UTC.', changedAt: $now);
         return true;
     }
 
@@ -335,7 +354,7 @@ final class OpsLog
             [$now - self::AUTOMATIC_WAIT_SECONDS]) as $message) {
             $lastIssue = trim((string) $message['error']);
             $this->setStatus($message['id'], 'expired', 'OPS stopped retrying after 10 minutes.'
-                . ($lastIssue === '' ? '' : ' Last delivery issue: ' . $lastIssue));
+                . ($lastIssue === '' ? '' : ' Last delivery issue: ' . $lastIssue), changedAt: $now);
         }
     }
 

@@ -177,18 +177,23 @@ function exercise(string $directory): void
                 'aircraft' => 'A321', 'phase' => 'Climbing'],
         ]],
     ];
-    expect(messageFlightTooltip(['aircraft' => 'EXV123', 'stamp' => 110], $snapshot)
+    expect(messageFlight(['aircraft' => 'EXV123', 'stamp' => 110], $snapshot)['tooltip']
         === "PIC: Example Pilot\nDEP: EDDH\nARR: EGLL\nA/C: A321\nSTS: Climbing"
-        && messageFlightTooltip(['aircraft' => 'EXV123', 'stamp' => 102], $snapshot)
+        && messageFlight(['aircraft' => 'EXV123', 'stamp' => 102], $snapshot)['tooltip']
         === "PIC: VATSIM Pilot\nDEP: EDDH\nARR: EGLL\nA/C: A320\nSTS: EST Cruising"
-        && messageFlightTooltip(['aircraft' => 'EXV123', 'stamp' => 90], $snapshot) === null,
+        && messageFlight(['aircraft' => 'EXV123', 'stamp' => 90], $snapshot) === null,
         'Attach live flight details to messages from the matching session only.');
     $snapshot['sources']['ivao'] = true;
     $snapshot['flights']['EXV123:ivao']['ivao'] = ['callsign' => 'EXV123', 'since' => 100, 'departure' => 'EDDM'];
     $snapshot['flights']['EXV123']['vamsys']['callsign'] = 'EXV456';
-    expect(str_contains(messageFlightTooltip(['aircraft' => 'EXV123', 'stamp' => 110, 'network' => Hoppie::IVAO], $snapshot) ?? '', 'DEP: EDDM')
-        && str_contains(messageFlightTooltip(['aircraft' => 'EXV456', 'stamp' => 110, 'network' => Hoppie::VATSIM], $snapshot) ?? '', 'PIC: Example Pilot'),
+    expect(str_contains(messageFlight(['aircraft' => 'EXV123', 'stamp' => 110, 'network' => Hoppie::IVAO], $snapshot)['tooltip'] ?? '', 'DEP: EDDM')
+        && str_contains(messageFlight(['aircraft' => 'EXV456', 'stamp' => 110, 'network' => Hoppie::VATSIM], $snapshot)['tooltip'] ?? '', 'PIC: Example Pilot'),
         'Identify the message network and match the original booked callsign after a flight is merged.');
+    $message = ['aircraft' => 'EXV123', 'stamp' => 110];
+    expect(messageFlight($message, $snapshot) === null
+        && messageFlight(['network' => Hoppie::IVAO] + $message, $snapshot)['key'] === 'EXV123:ivao'
+        && messageFlight(['stamp' => 90] + $message, $snapshot) === null,
+        'Only link one matching session and preserve the network suffix.');
     exerciseHoppiePresenceCache($cache);
     exerciseHoppieSubnetworkThrottle($cache);
     exerciseMissingHoppieRoute($cache, new OpsLog($directory));
@@ -462,6 +467,21 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     expect($run($shared, ['pilot_id' => '22'], $first, 60)['vatsim'][21]['ready']
         && !$run($shared, ['pilot_id' => '22', 'position' => [54, 10]], $first, 60)['vatsim'][21]['ready']
         && !$run($air, ['pilot_id' => '22'], $first, 60)['vatsim'][21]['ready'], 'Only a nearby confirmed crew can hand over.');
+    foreach (['A21N' => 'A321', 'A20N' => 'A320', 'A19N' => 'A319', 'B38M' => 'B738', 'B39M' => 'B739'] as $type => $variant) {
+        $leg = ['aircraft' => $type] + $air;
+        $pair = static fn (int $delta, array $old = [], array $changes = []) => FlightMatching::trackers([21 => $leg],
+            ['sayintentions' => ['EXV21' => $changes + ['stamp' => $now + $delta, 'aircraft' => $variant, 'parked' => false] + $t]],
+            [], $old, $now + $delta);
+        $seen = $pair(0);
+        expect(!$seen[21]['ready'] && !$pair(59, $seen)[21]['ready'] && $pair(60, $seen)[21]['ready']
+            && !$pair(60, $seen, ['position' => [54, 10]]) && !$pair(60, $seen, ['registration' => 'D-FAIL'])
+            && !$pair(60, $seen, ['arrival' => 'EDDM']) && !$pair(60, $seen, ['aircraft' => 'A333']),
+            "$type and $variant can join on SI only with two compatible observations.");
+        expect(FlightMatching::canPreviewScheduled(['aircraft' => $variant] + $b,
+            ['aircraft' => $type, 'on_ground' => true] + $t, $now, 'sayintentions')
+            && (new Flight(['vamsys' => $leg, 'sayintentions' => ['aircraft' => $variant]]))->designator() === $type,
+            'Allow the reverse pair on SI previews and preserve the booked type.');
+    }
     $tracker = static fn ($old, $delta, $fields = []) => FlightMatching::trackers([21 => $air],
         ['sayintentions' => ['EXV21' => ['stamp' => $now + $delta, 'parked' => false] + $fields + $t]], [], $old, $now + $delta);
     $start = $tracker([], 0);
@@ -638,7 +658,12 @@ function exerciseDepartureExpiry(OpsLog $log): void
     renderMessageRows([$expired]);
     $html = ob_get_clean();
     expect(str_contains($html, 'title="OPS stopped retrying DEPINFO two hours after the scheduled departure')
-        && str_contains($html, '>Expired</span>'), 'Show the recorded expiry reason on the Expired tooltip.');
+        && str_contains($html, '>Expired</span>') && $expired['changed_at'] === $deadline
+        && str_contains($html, 'title="Last change (UTC)" datetime="' . gmdate('c', $expired['changed_at']) . '"'),
+        'Show the expiry reason and timestamp.');
+    $filter = ['callsign' => 'EXV8710', 'from' => $deadline, 'to' => $deadline + 1];
+    expect($log->countMessages($filter) === 1 && $log->latest($filter)[0]['id'] === $expired['id'],
+        'Date filters and the displayed expiry use the same time.');
     $fallback = $log->deferredAutomatic($fallbackKey);
     expect($fallback['status'] === 'pending', 'An unknown STD uses the later queue-based deadline.');
     $log->expireAutomatic($fallback['stamp'] + OpsLog::DEPARTURE_WAIT_SECONDS);
@@ -1031,7 +1056,7 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
         'Record the system receive time for incoming requests.');
     ob_start();
     renderMessageRows([$pending]);
-    expect(str_contains(ob_get_clean(), '<td data-label="Time">—'), 'A pending draft does not display a send time.');
+    expect(str_contains(ob_get_clean(), 'datetime="' . gmdate('c', $pending['stamp']) . '"'), 'Show the draft timestamp.');
     expect($pending['status'] === 'pending' && str_contains($pending['error'], 'not online')
         && !OpsLog::canResend($pending, [$station]) && count($offline->calls) === 2,
         'Record an unreachable automatic reply as Pending without handing it to Hoppie or allowing RESEND.');
@@ -1052,7 +1077,7 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
     $packets = array_column(array_column(array_filter($online->calls,
         static fn (array $call): bool => $call['service'] === 'Hoppie telex'), 'form'), 'packet');
     expect($sent['id'] === $pending['id'] && $sent['status'] === 'sent' && $sent['error'] === null
-        && $sent['stamp'] >= $receivedBefore && $sent['stamp'] <= time()
+        && $sent['changed_at'] === null && $sent['stamp'] >= $receivedBefore && $sent['stamp'] <= time()
         && $packets === [$pending['body'], 'OTHER REPLY', 'DEPINFO'],
         'Use the actual send time and acknowledge logon before queued replies and DEPINFO.');
     $historyIds = array_column($log->history($callsign, [$station]), 'id');
@@ -1062,7 +1087,14 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
     $key = 'viff:pending-fixture';
     $log->deferAutomatic(null, $station, 'EXVPEND2', 'automatic_reply_out', 'PENDING REPLY', 'Aircraft is offline.');
     $log->deferAutomatic($key, $station, $callsign, 'automatic_out', 'TEST', 'Aircraft is offline.');
-    $stamp = $log->deferredAutomatic($key)['stamp'];
+    $draft = $log->deferredAutomatic($key);
+    $stamp = $draft['stamp'];
+    $log->setStatus($draft['id'], 'pending', 'Aircraft is offline.');
+    expect($log->deferredAutomatic($key)['changed_at'] === null, 'Identical retries do not move the time.');
+    $log->refreshPendingBody($draft['id'], 'REVISED');
+    $revision = $log->deferredAutomatic($key);
+    expect($revision['changed_at'] >= $stamp && $log->flightMessage($draft['id'])['stamp'] === $stamp,
+        'A changed body updates display time without resetting the retry deadline.');
     $log->expireAutomatic($stamp + 599);
     expect($log->deferredAutomatic($key)['status'] === 'pending', 'Retain the message until the full ten minutes have elapsed.');
     $log->expireAutomatic($stamp + 600);
@@ -2663,11 +2695,9 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
         $settings->templates(), true), 'Store normalized template text without turning soft wraps into newlines.');
     expect(OpsLog::validateTelex("Ärger, O\u{0308}l, Übung.\nFuß, ẞ.") === "AERGER, OEL, UEBUNG.\nFUSS, SS.",
         'Normalize German characters in manual TELEX before checking the packet limits.');
-    $log->record('EXV', 'EXV987', 'automatic_in', 'VATSIM', 'received');
-    $automatic = $log->latest()[0]['id'];
+    $automatic = $log->record('EXV', 'EXV987', 'automatic_in', 'VATSIM', 'received');
     expect($log->replyTarget($automatic) === null, 'Automatic commands cannot open a reply target.');
-    $log->record('EXV', 'EXV987', 'manual_in', 'PLEASE CONTACT ME', 'received');
-    $manual = $log->latest()[0]['id'];
+    $manual = $log->record('EXV', 'EXV987', 'manual_in', 'PLEASE CONTACT ME', 'received');
     $target = conversationTarget($log, ['EXV' => 'EXV'], ['flights' => []], $manual, '');
     expect($target === ['station' => 'EXV', 'aircraft' => 'EXV987', 'network' => Hoppie::VATSIM],
         'A manual message can be answered on its original route without a listed flight.');

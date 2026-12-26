@@ -449,6 +449,7 @@ async function openFlightInfo(button) {
     const url = new URL(window.location.href);
     url.searchParams.set('action', 'flight-info');
     url.searchParams.set('aircraft', button.dataset.flightInfo);
+    if (button.dataset.flightMessage) url.searchParams.set('flight_message', button.dataset.flightMessage);
     try {
         const data = await jsonRequest(url);
         if (typeof data?.flightInfo !== 'string') throw new Error('Flight info is unavailable.');
@@ -459,7 +460,9 @@ async function openFlightInfo(button) {
             dialog.remove();
             if (dialog.dataset?.openingTelex === 'true') return;
             const trigger = button.isConnected ? button
-                : activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(button.dataset.flightInfo)}"]`);
+                : button.dataset.flightMessage
+                    ? board?.querySelector(`[data-flight-message="${CSS.escape(button.dataset.flightMessage)}"]`)
+                    : activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(button.dataset.flightInfo)}"]`);
             trigger?.focus({ preventScroll: true });
         });
         dialog.showModal();
@@ -616,6 +619,7 @@ async function pollMessages(refresh = false) {
     url.searchParams.set('action', 'message-updates');
     url.searchParams.set('after', latestMessage);
     if (activeFlightsPanel) url.searchParams.set('active_flights', '1');
+    if (board) url.searchParams.set('flight_update', board.dataset.flightUpdate || '0');
     if (board && (refresh || url.searchParams.get('type') === 'unread' || board.querySelector('[data-pending-delivery], [data-open-delay]'))) url.searchParams.set('refresh', '1');
     try {
         const data = await jsonRequest(url);
@@ -630,6 +634,8 @@ async function pollMessages(refresh = false) {
         }
         if (messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
             updateMessageListing(data);
+        } else if (messages && !data.listing) {
+            showAcarsUpdate(data);
         }
         if (acarsAlerts) {
             showUnread(data.unread);
@@ -642,7 +648,15 @@ async function pollMessages(refresh = false) {
     }
 }
 
+function showAcarsUpdate(data) {
+    if (!data.checkedUtc) return;
+    const updated = board.querySelector('[data-acars-updated]');
+    if (updated) updated.textContent = 'Updated ' + data.checkedUtc + ' UTC';
+    board.dataset.flightUpdate = String(data.flightUpdate ?? 0);
+}
+
 function updateMessageListing(data) {
+    showAcarsUpdate(data);
     const messages = board.querySelector('[data-messages]');
     const expandAll = expandAllButton?.getAttribute('aria-expanded') === 'true';
     const focusedResend = document.activeElement?.dataset.resendId;

@@ -177,7 +177,16 @@ textarea.telex-text { margin: .25rem 0; width: min(100%, calc(24ch + 1rem + 2px)
 }
 textarea.telex-text, .telex-frame .telex-editor { white-space: break-spaces; word-break: break-all; }
 .message-token { white-space: nowrap; }
-.message-callsign[title] { text-decoration: underline dotted; }
+button.message-callsign {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #85dec6;
+    text-decoration: underline;
+    text-underline-offset: .15em;
+}
 .message-dispatcher { display: block; white-space: normal; overflow-wrap: anywhere; }
 .button-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
 .mobile-message-actions, .message-sort-short { display: none; }

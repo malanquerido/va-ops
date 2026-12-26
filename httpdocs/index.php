@@ -337,6 +337,12 @@ function runOps(): never
         $key = ActiveFlights::lookupKey(field($_GET, 'aircraft'));
         $callsign = ActiveFlights::callsign($key);
         $snapshot = $snapshotForOps();
+        if (isset($_GET['flight_message'])) {
+            $message = $showTelex ? $log->flightMessage((int) field($_GET, 'flight_message')) : null;
+            if (!$message || (messageFlight($message, $snapshot)['key'] ?? null) !== $key) {
+                page(404, 'This message no longer matches an active flight.');
+            }
+        }
         $flight = $snapshot['flights'][$key] ?? null;
         $station = Config::stationForCallsign($callsign, $routes);
         if ($flight === null && $key === $callsign && $station !== null && (hoppieOnline($hoppie)[$callsign] ?? null) === $station) {
@@ -381,7 +387,8 @@ function runOps(): never
     $acarsView = $path === 'acars' || field($_GET, 'view') === 'acars' || field($_GET, 'reply') !== '';
     if ($method === 'GET' && $action === 'message-updates') {
         $snapshot = $snapshotForOps();
-        $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie)];
+        $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie), 'checkedUtc' => gmdate('H:i'),
+            'flightUpdate' => $snapshot['updated'] ?? 0];
         $flightsView = field($_GET, 'active_flights') === '1';
         if ($flightsView) {
             $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log);
@@ -397,7 +404,8 @@ function runOps(): never
             'quietEnd' => $preferences['quiet_end'],
         ]];
         $messagePage = opsPageNumber('message_page');
-        if (!$flightsView && (field($_GET, 'refresh') === '1' || ($messagePage === 1 && $latestMessage !== (int) field($_GET, 'after')))) {
+        if (!$flightsView && (field($_GET, 'refresh') === '1' || $data['flightUpdate'] !== (int) field($_GET, 'flight_update')
+            || ($messagePage === 1 && $latestMessage !== (int) field($_GET, 'after')))) {
             $data['listing'] = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], $messagePage, $snapshot, array_keys($hoppie));
         }
         respond($data);

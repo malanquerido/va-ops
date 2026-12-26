@@ -4,6 +4,8 @@
 
 ### New
 
+- Open FLT INFO from matched ACARS callsigns, show the last successful refresh in UTC and display when pending or expired messages changed.
+- Allow five closely related aircraft pairs on SayIntentions while keeping the booked aircraft type.
 - Show a provisional SayIntentions link for a compatible scheduled booking before the destination is available. Split the rows if the flight plan conflicts. Mark provisional network links with a yellow question mark and an explanatory tooltip.
 - Keep the three newest marked pre-migration backup sets. Preserve manual backups and restore safety copies.
 - Upgrade SQLite databases in order before worker startup. Back up affected files and support offline migration rehearsals, manual backups and guarded restoration through the CLI.

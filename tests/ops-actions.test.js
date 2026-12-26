@@ -448,7 +448,9 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     assert.equal(modalOpened, true);
     dialog.close();
     assert.equal(focusRestored, true);
+    button.dataset.flightMessage = '713';
     await globals.openFlightInfo(button);
+    assert.equal(request.url.searchParams.get('flight_message'), '713');
     focusRestored = false;
     const link = { href: 'https://ops.example.com/?aircraft=DLH123', textContent: 'TELEX', setAttribute() {}, removeAttribute() {} };
     const event = { target: { closest: selector => selector === '[data-composer]' ? link : null }, preventDefault() {} };

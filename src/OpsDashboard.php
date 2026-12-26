@@ -188,7 +188,8 @@ function renderAcarsTable(
         (int) $preferences['alerts'], '" data-latest="', $unread['latest'], '" data-unread="', $unread['count'],
         '" data-latest-message="', $log->latestMessageId(),
         '" data-refresh-seconds="', $preferences['refresh_seconds'],
-        '"><h2 tabindex="-1">ACARS</h2>',
+        '" data-flight-update="', (int) ($flights['updated'] ?? 0), '"><h2 tabindex="-1">ACARS</h2>',
+        '<p class="muted" data-acars-updated>Updated ', gmdate('H:i'), ' UTC</p>',
         '<div class="message-summary" role="status">',
         '<a data-message-notice href="./acars?type=unread#messages-dashboard" hidden></a>',
         '</div><div class="mobile-message-actions">',
@@ -894,14 +895,15 @@ function compactTelexPreview(string $message): ?string
     return null;
 }
 
-function messageFlightTooltip(array $message, ?array $snapshot): ?string
+function messageFlight(array $message, ?array $snapshot): ?array
 {
     $callsign = $message['aircraft'];
     $network = $message['network'] ?? null;
     $route = in_array($network, [Hoppie::VATSIM, Hoppie::IVAO], true) ? $network : null;
     $matches = [];
     foreach ($snapshot['flights'] ?? [] as $key => $candidate) {
-        if (ActiveFlights::callsign($key) !== $callsign && !in_array($callsign, array_column($candidate, 'callsign'), true)) {
+        if (ActiveFlights::callsign($key) !== $callsign && ($candidate['vamsys']['hoppie_callsign'] ?? null) !== $callsign
+            && !in_array($callsign, array_column($candidate, 'callsign'), true)) {
             continue;
         }
         $candidateRoute = ActiveFlights::hoppieRoute($candidate);
@@ -914,13 +916,17 @@ function messageFlightTooltip(array $message, ?array $snapshot): ?string
             }
         }
         if ($candidate !== []) {
-            $matches[] = $candidate;
+            $matches[$key] = $candidate;
         }
     }
     if (count($matches) !== 1) {
         return null;
     }
-    $flight = $matches[0];
+    return ['key' => (string) array_key_first($matches), 'tooltip' => messageFlightTooltip(reset($matches))];
+}
+
+function messageFlightTooltip(array $flight): ?string
+{
     $vatsimName = trim($flight['vatsim']['name'] ?? '');
     $name = ($flight['vamsys']['name'] ?? '') ?: (preg_match('/^[0-9]+$/D', $vatsimName) ? '' : $vatsimName);
     $model = new Flight($flight);
@@ -945,7 +951,7 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
     }
     foreach ($messages as $row) {
         $incoming = str_ends_with($row['kind'], '_in');
-        $flightTooltip = messageFlightTooltip($row, $flights);
+        $match = messageFlight($row, $flights);
         $incomingTelex = $incoming && $row['type'] === 'telex';
         $dispatcher = ($row['kind'] === 'manual_out') ? ($row['dispatcher_name'] ?? null) : null;
         $unread = !empty($row['unread']);
@@ -985,20 +991,27 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             $row['status'] === 'pending' ? ' data-pending-delivery' : '',
             $muted ? ' class="message-muted"' : '',
             '><td data-label="Time">';
-        if (in_array($row['status'], ['pending', 'expired'], true)) {
-            echo '—';
-        } else {
-            echo '<time datetime="', escape(gmdate('c', $row['stamp'])), '"><span class="message-token">',
-                escape(gmdate('Y-m-d', $row['stamp'])), '</span> <span class="message-token">',
-                escape(gmdate('Hi\Z', $row['stamp'])), '</span></time>';
-        }
-        echo '<span class="unread-label"', $unread ? '' : ' hidden', '>New</span></td>',
+        $stamp = $row['changed_at'] ?? $row['stamp'];
+        $hint = match ($row['status']) {
+            'pending', 'expired' => isset($row['changed_at']) ? 'Last change (UTC)' : 'Recorded time (UTC)',
+            'sent' => 'Sent (UTC)',
+            default => 'Message time (UTC)',
+        };
+        echo '<time title="', $hint, '" datetime="', escape(gmdate('c', $stamp)), '"><span class="message-token">',
+            escape(gmdate('Y-m-d', $stamp)), '</span> <span class="message-token">',
+            escape(gmdate('Hi\Z', $stamp)), '</span></time>',
+            '<span class="unread-label"', $unread ? '' : ' hidden', '>New</span></td>',
             '<td data-label="Station ↔ Callsign"><span class="message-token">', escape($row['station']),
-            $incoming ? ' ←' : ' →', '</span> <span class="message-token message-callsign"',
-            $flightTooltip === null ? '' : ' tabindex="0" title="' . escape($flightTooltip)
-                . '" aria-label="' . escape($row['aircraft'] . '. ' . str_replace("\n", '. ', $flightTooltip)) . '"',
-            '>', escape($row['aircraft']), '</span>',
-            $dispatcher === null ? '' : '<small class="muted message-dispatcher">Dispatcher: ' . escape($dispatcher) . '</small>',
+            $incoming ? ' ←' : ' →', '</span> ';
+        if ($match) {
+            echo '<button type="button" class="message-token message-callsign" aria-haspopup="dialog" data-flight-info="',
+                escape($match['key']), '" data-flight-message="', (int) $row['id'], '" title="',
+                escape($match['tooltip'] ?? 'Open FLT INFO'), '" aria-label="Open FLT INFO for ', escape($row['aircraft']),
+                '">', escape($row['aircraft']), '</button>';
+        } else {
+            echo '<span class="message-token message-callsign">', escape($row['aircraft']), '</span>';
+        }
+        echo $dispatcher === null ? '' : '<small class="muted message-dispatcher">Dispatcher: ' . escape($dispatcher) . '</small>',
             '</td><td data-label="Status">',
             '<div class="message-status-line"><span class="message-origin" data-message-origin="', $origin, '">',
             $label, '</span>',

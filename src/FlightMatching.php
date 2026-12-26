@@ -341,6 +341,15 @@ final class FlightMatching
         return [$links, $sessions];
     }
 
+    // SI may report the earlier variant of the same size. Never apply this to ATC or crew pairing.
+    private static function compatibleTrackerType(array $leg, array $track): bool
+    {
+        $variants = ['A19N' => 'A319', 'A20N' => 'A320', 'A21N' => 'A321', 'B38M' => 'B738', 'B39M' => 'B739'];
+        $a = strtoupper(trim((string) ($leg['aircraft'] ?? '')));
+        $b = strtoupper(trim((string) ($track['aircraft'] ?? '')));
+        return $a !== '' && ($variants[$a] ?? $a) === ($variants[$b] ?? $b);
+    }
+
     public static function trackers(array $bookings, array $tracks, array $matches, array $previous, int $now): array
     {
         $reserved = $claims = $options = $result = [];
@@ -365,7 +374,7 @@ final class FlightMatching
             foreach (array_unique([$b['callsign'], $b['alias'] ?? '', $b['crew']['callsign'] ?? '']) as $key) {
                 $t = $tracks['sayintentions'][$key] ?? null;
                 if (!$t || !self::fresh($t, $now) || !self::route($b) || !$t['arrival']
-                    || $b['departure'] !== $t['departure'] || $b['aircraft'] !== $t['aircraft']
+                    || $b['departure'] !== $t['departure'] || !self::compatibleTrackerType($b, $t)
                     || !in_array($t['arrival'], [$b['arrival'], $b['diversion'] ?? null], true)
                     || (self::registration($b) && self::registration($t) && self::registration($b) !== self::registration($t))) {
                     continue;
@@ -413,8 +422,7 @@ final class FlightMatching
         }
 
         // SI can come online before its flight plan and ground telemetry are complete.
-        $type = strtoupper(trim((string) ($booking['aircraft'] ?? '')));
-        if ($type === '' || $type !== strtoupper(trim((string) ($track['aircraft'] ?? '')))
+        if (!self::compatibleTrackerType($booking, $track)
             || (self::registration($booking) && self::registration($track)
                 && self::registration($booking) !== self::registration($track))
             || !empty($track['sample']['airborne']) || isset($track['sample']['landing_at'])) {
