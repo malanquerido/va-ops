@@ -28,10 +28,10 @@ final class PublicFlights
             if ($flight === [] || Config::stationForCallsign((string) $callsign, $routes) === null) {
                 continue;
             }
-            $vamsys = $flight['vamsys'] ?? [];
-            $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
-            $sayIntentions = $flight['sayintentions'] ?? [];
-            $timing = ActiveFlights::timing($flight, $sources);
+            $model = new Flight($flight);
+            $vamsys = $model->booking;
+            $network = $model->atc;
+            $timing = $model->timing();
             $takeoffAt = $network['sample']['takeoff_at'] ?? null;
             $atd = $vamsys['atd'] ?? (is_int($takeoffAt) ? gmdate('Hi\Z', $takeoffAt) : null);
             $arrived = in_array($timing['label'] ?? null, ['ATA', 'ALDT'], true);
@@ -40,22 +40,14 @@ final class PublicFlights
             $etd = $network['eobt'] ?? $vamsys['eobt'] ?? $vamsys['std'] ?? null;
             $arrival = $hasArrival ? ($timing['forecast']['value'] ?? $timing['value'])
                 : ($timing['forecast']['value'] ?? $vamsys['eta'] ?? $network['filed_eta'] ?? null);
-            $aircraft = null;
-            foreach ([$vamsys, $network, $sayIntentions] as $entry) {
-                $code = $entry['aircraft'] ?? null;
-                if (is_string($code) && preg_match('/^[A-Z0-9][A-Z0-9\/-]{0,15}$/iD', $code)) {
-                    $aircraft = $code;
-                    break;
-                }
-            }
             $booking = $vamsys['session'] ?? '';
             $flights[] = [
                 'sort_time' => FlightPhase::utcTime($timing['value'] ?? ($departed ? $arrival : $etd)),
                 'callsign' => (string) $callsign,
-                'departure' => $network['departure'] ?? $vamsys['departure'] ?? $sayIntentions['departure'] ?? null,
-                'arrival' => $network['arrival'] ?? $vamsys['arrival'] ?? $sayIntentions['arrival'] ?? null,
-                'aircraft' => $aircraft,
-                'phase' => $vamsys['phase'] ?? $network['sample']['phase'] ?? $sayIntentions['sample']['phase'] ?? null,
+                'departure' => $model->departure,
+                'arrival' => $model->arrival,
+                'aircraft' => $model->aircraft,
+                'phase' => $model->phase,
                 'departure_time' => self::time($departed ? 'ATD' : 'ETD', $departed ? $atd : $etd, $vamsys['std'] ?? null,
                     $atd !== null && !isset($vamsys['atd'])),
                 'arrival_time' => self::time($arrived ? 'ATA' : 'ETA', $arrival, $vamsys['sta'] ?? null, $arrived && $timing['estimated']),

@@ -36,12 +36,7 @@ final class ActiveFlights
                 }
             }
             foreach ($snapshot['flights'] as &$row) {
-                $id = $row['vamsys']['session'] ?? '';
-                $alias = $aliases[$row['vamsys']['network'] ?? ''][$id] ?? null;
-                if ($alias && $alias['live'] === ($row['vatsim']['callsign'] ?? $row['ivao']['callsign'] ?? null)) {
-                    unset($alias['live']);
-                    $row['vamsys'] = $alias + $row['vamsys'];
-                }
+                RecipientResolver::apply($row, $aliases[$row['vamsys']['network'] ?? ''] ?? []);
             }
             unset($row);
         }
@@ -153,54 +148,9 @@ final class ActiveFlights
         return $snapshot;
     }
 
-    /** @return array{label: string, value: string, estimated: bool, description: string, basis?: ?string, forecast?: array}|null */
     public static function timing(array $flight, array $sources): ?array
     {
-        $flight = array_intersect_key($flight, array_filter($sources));
-        $vamsys = $flight['vamsys'] ?? [];
-        $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
-        $sample = $network['sample'] ?? [];
-        $landingAt = $sample['landing_at'] ?? $flight['sayintentions']['sample']['landing_at'] ?? null;
-        if (!empty($vamsys['landed']) || $landingAt !== null) {
-            $ata = $vamsys['ata'] ?? null;
-            $observed = $ata === null && $landingAt !== null;
-            return ['label' => $observed ? 'ALDT' : 'ATA', 'value' => $ata ?? ($landingAt === null ? '—' : gmdate('Hi', $landingAt) . 'Z'),
-                'estimated' => $observed, 'description' => $observed
-                    ? 'Actual landing time (ALDT), approximated from the first ground observation.' : 'Actual time of arrival (ATA).'];
-        }
-        $forecast = FlightForecast::arrival($flight);
-        if (!empty($vamsys['airborne']) || !empty($sample['airborne']) || !empty($flight['sayintentions']['sample']['airborne'])) {
-            $label = $vamsys === [] && isset($forecast['eldt']) ? 'ELDT' : 'ETA';
-            return ['label' => $label, 'value' => $label === 'ELDT' ? $forecast['eldt'] : ($forecast['value'] ?? '—'),
-                'estimated' => false, 'forecast' => $forecast,
-                'basis' => $forecast['basis'] ?? null,
-                'description' => ($label === 'ELDT' ? 'Estimated landing time (ELDT).' : 'Estimated time of arrival (ETA).')
-                    . ($forecast ? ' Based on ' . $forecast['basis'] . '.' : '')];
-        }
-        $departure = FlightForecast::departure($flight);
-        $basis = $departure['label'] ?? null;
-        if ($departure === null && !isset($vamsys['sta'])) {
-            return null;
-        }
-        $timing = [
-            'label' => match ($basis) {
-                'TSAT', 'ATD' => $basis,
-                null => 'STD',
-                default => 'OBT',
-            },
-            'value' => $departure['value'] ?? $vamsys['std'] ?? '—', 'estimated' => false,
-            'description' => match ($basis) {
-                'TOBT' => 'Target off-block time (TOBT) from vIFF.',
-                'TSAT' => 'Target start-up approval time (TSAT) from vIFF.',
-                'ATD' => 'Actual departure time (ATD) from vAMSYS.',
-                'EOBT' => 'Estimated off-block time (EOBT) from the flight plan.',
-                default => 'Scheduled departure time (STD).',
-            },
-        ];
-        if ($forecast !== null && isset($vamsys['sta'])) {
-            $timing['forecast'] = $forecast;
-        }
-        return $timing;
+        return Flight::fresh($flight, $sources)->timing();
     }
 
     public function publish(

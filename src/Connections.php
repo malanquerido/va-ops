@@ -124,19 +124,13 @@ final class Connections
 
     public static function reply(string $station, string $callsign, string $network, ?array $board): string
     {
-        $result = null;
-        $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
-        foreach ($board['flights'] ?? [] as $key => $flight) {
-            $leg = $flight['vamsys'] ?? [];
-            if (($leg['hoppie_callsign'] ?? ActiveFlights::callsign($key)) !== $callsign || ($leg['network'] ?? '') !== strtoupper($source)
-                || ActiveFlights::hoppieRoute($flight) !== $network || !isset($leg['connections']) || !empty($leg['no_live_telex'])) {
-                continue;
-            }
-            if ($result !== null || isset($board['previous_legs'][$source][$callsign])) {
-                return frameTelex($station, 'CHECK ACTIVE FLIGHT', 'CONX');
-            }
-            $result = $leg['connections'];
+        $target = RecipientResolver::inbound($board, $network, $callsign);
+        if ($target === false) {
+            return frameTelex($station, 'CHECK ACTIVE FLIGHT', 'CONX');
         }
+        $leg = $target['flight']->booking ?? [];
+        $expected = $network === Hoppie::IVAO ? 'IVAO' : 'VATSIM';
+        $result = ($leg['network'] ?? '') === $expected && empty($leg['diversion_pending']) ? ($leg['connections'] ?? null) : null;
         if ($result === null || empty($board['sources']['vamsys'])) {
             return frameTelex($station, "CONX NOT AVAILABLE\nCHECK FLIGHT AND EIBT", 'CONX');
         }

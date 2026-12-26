@@ -317,6 +317,7 @@ function exercise(string $directory): void
     exerciseRuntimeStorage($directory . '/storage');
     exerciseCpdlcLogonNotice($settings, $cache, new OpsLog($directory), $report);
     exerciseFlightMatching();
+    exerciseFlightModel();
     exerciseActiveFlightSorting();
     exerciseDepartureExpiry(new OpsLog($directory));
     exerciseMessageSorting(new OpsLog($directory));
@@ -492,11 +493,11 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     $rows = ['EXV22' => ['vamsys' => $b, 'vatsim' => ['callsign' => 'EXV22']]];
     $settings->setAutomaticAcars(true);
     $settings->setFleetFilter(false);
-    expect($worker->recipients($rename['vatsim'], $rows, $cache, $settings, $now)[21]['recipient'] === 'EXV21',
+    expect($worker->recipients($rename['vatsim'], $rows, $cache, $settings, $now)[0][21]['recipient'] === 'EXV21',
         'Use the unoccupied old alias if only it is online.');
     $rows['EXV21'] = ['vatsim' => ['callsign' => 'EXV21']];
     foreach ([0, 60, 120, 180] as $delta) {
-        expect(!$worker->recipients($rename['vatsim'], $rows, $cache, $settings, $now + $delta)[21]['ready'],
+        expect(!$worker->recipients($rename['vatsim'], $rows, $cache, $settings, $now + $delta)[0][21]['ready'],
             'A conflicting old alias blocks normal automatic messages.');
         expect(count($http->calls) === ($delta < 120 ? 1 : 2), 'Send one neutral notice after two minutes.');
     }
@@ -504,8 +505,62 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     expect(str_contains($notice, 'SYSINFO') && str_contains($notice, 'MISMATCH') && str_contains($notice, 'END'),
         'Use the shared SYSINFO framing.');
     $client->refreshPresence('EXV', ['EXV21' => 'EXV', 'EXV22' => 'EXV']);
-    $both = $worker->recipients($rename['vatsim'], $rows, $cache, $settings, $now + 240);
+    [$both] = $worker->recipients($rename['vatsim'], $rows, $cache, $settings, $now + 240);
     expect($both[21]['ready'] && !isset($both[21]['recipient']), 'Both reachable means ATC wins.');
+}
+
+function exerciseFlightModel(): void
+{
+    $leg = ['callsign' => 'EXV10', 'session' => '101', 'network' => 'VATSIM', 'aircraft' => 'A320',
+        'departure' => 'EGLL', 'arrival' => 'EDDF', 'phase' => 'Descending', 'airborne' => true, 'eta' => '1600Z'];
+    $stale = ['callsign' => 'EXV11', 'departure' => 'LFPG', 'arrival' => 'EDDM', 'aircraft' => 'B738',
+        'has_flight_plan' => true, 'sample' => ['phase' => 'Climbing']];
+    $row = ['vamsys' => $leg, 'vatsim' => $stale];
+    $board = ['flights' => ['EXV11' => $row], 'sources' => ['vamsys' => true, 'vatsim' => false], 'updated' => time()];
+    $list = activeFlightRows($board, 'status', 'asc')[0];
+    $public = PublicFlights::response($board, ['EXV' => 'EXV'], false)['flights'][0];
+    $info = renderFlightInfo('EXV11', $row, $board['sources'], null, null, time(), false);
+    expect($list['origin'] === 'EGLL' && $list['destination'] === 'EDDF' && $list['designator'] === 'A320'
+        && $public['arrival'] === $list['destination'] && $public['phase'] === $list['actual']
+        && str_contains($info, 'EDDF') && !str_contains($info, 'EDDM'), 'All views ignore stale ATC data.');
+    $leg['original_arrival'] = 'EDDM';
+    $leg['distance'] = 85;
+    $leg['crew'] = ['session' => '102', 'callsign' => 'EXV12'];
+    $row = ['vamsys' => $leg, 'vatsim' => ['arrival' => 'ZZZZ', 'departure' => 'EGLL'] + $stale];
+    $model = new Flight($row);
+    $map = [['bookingId' => 102], ['bookingId' => 101, 'booking' => ['network' => 'IVAO'],
+        'arrivalAirport' => ['icao' => 'EDDM'], 'progress' => ['sta' => '1600Z', 'eta' => '1610Z']]];
+    $actual = Flight::operationalMap($map, [$row]);
+    $briefing = $model->briefing($map);
+    expect(count($actual) === 1 && $briefing['booking'] === ($actual[1] + ['aircraft' => ['code' => 'A320', 'registration' => null]]) && $briefing['arrival'] === 'EDDF'
+        && $actual[1]['arrivalAirport']['icao'] === 'EDDF' && $actual[1]['booking']['network'] === 'VATSIM'
+        && $actual[1]['progress'] === ['distanceRemaining' => 85] && isset($map[1]['progress']['sta']),
+        'Shared crew, revised network and diversion are identical in pilot and worker data. Keep inputs intact.');
+
+    $board['sources']['vatsim'] = true;
+    $board['flights']['EXV11'] = $row;
+    $board['sources']['ivao'] = true;
+    $board['flights']['EXV10:ivao'] = ['ivao' => ['callsign' => 'EXV10']];
+    $decisions = [101 => ['live' => 'EXV11', 'hoppie_callsign' => 'EXV10']];
+    $requests = RecipientResolver::requestBoard($board, 'vatsim', $decisions);
+    expect(RecipientResolver::inbound($requests, Hoppie::VATSIM, 'EXV10')['live'] === 'EXV11'
+        && RecipientResolver::inbound($requests, Hoppie::IVAO, 'EXV10')['live'] === 'EXV10'
+        && RecipientResolver::address('EXV11', $board['flights']['EXV11']) === 'EXV11',
+        'Resolve the alias only on the correct network and leave the shared snapshot unchanged.');
+    $staleBoard = $requests;
+    $staleBoard['sources']['vatsim'] = false;
+    expect(RecipientResolver::inbound($staleBoard, Hoppie::VATSIM, 'EXV10') === false
+        && RecipientResolver::inbound($requests, Hoppie::VATSIM, 'EXV11') === false
+        && RecipientResolver::inbound($requests, Hoppie::VATSIM, 'EXV99') === null,
+        'Only unknown callsigns may fall back to a standalone plan. Block stale and unselected aliases.');
+    $requests['flights']['EXV10:vatsim'] = ['vatsim' => ['callsign' => 'EXV10']];
+    expect(RecipientResolver::inbound($requests, Hoppie::VATSIM, 'EXV10') === false
+        && str_contains(Connections::reply('EXV', 'EXV10', Hoppie::VATSIM, $requests), 'CHECK ACTIVE FLIGHT'),
+        'A duplicate address must not resolve by iteration order.');
+    $leg['session'] = '103';
+    $other = ['vamsys' => $leg, 'vatsim' => ['callsign' => 'EXV13']];
+    RecipientResolver::apply($other, $decisions);
+    expect(!isset($other['vamsys']['hoppie_callsign']), 'Do not apply a previous leg’s alias to a new booking.');
 }
 
 function exerciseActiveFlightSorting(): void

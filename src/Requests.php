@@ -147,17 +147,13 @@ final class Requests
             return;
         }
         $this->repliedCommands[$from][$replyKey] = true;
-        $live = $from;
-        if (in_array($command, ['ARRINFO', 'DEPINFO', 'STAND'], true)) {
-            foreach ($this->board['flights'] ?? [] as $key => $row) {
-                $leg = $row['vamsys'] ?? [];
-                if (($leg['hoppie_callsign'] ?? ActiveFlights::callsign($key)) === $from
-                    && ActiveFlights::hoppieRoute($row) === $network && empty($leg['no_live_telex'])) {
-                    $live = ActiveFlights::callsign($key);
-                    break;
-                }
-            }
+        $target = in_array($command, ['ARRINFO', 'DEPINFO', 'STAND'], true)
+            ? RecipientResolver::inbound($this->board, $network, $from) : null;
+        if ($target === false) {
+            $this->sendReplies($station, $from, [frameTelex($station, 'CHECK ACTIVE FLIGHT', $command)], $unavailable, defer: false);
+            return;
         }
+        $live = $target['live'] ?? $from;
         $reply = match ($command) {
             'CONX' => [Connections::reply($station, $from, $network, $this->board)],
             'DLY' => [frameTelex($station, "DLY {$delay} MIN RECEIVED", 'SYSINFO')],
@@ -165,7 +161,7 @@ final class Requests
             'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
             'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
             'STAND' => [$this->standInfo($station, $live)],
-            'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $live)],
+            'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $live, $target['flight'] ?? null)],
             'METAR' => $this->weather($station, $airport),
             'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
         };
@@ -324,37 +320,23 @@ final class Requests
         return frameTelex($station, $body . "\nSUBJECT TO ATC", 'STAND');
     }
 
-    private function flightInfo(string $station, string $command, string $callsign): string
+    private function flightInfo(string $station, string $command, string $callsign, ?Flight $flight): string
     {
-        [$flights] = $this->flights($this->hoppie->network() === Hoppie::IVAO ? 'IVAO' : null);
-        $data = $flights[$callsign] ?? [];
-        if ($this->hoppie->network() === Hoppie::IVAO && $this->vamsysFlights !== null) {
-            try {
-                $booking = departureBooking(($this->vamsysFlights)(), $callsign, $data['departure'] ?? null, 'IVAO', $data['arrival'] ?? null);
-                $data['booking'] = $booking;
-                $data['departure'] ??= icaoCode($booking['departureAirport']['icao'] ?? null);
-                $data['arrival'] ??= icaoCode($booking['arrivalAirport']['icao'] ?? null);
-                $data['aircraft'] ??= $booking['aircraft']['code'] ?? null;
-            } catch (ApiFailure $error) {
-                ($this->report)($error->getMessage(), $error);
-            }
-        }
-        $source = $this->hoppie->network() === Hoppie::IVAO ? 'ivao' : 'vatsim';
-        foreach ([$callsign, $callsign . ':' . $source] as $key) {
-            $row = $this->board['flights'][$key] ?? [];
-            $leg = $row['vamsys'] ?? [];
-            if (!isset($row[$source], $leg['session']) || !empty($leg['no_live_telex'])) {
-                continue;
-            }
-            if ($command === 'ARRINFO' && !empty($leg['diversion_pending'])) {
+        if ($flight !== null) {
+            if ($command === 'ARRINFO' && !empty($flight->booking['diversion_pending'])) {
                 return frameTelex($station, 'DESTINATION PENDING', 'ARRINFO');
             }
-            $data['arrival'] = $leg['arrival'] ?? $data['arrival'] ?? null;
-            $data['booking']['bookingId'] = $leg['session'];
-            if (isset($leg['original_arrival'])) {
-                unset($data['booking']['progress']['sta'], $data['booking']['progress']['eta']);
+            $map = [];
+            if (!empty($flight->booking['session']) && $this->vamsysFlights !== null) {
+                try {
+                    $map = ($this->vamsysFlights)();
+                } catch (ApiFailure $error) {
+                    ($this->report)($error->getMessage(), $error);
+                }
             }
-            break;
+            $data = $flight->briefing($map);
+        } else {
+            $data = $this->standalonePlan($callsign);
         }
         $airport = $data[$command === 'ARRINFO' ? 'arrival' : 'departure'] ?? null;
         if ($airport === null || ($command === 'DEPINFO' && !isset($data['arrival']))) {
@@ -370,6 +352,24 @@ final class Requests
             'DEPINFO' => $this->departures?->message($station, $callsign, $airport, $data, $booking, $singleLine)
                 ?? frameTelex($station, 'DEPINFO NOT AVAILABLE.', $command),
         };
+    }
+
+    private function standalonePlan(string $callsign): array
+    {
+        [$flights] = $this->flights($this->hoppie->network() === Hoppie::IVAO ? 'IVAO' : null);
+        $data = $flights[$callsign] ?? [];
+        if ($this->hoppie->network() === Hoppie::IVAO && $this->vamsysFlights !== null) {
+            try {
+                $booking = departureBooking(($this->vamsysFlights)(), $callsign, $data['departure'] ?? null, 'IVAO', $data['arrival'] ?? null);
+                $data['booking'] = $booking;
+                $data['departure'] ??= icaoCode($booking['departureAirport']['icao'] ?? null);
+                $data['arrival'] ??= icaoCode($booking['arrivalAirport']['icao'] ?? null);
+                $data['aircraft'] ??= $booking['aircraft']['code'] ?? null;
+            } catch (ApiFailure $error) {
+                ($this->report)($error->getMessage(), $error);
+            }
+        }
+        return $data;
     }
 
     private function flights(?string $command = null): array
@@ -400,6 +400,10 @@ final class Requests
                 continue;
             }
             foreach ($rows as $row) {
+                // The default standalone lookup is for a VATSIM request. FRIENDS still lists both networks.
+                if ($command === null && $source === 'VAMSYS' && strtoupper((string) ($row['booking']['network'] ?? '')) === 'IVAO') {
+                    continue;
+                }
                 [$callsign, $departure, $arrival, $aircraft] = match ($source) {
                     'VATSIM', 'IVAO' => [$row['callsign'] ?? '', $row['departure'] ?? null, $row['arrival'] ?? null, $row['aircraft'] ?? null],
                     'SI' => [$row['flight_icao'] ?? '', ...SayIntentions::trackerAirports($row), $row['aircraft_icao'] ?? null],

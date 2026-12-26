@@ -48,6 +48,8 @@
 
 ### Fixed
 
+- Use the same current flight data in Flights, FLT INFO and the public feed. Check pilot requests against the selected Hoppie address on the receiving network and reject ambiguous matches.
+
 - Show connected VATSIM and IVAO flights without a flight plan as online with a yellow question mark in both Flights and FLT INFO. Tap unlinked indicators on touchscreens to read their tooltips.
 
 ## v1.0.1

@@ -93,55 +93,20 @@ final class OpsWorker
     {
         $network = $this->hoppie->network();
         $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
-        $owners = $legs = $display = [];
-        foreach ($rows as $row) {
-            $leg = $row['vamsys'] ?? [];
-            $id = $leg['session'] ?? '';
-            if ($id !== '') {
-                $legs[$id] = $leg;
-                if (($leg['network'] ?? '') === strtoupper($source)) {
-                    $owners[$leg['callsign']][$id] = true;
-                }
-            }
-            if (isset($row[$source])) {
-                $owners[$row[$source]['callsign']][$id] = true;
-            }
-        }
+        [$matches, $display, $conflicts] = RecipientResolver::resolve($matches, $rows, $this->hoppie, $this->routes);
         foreach ($matches as $id => $match) {
-            if (!$match['ready']) {
-                continue;
-            }
             $live = ActiveFlights::callsign($match['key']);
             $old = $match['former'] ?? $match['booked'];
-            if ($live === $old || !empty($legs[$id]['crew'])) {
+            if ($live === $old) {
                 continue;
             }
-            $station = Config::stationForCallsign($live, $this->routes);
-            $previous = Config::stationForCallsign($old, $this->routes);
-            if (!$station || !$previous) {
-                $matches[$id]['ready'] = false;
-                continue;
-            }
-            $liveStatus = $this->hoppie->cachedPresence($station, $live, 60);
-            $oldStatus = $this->hoppie->cachedPresence($previous, $old, 60);
             $key = "callsign-conflict:$source:$id:$old:$live";
-            if ($liveStatus === 'online') {
+            if (!isset($conflicts[$id])) {
                 $cache->expire($key);
                 continue;
             }
-            if ($liveStatus !== 'offline' || $oldStatus !== 'online') {
-                $matches[$id]['ready'] = false;
-                $cache->expire($key);
-                continue;
-            }
-            if (empty(array_diff_key($owners[$old] ?? [], [$id => true]))) {
-                $matches[$id]['recipient'] = $old;
-                $display[$id] = ['live' => $live, 'hoppie_callsign' => $old];
-                $cache->expire($key);
-                continue;
-            }
-            $matches[$id]['ready'] = false;
-            $display[$id] = ['live' => $live, 'callsign_conflict' => true, 'no_live_telex' => true];
+            $previous = $conflicts[$id]['station'];
+            $leg = $conflicts[$id]['leg'];
             $state = $cache->cached($key);
             if (!$state || $now - $state['seen'] > 150) {
                 $state = ['first' => $now];
@@ -149,10 +114,10 @@ final class OpsWorker
             $state['seen'] = $now;
             $cache->store($key, $state, 300);
             $policy = $settings->aircraftPolicy();
-            $options = $policy['aircraft'][$legs[$id]['registration'] ?? ''] ?? [];
+            $options = $policy['aircraft'][$leg['registration'] ?? ''] ?? [];
             if (empty($match['former']) || $now - $state['first'] < 120 || !$policy['active']
                 || !$settings->telexEnabled('callsign_notice') || ($policy['enabled'] && empty($options['selected']))
-                || !empty($legs[$id]['landed']) || $this->hoppie->awaitingContact($old) || $this->hoppie->awaitingContact($live)
+                || !empty($leg['landed']) || $this->hoppie->awaitingContact($old) || $this->hoppie->awaitingContact($live)
                 || !$cache->claim($key . ':notified', FlightMatching::RECONNECT_SECONDS)) {
                 continue;
             }
@@ -167,7 +132,7 @@ final class OpsWorker
             }
         }
         $cache->store('ops-recipients:' . $source, $display, 100);
-        return $matches;
+        return [$matches, $display];
     }
 
     public function refreshOnline(array $availableStations, array $activeCallsigns): void

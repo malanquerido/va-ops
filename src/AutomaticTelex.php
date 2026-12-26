@@ -23,8 +23,8 @@ function matchedTelexBlock(
         return 'The booked callsign has no Hoppie station.';
     }
     try {
-        return $recipient === $booked ? $hoppie->unavailableReason($station, $recipient)
-            : $hoppie->matchedRecipientUnavailableReason($station, $recipient, $bookedStation, $booked);
+        // The resolver already chose one address. Recheck that exact station and recipient before sending.
+        return $hoppie->unavailableReason($station, $recipient);
     } catch (ApiFailure $error) {
         $report($error->getMessage(), $error);
         return 'Waiting for Hoppie to confirm the recipient.';

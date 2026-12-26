@@ -66,20 +66,21 @@ function renderFlightInfo(
     ?string $telexDisabledReason = null,
     bool $showHoppie = true,
 ): string {
-    $fresh = array_intersect_key($flight, array_filter($sources));
-    $vamsys = $fresh['vamsys'] ?? [];
+    $model = Flight::fresh($flight, $sources);
+    $fresh = $model->row;
+    $vamsys = $model->booking;
     $vatsim = $fresh['vatsim'] ?? [];
-    $live = $fresh['vatsim'] ?? $fresh['ivao'] ?? [];
-    $si = $fresh['sayintentions'] ?? [];
-    $timing = ActiveFlights::timing($fresh, $sources);
+    $live = $model->atc;
+    $si = $model->si;
+    $timing = $model->timing();
     $schedule = flightInfoSchedule($vamsys, $timing);
-    $departure = $live['departure'] ?? $vamsys['departure'] ?? $si['departure'] ?? '—';
-    $arrival = $live['arrival'] ?? $vamsys['arrival'] ?? $si['arrival'] ?? '—';
+    $departure = $model->departure ?? '—';
+    $arrival = $model->arrival ?? '—';
     $progress = $live['sample']['route_progress'] ?? null;
     if ($departure === ($vamsys['departure'] ?? null) && $arrival === ($vamsys['arrival'] ?? null)) {
         $progress = !empty($vamsys['landed']) ? 100 : ($progress ?? $vamsys['route_progress'] ?? null);
     }
-    $phase = $vamsys['phase'] ?? $live['sample']['phase'] ?? $si['sample']['phase'] ?? null;
+    $phase = $model->phase;
     $scheduled = $phase === 'Scheduled';
     $squawk = flightInfoSquawk($live['squawk'] ?? null);
     $assignedSquawk = flightInfoSquawk($live['assigned_squawk'] ?? null);
@@ -138,7 +139,7 @@ function renderFlightInfo(
         'Booked C/S' => ($vamsys['callsign'] ?? $callsign) !== $callsign ? $vamsys['callsign'] : null,
         'Hoppie C/S' => $vamsys['hoppie_callsign'] ?? null,
         'ATC type' => isset($live['aircraft'], $vamsys['aircraft']) && $live['aircraft'] !== $vamsys['aircraft'] ? $live['aircraft'] : null,
-        'Aircraft' => ($vamsys['aircraft'] ?? '') ?: (($live['aircraft'] ?? '') ?: ($si['aircraft'] ?? null)),
+        'Aircraft' => $model->aircraft,
         'Registration' => ($vamsys['registration'] ?? '') ?: ($si['registration'] ?? null),
         'Flight rules' => match ($rules) { 'I' => 'IFR', 'V' => 'VFR', default => $rules },
         'Alternate' => $live['alternate'] ?? null,

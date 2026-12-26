@@ -347,7 +347,7 @@ function runOps(): never
         }
         $sources = $snapshot['sources'] ?? [];
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
-        $recipient = $flight['vamsys']['hoppie_callsign'] ?? $callsign;
+        $recipient = RecipientResolver::address($key, $flight);
         $station = Config::stationForCallsign($recipient, $routes);
         $only = ActiveFlights::hoppieRoute($flight);
         $blockedReason = flightTelexBlockedReason($flight);

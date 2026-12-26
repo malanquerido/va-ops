@@ -47,3 +47,9 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 32. Show a new Preflight separately until the plan changes.
 33. Release the old leg on a new plan, including without a new booking.
 34. One unambiguous exact parked match suffices at 0 kt within 10 lateral metres. Require two observations for an alias or type discrepancy.
+
+## Using a confirmed match
+
+`Flight` projects the cached row for Flights, FLT INFO and the public feed using the available sources. Pilot briefings and automatic notices look up the same vAMSYS booking by ID. A confirmed diversion replaces the destination and clears the old arrival forecast. The second shared cockpit booking is excluded from automatic dispatch.
+
+`RecipientResolver` keeps the ATC callsign for operational lookups and selects the delivery address from the worker's cached Hoppie presence on the relevant network. For flight-specific requests an ambiguous address, a blocked leg or a stale alias produces `CHECK ACTIVE FLIGHT`. Only an unknown address can fall back to a standalone plan lookup where supported.

@@ -134,7 +134,7 @@ function conversationTarget(OpsLog $log, array $routes, ?array $flights, int $me
     if ($target === null && ($messageId > 0 || (!isset($flights['flights'][$aircraft]) && !($callsign === $aircraft && isset($online[$callsign]))))) {
         return null;
     }
-    $aircraft = $target['aircraft'] ?? $flights['flights'][$aircraft]['vamsys']['hoppie_callsign'] ?? $callsign;
+    $aircraft = $target['aircraft'] ?? RecipientResolver::address($aircraft, $flights['flights'][$aircraft] ?? []);
     $station = Config::stationForCallsign($aircraft, $routes);
     return $station === null ? null : ['station' => $station, 'aircraft' => $aircraft] + array_intersect_key($target ?? [], ['network' => true]);
 }
@@ -409,13 +409,6 @@ function activeFlightPilot(array $flight, array $sources, string $callsign): arr
     return [($live['sayintentions']['name'] ?? '') ?: '—', null];
 }
 
-function activeFlightAircraft(array $flight): ?string
-{
-    $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
-    $type = ($flight['vamsys']['aircraft'] ?? '') ?: (($network['aircraft'] ?? '') ?: ($flight['sayintentions']['aircraft'] ?? ''));
-    return is_string($type) && preg_match('~^([A-Z0-9]{2,6})(?:/|$)~D', strtoupper($type), $match) ? $match[1] : null;
-}
-
 function activeFlightSortColumns(): array
 {
     return ['callsign' => 'Callsign', 'pilot' => 'Pilot', 'origin' => 'Origin', 'destination' => 'Destination',
@@ -459,16 +452,15 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
     $rows = [];
     foreach ($snapshot['flights'] as $flightKey => $flight) {
         $callsign = ActiveFlights::callsign($flightKey);
-        $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
+        $model = Flight::fresh($flight, $snapshot['sources']);
         [$pilot, $profile] = activeFlightPilot($flight, $snapshot['sources'], $callsign);
-        $leg = !empty($snapshot['sources']['vamsys']) ? ($flight['vamsys'] ?? []) : [];
-        $timing = ActiveFlights::timing($flight, $snapshot['sources']);
+        $leg = $model->booking;
+        $timing = $model->timing();
         $rows[] = [
             'flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'pilot' => $pilot, 'profile' => $profile,
-            'origin' => $network['departure'] ?? $flight['vamsys']['departure'] ?? $flight['sayintentions']['departure'] ?? null,
-            'destination' => $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? null,
-            'actual' => $flight['vamsys']['phase'] ?? null, 'estimated' => $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null,
-            'phaseSource' => isset($network['sample']['phase']) ? (isset($flight['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
+            'origin' => $model->departure, 'destination' => $model->arrival, 'designator' => $model->designator(),
+            'actual' => $leg['phase'] ?? null, 'estimated' => $model->estimatedPhase,
+            'phaseSource' => isset($model->atc['sample']['phase']) ? (isset($model->row['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
             'timing' => $timing,
             'delay' => flightWatchDelay($leg, $timing),
             'firstConnection' => ($timing['label'] ?? '') === 'ETA' ? ($leg['connections']['options'][0] ?? null) : null,
@@ -671,8 +663,8 @@ function renderActiveFlights(
             'pilot' => $pilot, 'profile' => $profile, 'actual' => $actual, 'estimated' => $estimated, 'phaseSource' => $phaseSource,
             'timing' => $timing] = $row;
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
-        $aircraft = activeFlightAircraft($flight) ?? '—';
-        $recipient = $flight['vamsys']['hoppie_callsign'] ?? $callsign;
+        $aircraft = $row['designator'] ?? '—';
+        $recipient = RecipientResolver::address($flightKey, $flight);
         $station = Config::stationForCallsign($recipient, $routes);
         $only = ActiveFlights::hoppieRoute($flight);
         $blockedReason = flightTelexBlockedReason($flight);
@@ -922,11 +914,11 @@ function messageFlightTooltip(array $message, ?array $snapshot): ?string
     $flight = $matches[0];
     $vatsimName = trim($flight['vatsim']['name'] ?? '');
     $name = ($flight['vamsys']['name'] ?? '') ?: (preg_match('/^[0-9]+$/D', $vatsimName) ? '' : $vatsimName);
-    $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
-    $departure = $network['departure'] ?? $flight['vamsys']['departure'] ?? $flight['sayintentions']['departure'] ?? null;
-    $arrival = $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? null;
-    $aircraft = activeFlightAircraft($flight);
-    $estimated = $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null;
+    $model = new Flight($flight);
+    $departure = $model->departure;
+    $arrival = $model->arrival;
+    $aircraft = $model->designator();
+    $estimated = $model->estimatedPhase;
     $status = $flight['vamsys']['phase'] ?? ($estimated === null ? null : 'EST ' . $estimated);
     if ($name === '' && $departure === null && $arrival === null && $aircraft === null && $status === null) {
         return null;
