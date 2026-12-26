@@ -1,67 +1,42 @@
 # Changelog
 
-## v1.1.0 (Unreleased)
+## v1.0.2 (Unreleased)
 
 ### New
 
-- Show origin and destination METARs in FLT INFO without waiting for weather requests. Limit METAR requests to one per airport every five minutes across OPS and TELEX. Mark cached fallback reports and expire them after 30 minutes.
-- Keep ACARS conversations and FLT INFO links with the confirmed flight across callsign changes, shared cockpits and diversions. Reusing the callsign starts a separate conversation for the next flight.
-- Open FLT INFO from matched ACARS callsigns, show the last successful refresh in UTC and display when pending or expired messages changed.
-- Allow five closely related aircraft pairs on SayIntentions while keeping the booked aircraft type.
-- Show a provisional SayIntentions link for a compatible scheduled booking before the destination is available. Split the rows if the flight plan conflicts. Mark provisional network links with a yellow question mark and an explanatory tooltip.
-- Keep the three newest marked pre-migration backup sets. Preserve manual backups and restore safety copies.
-- Upgrade SQLite databases in order before worker startup. Back up affected files and support offline migration rehearsals, manual backups and guarded restoration through the CLI.
-- Show both pilots of a confirmed shared cockpit and display diversions in Flights and FLT INFO.
-- Use the reachable Hoppie alias for a confirmed flight. Flag conflicts in Flight Watch and support one neutral callsign notice.
-- Include scheduled vAMSYS timetable departures in CONX and FLT INFO, including connections after midnight.
-- Expand time abbreviations in FLT INFO, identify observed runway times and show the forecast source.
-- Calculate landing times for supported ICAO types above 50 kt. Use ELDT for cockpit ETA and EIBT for onward connections.
-- Review projected delays and tight connections together in Flight Watch.
-- Request possible onward departures with CONX and review short transfer times in FLT INFO.
-- Filter the Flights overview by scheduled, airborne or tight connections and jump to open delay reports.
-- Track DLY reports in ACARS with the Open delays filter, ownership, handover and resolution. Acknowledge receipt by default when the aircraft is reachable. Saved opt-outs remain in effect.
-- Send `STAND` on VATSIM to request the current UKCP arrival stand. OPS admins can toggle the command in Pilot requests.
-- Show the UKCP stand and assignment source in FLT INFO and include the source in STAND replies when available.
-- Optionally notify crews of first assignments, changes and withdrawals after automatic Arrival Info.
+- Filter the Flights dashboard by scheduled flights, airborne flights or tight connections. Flight Watch highlights tight connections and projected delays over 15 minutes.
+- Track `DLY` reports in a shared ACARS queue. Dispatchers can take ownership, hand reports over and mark them resolved. Automatic acknowledgements are enabled by default and respect existing opt-outs.
+- Request onward flights with `CONX` or review them in FLT INFO. OPS checks bookings and the vAMSYS timetable for the three hours after estimated gate arrival, including departures after midnight. Set `CONX_MIN_TRANSFER_MIN` to flag short transfers (default 45 minutes).
+- Request an assigned stand with `STAND` at supported VATSIM airports. FLT INFO and replies show the UKCP assignment source when available. Operators can enable notifications for assignments, changes and withdrawals after Arrival Info.
+- View origin and destination METARs in FLT INFO while the rest of the briefing remains available. If a refresh fails, OPS marks the cached report and keeps it for up to 30 minutes.
+- See both pilots of a confirmed shared cockpit and the original and diverted destinations in Flights and FLT INFO. OPS recalculates arrival advice and connections once a diversion is confirmed.
+- Open FLT INFO from matched ACARS messages. Conversations follow the confirmed flight through callsign changes and stay separate when another flight reuses the callsign.
+- Review estimated and observed runway times, gate times and the forecast source in FLT INFO. OPS uses departure delays and current vIFF targets before cruise, then groundspeed and aircraft-specific speed profiles when available.
+- **Upgrade:** Deploy the included `migrations/` directory. The next cron run backs up affected SQLite databases before applying upgrades in order. OPS keeps the three latest automatic backup sets. See [SQLite upgrades and recovery](docs/database-upgrades.md) for dry runs, manual backups and restoration.
 
 ### Changed
 
-- Refresh cached OPS stylesheets and scripts independently using their file modification times.
-- Use monospaced FLT INFO data and uniform flight filter borders. Focus the briefing title when opening and follow the selected flight through list refreshes.
-- Show a compact automatic route in the TELEX composer. Keep replies on their original network and stop delivery if the route changes.
-- Limit post-landing holds to 24 hours, delivery state to 48 hours, cron events to 30 days and message history to 365 days.
-- Apply individually confirmed vIFF times to forecasts for up to 15 minutes. Retire off-block targets at pushback and CTOT at takeoff. Expire inactive sessions after 30 minutes.
-- Show delays beside flight times, shorten the forecast basis, show the Connecting flights heading above the empty result and rename Filed route to Route.
-- Confirm exact parked matches within 10 metres on the selected ATC network. Recheck ambiguous and planless tracks. Allow late SayIntentions matches after two compatible observations.
-- Recheck arrival advice and connections after a confirmed change of destination. Keep completed legs linked while the original network session and flight plan remain.
-- Extend speed estimates to additional passenger, cargo, regional and historic aircraft. Accept B77F, MD1F and PA28 fleet codes.
-- Rename the automatic stand update setting to “Send stand updates after Arrival Info” and retain its saved value.
-- Estimate arrival from the departure delay until cruise stabilizes. Consider available vIFF TOBT, TSAT and CTOT before ATD and show the forecast basis in FLT INFO.
-- Add Show unread and Reset filters on mobile ACARS. Group compact mobile sort controls and support sorting flights by destination. Time is used only to order flights with the same status.
-- Display flight counts and filters in a responsive dashboard with highlighted alerts.
-- Expire pending automatic TELEX after landing and wait for fresh aircraft contact on the same Hoppie network.
-- Check UKCP for Arrival Info even when the destination has no arrival ATIS.
-- Hide scheduled bookings more than two hours after their off-block time. Grounded flights already matched to a live network remain visible as preflight or their reported phase.
-- Use standard button styling for FLT INFO radio and network links, with disabled offline network controls and a muted amber border for unknown network status.
-- Keep the regular FLT INFO layout for scheduled bookings, with an empty progress bar and a note in Flight data.
-- Left-align the Actions headings in Flights and ACARS and size the columns to fit their controls.
-- Label the Pending DEPINFO preview as a draft in its tooltip.
-- Show a dash for unsent drafts and sort conversations by actual send and receive times.
-- Acknowledge ACARS logon commands before other automatic TELEX to the same callsign on that Hoppie network.
-- Frame manual TELEX with COMPANY MSG FROM and scroll the entire composer without narrowing its 24-character text area.
-- Rebuild pending ARRINFO at delivery so it uses current runway and weather data.
-- Keep an open Arrived booking and its continuing network session together. Show when a booking is waiting for Pegasus tracking or completion.
-- Use IVAO controller ATIS for arrival and departure runway advice on the IVAO Hoppie route.
+- ARRINFO reports estimated landing time (ELDT) as cockpit ETA. OPS and connections use estimated gate arrival (EIBT). `ARRIVAL_ETA_BUFFER_MIN` sets the taxi-in allowance between them (default 8 minutes).
+- OPS checks parked aircraft within 10 metres on the selected ATC network. SayIntentions can match related aircraft variants and join a flight already under way. Provisional matches show a yellow question mark and split if later flight plans conflict.
+- Scheduled bookings use the regular FLT INFO layout and show when Pegasus tracking or completion is pending. Unmatched bookings disappear two hours after off-block time. Arrived bookings stay linked to their continuing network session.
+- Sort flights by destination and use compact sorting and unread filters on mobile. Active flights use time only to order flights within the same status. ACARS shows its last refresh in UTC.
+- ACARS identifies pending DEPINFO drafts, shows when pending or expired messages changed and orders conversations by actual send and receive times.
+- Manual TELEX uses the `COMPANY MSG FROM` header and selects the delivery route automatically. Replies stay on the incoming network. Delivery stops if the route changes.
+- OPS uses the reachable Hoppie callsign, flags conflicts in Flight Watch and can send a callsign reminder. Logon acknowledgements take priority over other automatic messages.
+- After landing, OPS expires pending automatic TELEX and waits for fresh contact on the same Hoppie network. Landing holds expire after 24 hours.
+- OPS refreshes runway and weather information before sending queued ARRINFO, checks UKCP even without arrival ATIS and uses IVAO controller ATIS for departure and arrival advice on IVAO.
+- OPS retires off-block targets at pushback and CTOT at takeoff. It uses confirmed vIFF times for up to 15 minutes and clears inactive sessions after 30 minutes.
+- OPS retains delivery state for up to 48 hours, cron events for 30 days and message history for up to 365 days.
 
 ### Removed
 
-- Remove the generic ATC reminder from SLOTINFO.
+- Removed the generic ATC reminder from SLOTINFO.
 
 ### Fixed
 
-- Use the same current flight data in Flights, FLT INFO and the public feed. Check pilot requests against the selected Hoppie address on the receiving network and reject ambiguous matches.
-
-- Show connected VATSIM and IVAO flights without a flight plan as online with a yellow question mark in both Flights and FLT INFO. Tap unlinked indicators on touchscreens to read their tooltips.
+- Flights, FLT INFO and the public feed use the same current flight data. Connected VATSIM and IVAO flights without a flight plan show a yellow question mark. Tap unlinked indicators to read their tooltips.
+- FLT INFO follows the selected flight through list refreshes. Offline network controls are disabled and uncertain network status is marked separately.
+- Pilot requests are checked against the selected Hoppie address on the receiving network. OPS rejects ambiguous matches.
 
 ## v1.0.1
 

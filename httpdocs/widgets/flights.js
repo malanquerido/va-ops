@@ -1,4 +1,4 @@
-// ACARS & OPS Flights Widget v1.1.0
+// ACARS & OPS Flights Widget v1.0.2
 (() => {
     'use strict';
 
