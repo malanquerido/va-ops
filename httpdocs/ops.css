@@ -689,3 +689,21 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .message-filter-actions .filter-icon { width: 2.75rem; height: 2.75rem; }
     .telex-setting-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+.flight-views { flex-direction: row; gap: .5rem; margin-bottom: 1rem; }
+.flight-views a {
+    flex: 1 1 8rem;
+    padding: .6rem .75rem;
+    border: 1px solid #39515c;
+    border-radius: .4rem;
+    text-decoration: none;
+    color: #d6e5ea;
+    white-space: nowrap;
+}
+.flight-views strong { margin-left: .4rem; font-variant-numeric: tabular-nums; }
+.flight-views a:hover, .flight-views a[aria-current] {
+    background: var(--status-success-background);
+    border-color: var(--status-success);
+    color: var(--status-success);
+}
+.tight-conx { color: var(--status-pending); white-space: nowrap; }

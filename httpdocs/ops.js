@@ -582,9 +582,13 @@ async function loadFlightListing(destination, mode, focus) {
 }
 
 activeFlightsPanel?.addEventListener('click', event => {
-    const link = event.target.closest('[data-flight-sort-link]');
+    const link = event.target.closest('[data-flight-sort-link], [data-flight-view]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (link.dataset.flightView) {
+        loadFlightListing(new URL(link.href), 'push', '[data-flight-view="' + CSS.escape(link.dataset.flightView) + '"]');
+        return;
+    }
     const region = link.closest('.flight-sort-mobile') ? '.flight-sort-mobile' : 'thead';
     loadFlightListing(new URL(link.href), 'replace', region + ' [data-flight-sort-link="' + CSS.escape(link.dataset.flightSortLink) + '"]');
 });

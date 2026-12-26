@@ -4,6 +4,8 @@
 
 ### New
 
+- Request possible onward departures with CONX and review short transfer times in FLT INFO.
+- Filter the Flights overview by scheduled, airborne or tight connections and jump to open delay reports.
 - Track DLY reports in ACARS with the Open delays filter, ownership, handover and resolution. Optionally acknowledge receipt when the aircraft is reachable.
 - Send `STAND` on VATSIM to request the current UKCP arrival stand. OPS admins can toggle the command in Pilot requests.
 - Show the UKCP stand and assignment source in FLT INFO and include the source in STAND replies when available.

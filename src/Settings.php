@@ -17,6 +17,7 @@ final class Settings
         'VATSIM' => 'Company flights on VATSIM',
         'IVAO' => 'Company flights on IVAO',
         'FRIENDS' => 'Company flights on all sources',
+        'CONX' => 'Possible onward flights',
         'ARRINFO' => 'Arrival information',
         'DEPINFO' => 'Departure information',
         'DLY' => 'Acknowledge delay reports',

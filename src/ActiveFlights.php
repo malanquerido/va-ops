@@ -173,6 +173,7 @@ final class ActiveFlights
         ?Ivao $ivao = null,
         bool $includeBookings = false,
         ?Ukcp $ukcp = null,
+        ?Connections $connections = null,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);
@@ -240,6 +241,8 @@ final class ActiveFlights
                     'altitude' => $progress['altitude'] ?? null,
                     'phase' => $phase,
                     'eobt' => FlightPhase::utcTime($progress['eobt'] ?? $flight['booking']['eobt'] ?? null),
+                    'eta_at' => FlightPhase::timestamp($progress['eta'] ?? null),
+                    'scheduled_off_blocks_at' => FlightPhase::timestamp($progress['eobt'] ?? $flight['booking']['eobt'] ?? $progress['std'] ?? null),
                     'eta' => FlightPhase::utcTime($progress['eta'] ?? null),
                     'ata' => $ata,
                     'estimated_eta' => FlightPhase::estimatedArrival($progress['distanceRemaining'] ?? null, $progress['groundSpeed'] ?? null, $now),
@@ -456,8 +459,8 @@ final class ActiveFlights
                 if (isset($flight[$source])) {
                     $key = ($flight[$source]['callsign'] ?? self::callsign($callsign)) . ($source === 'ivao' ? ':ivao' : '');
                     $rows[$key][$source] = $flight[$source];
-                    // A retained track is not evidence of a current stand assignment.
-                    unset($rows[$key][$source]['ukcp']);
+                    // Drop time-sensitive advice when retaining an older track.
+                    unset($rows[$key][$source]['ukcp'], $rows[$key][$source]['connections']);
                 }
             }
         }
@@ -535,8 +538,9 @@ final class ActiveFlights
             unset($details);
         }
         unset($flight);
-        $bookingRows = $includeBookings ? (new BookingBoard($this->cache, $vamsys))->publish(
-            $rows, $prefixes, $report, $now, FlightMatching::confirmedLandings($history, $tracks, $now)) : [];
+        $bookingBoard = $includeBookings ? new BookingBoard($this->cache, $vamsys) : null;
+        $bookingRows = $bookingBoard?->publish(
+            $rows, $prefixes, $report, $now, FlightMatching::confirmedLandings($history, $tracks, $now)) ?? [];
         $links = $sources['vamsys'] ? FlightMatching::scheduledLinks(
             $bookingRows, $tracks, $bookings, $previousLegs, $now) : [];
         [$arrivedLinks, $arrivedSessions] = FlightMatching::arrivedLinks(
@@ -554,6 +558,9 @@ final class ActiveFlights
         }
         $this->cache->store(self::MATCH_CACHE_KEY, ['matches' => $matches, 'history' => $history, 'scheduled_checks' => $scheduledChecks],
             FlightMatching::RECONNECT_SECONDS);
+        if ($bookingBoard !== null && $sources['vamsys']) {
+            $connections?->attach($rows, $bookingRows, $now, $bookingBoard->partial);
+        }
         ksort($rows, SORT_NATURAL);
         $this->cache->store(self::CACHE_KEY, [
             'updated' => $checked === [] ? $now : max($checked),

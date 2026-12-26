@@ -12,6 +12,7 @@ final class Requests
     private const CPDLC_LOGON_COOLDOWN = 900;
 
     private array $repliedCommands = [];
+    private ?array $board = null;
 
     public function __construct(
         private Hoppie $hoppie,
@@ -74,8 +75,9 @@ final class Requests
     }
 
     /** @param array<string, array> $batches Messages from each successfully polled station on this network. */
-    public function respond(array $batches): void
+    public function respond(array $batches, ?array $board = null): void
     {
+        $this->board = $board;
         $pending = [];
         foreach ($batches as $station => $messages) {
             foreach ($this->ops?->pendingAutomaticReplies($station, $this->hoppie->network()) ?? [] as $message) {
@@ -146,6 +148,7 @@ final class Requests
         }
         $this->repliedCommands[$from][$replyKey] = true;
         $reply = match ($command) {
+            'CONX' => [Connections::reply($station, $from, $network, $this->board)],
             'DLY' => [frameTelex($station, "DLY {$delay} MIN RECEIVED", 'SYSINFO')],
             'HELP' => $this->help($station),
             'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
@@ -155,7 +158,7 @@ final class Requests
             'METAR' => $this->weather($station, $airport),
             'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
         };
-        $this->sendReplies($station, $from, $reply, $unavailable, $logonReply, defer: $command !== 'DLY');
+        $this->sendReplies($station, $from, $reply, $unavailable, $logonReply, defer: !in_array($command, ['DLY', 'CONX'], true));
     }
 
     private function replyUnavailableReason(string $station, string $recipient): ?string
@@ -209,6 +212,7 @@ final class Requests
         $intro = $this->settings->telexText('HELP');
         $lines = $intro === '' ? [] : [$intro];
         $commands = [
+            'CONX' => 'CONX - ONWARD FLIGHTS',
             'ARRINFO' => 'ARRINFO - ARRIVAL INFO',
             'DEPINFO' => 'DEPINFO - DEPARTURE INFO',
             'DLY' => 'DLY 20 WX - DELAY MIN',
@@ -252,6 +256,7 @@ final class Requests
     private function flightFeedAvailable(string $command): bool
     {
         return match ($command) {
+            'CONX' => $this->board !== null,
             'DLY' => $this->ops !== null,
             'STAND' => $this->hoppie->network() === Hoppie::VATSIM && $this->vatsim->enabled() && $this->arrivals !== null,
             'VATSIM' => $this->vatsim->enabled(),

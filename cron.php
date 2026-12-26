@@ -157,7 +157,8 @@ runCli(static function (): int {
             $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
             $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report, $sayFlights,
                 SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
-                ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null);
+                ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
+                connections: $ops !== null ? new Connections($config) : null);
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
         }
@@ -172,7 +173,7 @@ runCli(static function (): int {
             if ($availableStations === []) {
                 continue;
             }
-            $requests->respond($batches);
+            $requests->respond($batches, $ops !== null ? $boardSnapshot : null);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
             $previousLegs = $boardSnapshot['previous_legs'][$source] ?? [];

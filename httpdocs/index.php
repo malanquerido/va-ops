@@ -367,7 +367,7 @@ function runOps(): never
     }
     if ($method === 'GET' && $action === 'active-flights') {
         $size = $settings->preferences($actor['id'])['page_size'];
-        respond(['activeFlights' => activeFlightsPanel($snapshotForOps(), $routes, $hoppie, $config, $showTelex, $size)]);
+        respond(['activeFlights' => activeFlightsPanel($snapshotForOps(), $routes, $hoppie, $config, $showTelex, $size, $log)]);
     }
     if ($action === 'settings') {
         fleetSettings($method, $settings, $operations(), $csrf, $access->redirectUri, $actor,
@@ -382,7 +382,7 @@ function runOps(): never
         $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie)];
         $flightsView = field($_GET, 'active_flights') === '1';
         if ($flightsView) {
-            $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size']);
+            $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log);
         }
         if (!$showTelex) {
             respond($data);

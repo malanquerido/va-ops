@@ -139,6 +139,20 @@ function renderFlightInfo(
     renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute, $showHoppie);
     renderFlightRadio($callsign, $vatsim['frequencies'] ?? [], isset($fresh['sayintentions']));
     echo '</div></div>';
+    if (isset($vamsys['connections'])) {
+        $conx = $vamsys['connections'];
+        echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
+            '<p class="muted">ETA ', gmdate('Hi', $conx['eta']), 'Z · Off-block times in UTC · Tight below ', (int) $conx['minimum'], ' min',
+            $conx['partial'] ? ' · Partial data' : '', '</p>';
+        if (!$conx['options']) {
+            echo '<p>No onward flights found within three hours.</p>';
+        }
+        foreach ($conx['options'] as $out) {
+            echo '<p>', gmdate('Hi', $out['at']), 'Z · ', escape($out['callsign']), ' → ', escape($out['to']), ' · ',
+                (int) $out['minutes'], ' min', $out['tight'] ? ' <strong class="tight-conx">Tight</strong>' : '', '</p>';
+        }
+        echo '</div>';
+    }
     $flightPlanText = ['Filed route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
     foreach ($flightPlanText as $heading => $value) {
         $text = is_string($value) ? trim($value) : '';

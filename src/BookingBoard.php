@@ -15,6 +15,7 @@ final class BookingBoard
         'landed' => true, 'session' => true, 'network' => true, 'flight_id' => true,
     ];
     private int $remainingReferences = 4;
+    public bool $partial = false;
 
     public function __construct(private Cache $cache, private Vamsys $vamsys)
     {
@@ -46,6 +47,7 @@ final class BookingBoard
         $rows = [];
         $current = [];
         $snapshot = $this->vamsys->currentBookings($now, $report);
+        $this->partial = $snapshot === null || $snapshot['checked'] <= $now - 120;
         foreach ($snapshot['bookings'] ?? [] as $booking) {
             $id = $booking['id'] ?? null;
             $callsign = is_string($booking['callsign'] ?? null) ? strtoupper($booking['callsign']) : '';
@@ -84,6 +86,9 @@ final class BookingBoard
                     'sta' => FlightPhase::utcTime($booking['arrival_time'] ?? null),
                     'network' => strtoupper((string) ($booking['network'] ?? '')), 'session' => (string) $id,
                 ];
+            }
+            if (empty($details['landed']) && !isset($details['departure'], $details['arrival'], $details['scheduled_off_blocks_at'])) {
+                $this->partial = true;
             }
             $details['phase'] = !empty($details['landed']) ? 'Arrived' : 'Scheduled';
             $rows[$callsign . ':booking-' . $id] = ['vamsys' => $details + [
