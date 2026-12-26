@@ -356,8 +356,6 @@ function initComposer(dialog) {
     const insert = form.querySelector('[data-insert]');
     const notice = dialog.querySelector('[data-action-notice]');
     const refreshHistory = initComposerHistory(dialog);
-    const bodyLimit = includesSayIntentions => Number(includesSayIntentions
-        ? form.dataset.sayintentionsLimit : form.dataset.hoppieLimit);
     const setBody = initTelexEditor(editor);
     dialog.querySelector('[data-close-dialog]').addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', event => {
@@ -376,7 +374,7 @@ function initComposer(dialog) {
     template.addEventListener('change', updateInsert);
     insert.addEventListener('click', () => {
         const inserted = setBody(template.selectedOptions[0].dataset.text);
-        beginActionFeedback(notice)(inserted ? '' : 'error', inserted ? '' : 'This template is too long for the selected networks.');
+        beginActionFeedback(notice)(inserted ? '' : 'error', inserted ? '' : 'This template is too long for the delivery route.');
         editor.focus();
     });
     form.addEventListener('reset', event => {
@@ -390,17 +388,10 @@ function initComposer(dialog) {
         if (form.getAttribute('aria-busy') === 'true') return;
         normalizeTelexField(editor);
         const body = new FormData(form);
-        const networks = body.getAll('networks[]');
-        const limit = bodyLimit(networks.includes('sayintentions'));
+        const limit = editor.maxLength;
         const message = wrapTelex(editor.value.replace(/^\n+|\n+$/g, ''));
-        let errorMessage = '';
-        if (networks.length === 0) {
-            errorMessage = 'Select at least one network.';
-        } else if (!message.trim() || message.length > limit || /[^\x20-\x7e\n]/.test(message)) {
-            errorMessage = `Enter between 1 and ${limit} characters in the message body using plain ASCII.`;
-        }
-        if (errorMessage) {
-            beginActionFeedback(notice)('error', errorMessage);
+        if (!message.trim() || message.length > limit || /[^\x20-\x7e\n]/.test(message)) {
+            beginActionFeedback(notice)('error', `Enter between 1 and ${limit} characters in the message body using plain ASCII.`);
             return;
         }
         body.set('message', message);
@@ -433,10 +424,6 @@ function initComposer(dialog) {
             sendButton?.removeAttribute('aria-busy');
             form.removeAttribute('aria-busy');
         }
-    });
-    form.addEventListener('change', () => {
-        const say = form.querySelector('[name="networks[]"][value="sayintentions"]:checked');
-        editor.maxLength = bodyLimit(Boolean(say));
     });
     dialog.showModal();
 }

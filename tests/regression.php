@@ -3147,7 +3147,19 @@ function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report
 function exerciseDualDispatch(OpsLog $log, array $target): void
 {
     $recipient = ['account' => 42, 'flight_id' => 2345];
-    $submission = $log->prepareDispatch($target, 'CONTACT DISPATCH', '123', str_repeat('d', 32), ['hoppie', 'sayintentions'], $recipient);
+    $options = [Hoppie::VATSIM => null, Hoppie::IVAO => 'Offline'];
+    $both = array_fill_keys(array_keys(Hoppie::LABELS), null);
+    $direct = array_diff_key($target, ['network' => true]);
+    $dual = composerRoutes($options, $direct, $recipient, false);
+    expect($dual === [Hoppie::VATSIM, 'sayintentions']
+        && composerRoutes($options, $direct, null, false) === [Hoppie::VATSIM]
+        && composerRoutes([], $direct, $recipient, false) === ['sayintentions']
+        && composerRoutes($both, $direct, null, false) === []
+        && composerRoutes($options, $direct, null, true) === []
+        && composerRoutes($both, ['network' => Hoppie::IVAO] + $direct, $recipient, true) === [Hoppie::IVAO]
+        && composerRoutes($options, ['network' => Hoppie::IVAO] + $direct, $recipient, false) === [],
+        'Automatic routes never mix Hoppie sessions or change the network of a reply.');
+    $submission = $log->prepareDispatch($direct, 'CONTACT DISPATCH', '123', str_repeat('d', 32), $dual, $recipient);
     $http = new FakeHttp([
         'Hoppie telex' => ['ok'], 'Hoppie ping' => ['ok {EXV EXV987}'], 'SayIntentions SAPI' => [['status' => 'OK']],
         'SayIntentions session' => [['flight_id' => 2345], ['flight_id' => 2346]],

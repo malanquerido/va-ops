@@ -217,7 +217,7 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
     let insertTemplate;
     let input;
     const editor = {
-        disabled: false, value, selectionStart: value.length, maxLength: 189, dataset: { framed: 'true' },
+        disabled: false, value, selectionStart: value.length, maxLength: networks.includes('sayintentions') ? 97 : 189, dataset: { framed: 'true' },
         addEventListener(event, listener) { input = listener; },
         closest: () => ({ addEventListener() {} }),
         setSelectionRange(start) { this.selectionStart = start; }, focus() {},
@@ -226,7 +226,7 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
     const alerts = [];
     const form = {
         action: { name: 'action', value: 'send' },
-        dataset: { hoppieLimit: '189', sayintentionsLimit: '97' },
+        dataset: {},
         elements: { message: editor, submission: { value: 'initial' } },
         getAttribute: name => attributes.get(name),
         setAttribute: (name, value) => attributes.set(name, value),
@@ -259,7 +259,6 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
         URL,
         FormData: class extends Map {
             constructor() { super(); }
-            getAll() { return networks; }
         },
         fetch,
     };
@@ -465,7 +464,7 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     assert.equal(focusRestored, false);
 });
 
-test('the composer enforces the available body length for the chosen network', async () => {
+test('the composer enforces the server-provided limit for automatic dual delivery', async () => {
     const view = composerHarness(() => assert.fail('The overlong draft must not be sent.'), {
         networks: ['hoppie', 'sayintentions'],
         value: 'A'.repeat(100),

@@ -24,6 +24,7 @@
 
 ### Changed
 
+- Show a compact automatic route in the TELEX composer. Keep replies on their original network and stop delivery if the route changes.
 - Limit post-landing holds to 24 hours, delivery state to 48 hours, cron events to 30 days and message history to 365 days.
 - Apply individually confirmed vIFF times to forecasts for up to 15 minutes. Retire off-block targets at pushback and CTOT at takeoff. Expire inactive sessions after 30 minutes.
 - Show delays beside flight times, shorten the forecast basis, show the Connecting flights heading above the empty result and rename Filed route to Route.

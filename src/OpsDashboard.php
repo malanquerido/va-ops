@@ -1096,6 +1096,22 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
     }
 }
 
+/** A reply stays on its incoming route. Never choose between two unrelated Hoppie sessions. */
+function composerRoutes(array $options, array $target, ?array $sayRecipient, bool $ambiguous): array
+{
+    $networks = array_keys($options, null, true);
+    if (isset($target['network'])) {
+        return array_values(array_intersect($networks, [$target['network']]));
+    }
+    if ($ambiguous || count($networks) > 1) {
+        return [];
+    }
+    if ($sayRecipient !== null) {
+        $networks[] = 'sayintentions';
+    }
+    return $networks;
+}
+
 function renderComposer(
     OpsLog $log,
     Settings $settings,
@@ -1103,25 +1119,24 @@ function renderComposer(
     array $stations,
     string $csrf,
     string $url,
-    array $flight,
-    array $hoppieOptions,
+    array $networks,
     int $pageSize,
     ?array $sayRecipient = null,
     ?string $historyNetwork = null,
-    ?string $disabledReason = null,
+    string $disabledReason = 'No reachable TELEX route.',
 ): void {
     $aircraft = $target['aircraft'];
-    $available = array_keys($hoppieOptions, null, true);
-    $hoppieReady = $available !== [];
-    $selected = $available[0] ?? null;
+    $via = array_map(static fn (string $network): string => Hoppie::LABELS[$network] ?? 'SayIntentions', $networks);
+    $usesSi = in_array('sayintentions', $networks, true);
     echo '<dialog class="ops-dialog composer" aria-labelledby="composer-title"',
         ' data-disabled-context="OPS is waiting for the TELEX network to respond." data-reply="', (int) field($_GET, 'reply'),
         '"><header><h2 id="composer-title">Send TELEX</h2>',
         '<button type="button" data-close-dialog>Close</button></header>';
     renderActionNotice();
-    echo '<form method="post" action="', escape($url), '" data-send-telex data-hoppie-limit="',
-        OpsLog::manualTelexBodyLimit(false, $target['station']), '" data-sayintentions-limit="',
-        OpsLog::manualTelexBodyLimit(true, $target['station']), '">',
+    echo '<form method="post" action="', escape($url), '" data-send-telex>',
+        '<input type="hidden" name="delivery_routes" value="', escape(implode(',', $networks)), '">',
+        '<input type="hidden" name="recipient" value="', escape($aircraft), '">',
+        $usesSi ? '<input type="hidden" name="say_flight" value="' . (int) $sayRecipient['flight_id'] . '">' : '',
         '<input type="hidden" name="action" value="send"><input type="hidden" name="csrf" value="', escape($csrf),
         '"><input type="hidden" name="submission" value="', bin2hex(random_bytes(16)), '">',
         '<div class="composer-layout"><label class="composer-from">From station<input value="',
@@ -1137,34 +1152,12 @@ function renderComposer(
         '<div class="composer-message"><label for="telex-message">Message</label><div class="telex-frame telex-text">',
         '<div class="telex-fixed">', escape(telexHeading($target['station'])), '</div>',
         '<textarea class="telex-editor" id="telex-message" name="message" data-framed="true" rows="1"',
-        ' cols="24" spellcheck="false" maxlength="', OpsLog::manualTelexBodyLimit($sayRecipient !== null, $target['station']),
+        ' cols="24" spellcheck="false" maxlength="', OpsLog::manualTelexBodyLimit($usesSi, $target['station']),
         '" required></textarea>',
-        '<div class="telex-fixed">END</div></div></div>',
-        '<fieldset class="composer-networks"><legend>Networks</legend>';
-    foreach (Hoppie::LABELS as $network => $label) {
-        $reason = $hoppieOptions[$network];
-        echo '<label class="checkbox-label"><input type="checkbox" name="networks[]" value="', escape($network),
-            '" aria-label="', escape($label), '"', $network === $selected ? ' checked' : '',
-            $reason === null ? '' : ' disabled data-disabled-reason="' . escape($reason) . '"',
-            '> ', escape($label), ' <span class="muted">', escape($reason ?? 'Online'), '</span></label>';
-    }
-    if (SayIntentions::OPS_TELEX_ENABLED && $sayRecipient !== null) {
-        echo '<input type="hidden" name="say_flight" value="', (int) $sayRecipient['flight_id'], '">',
-            '<label class="checkbox-label"><input type="checkbox" name="networks[]" value="sayintentions" checked>',
-            ' SayIntentions <span class="muted">Active flight</span></label>';
-    } else {
-        [$label, $reason] = match (true) {
-            !SayIntentions::OPS_TELEX_ENABLED => ['TELEX unavailable', 'Sending TELEX via SayIntentions is currently unavailable and may be added later.'],
-            isset($flight['sayintentions']) => ['Online · no verified dispatch access', 'This flight has no verified dispatch access.'],
-            default => ['No active flight in the latest tracker data', 'No active flight in the latest tracker data.'],
-        };
-        echo '<label class="checkbox-label"><input type="checkbox" disabled aria-label="SayIntentions" data-disabled-reason="', escape($reason),
-            '"> SayIntentions <span class="muted">', escape($label), '</span></label>';
-    }
-    echo '</fieldset></div>',
-        '<div class="button-row"><button class="telex-send" type="submit"', $hoppieReady || $sayRecipient !== null ? '' : ' disabled',
-        ' data-disabled-reason="', $hoppieReady || $sayRecipient !== null
-            ? 'OPS is waiting for the TELEX network to respond.' : escape($disabledReason ?? 'No TELEX network is available for this callsign.'),
+        '<div class="telex-fixed">END</div></div></div></div>',
+        '<p class="muted composer-route">', escape($via ? 'Via ' . implode(' · ', $via) : $disabledReason), '</p>',
+        '<div class="button-row"><button class="telex-send" type="submit"', $networks ? '' : ' disabled',
+        ' data-disabled-reason="', $networks ? 'OPS is waiting for the TELEX network to respond.' : escape($disabledReason),
         '">SEND</button><button type="reset">Reset</button></div>',
         '</form><h3>Recent messages</h3>';
     $historyUrl = $url . '&action=composer-history';

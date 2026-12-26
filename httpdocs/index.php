@@ -491,28 +491,27 @@ function runOps(): never
         respond(['history' => composerHistory($log, $historyAircraft, $stations, $conversationUrl . '&action=composer-history',
             $preferences['page_size'], $page, $through === false ? null : $through, $only)]);
     }
+    $options = $target === null ? [] : hoppieOptions($hoppie, $target['station'], $target['aircraft'], $only);
+    $networks = $target === null ? [] : composerRoutes($options, $target, $sayRecipient, $ambiguous && $only === null);
+    $unavailable = match (true) {
+        ($ambiguous && $only === null) || count(array_keys($options, null, true)) > 1 => 'Multiple flights. Select a flight or reply to a message.',
+        $hoppie === [] => 'Hoppie is not configured.',
+        default => 'No reachable TELEX route.',
+    };
     if ($method === 'POST') {
         if ($target === null || field($_POST, 'action') !== 'send') {
             page(403, 'Reply to a manual message or open a conversation with a listed online pilot.');
         }
-        if ($hoppie === []) {
-            page(422, Hoppie::MISSING_LOGON);
+        if (!$networks) {
+            page(409, $unavailable);
         }
-        if ($ambiguous && $only === null) {
-            page(409, 'This callsign matches multiple flights. Select a flight or reply to a received TELEX.');
+        // The form only confirms the preview. Resolve recipients and routes again on the server.
+        if (field($_POST, 'delivery_routes') !== implode(',', $networks)
+            || field($_POST, 'recipient') !== $target['aircraft']
+            || (in_array('sayintentions', $networks, true) && (string) $sayRecipient['flight_id'] !== field($_POST, 'say_flight'))) {
+            page(409, 'Delivery route changed. Reopen the TELEX dialog before sending.');
         }
         $allowedHoppie = array_keys(Hoppie::forRoute($hoppie, $only));
-        $networks = $_POST['networks'] ?? [];
-        if (!is_array($networks) || $networks !== array_filter($networks, 'is_string')) {
-            page(422, 'Select an available network.');
-        }
-        if (!SayIntentions::OPS_TELEX_ENABLED && in_array('sayintentions', $networks, true)) {
-            page(422, 'SayIntentions TELEX is currently unavailable in OPS.');
-        }
-        if (in_array('sayintentions', $networks, true)
-            && ($sayRecipient === null || (string) $sayRecipient['flight_id'] !== field($_POST, 'say_flight'))) {
-            page(409, 'The SayIntentions flight has changed or is no longer available. Reopen the TELEX dialog and try again.');
-        }
         try {
             $submission = $log->prepareDispatch($target, field($_POST, 'message'), $actor['id'], field($_POST, 'submission'), $networks,
                 $sayRecipient, dispatcherName: $dispatcherName, hoppieNetworks: $allowedHoppie);
@@ -534,13 +533,9 @@ function runOps(): never
     }
     $composer = '';
     if ($target !== null) {
-        $options = hoppieOptions($hoppie, $target['station'], $target['aircraft'], $only);
-        if ($ambiguous && $only === null) {
-            $options = array_fill_keys(array_keys($options), 'This callsign matches multiple flights.');
-        }
         ob_start();
-        renderComposer($log, $settings, $target, $stations, $csrf, $conversationUrl, $flight, $options,
-            $preferences['page_size'], $sayRecipient, $only, $hoppie === [] ? Hoppie::MISSING_LOGON : null);
+        renderComposer($log, $settings, $target, $stations, $csrf, $conversationUrl, $networks,
+            $preferences['page_size'], $sayRecipient, $only, $unavailable);
         $composer = ob_get_clean();
     }
     if ($action === 'composer') {

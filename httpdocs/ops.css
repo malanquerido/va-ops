@@ -458,7 +458,7 @@ a.flight-connection.button { text-decoration: none; }
 .composer-layout {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
-    grid-template-areas: "from to" "message template" "message networks";
+    grid-template-areas: "from to" "message template" "message .";
     grid-template-rows: auto auto 1fr;
     align-items: start;
     gap: .6rem 1rem;
@@ -466,8 +466,7 @@ a.flight-connection.button { text-decoration: none; }
 .composer-from { grid-area: from; min-width: 0; contain: inline-size; }
 .composer-to { grid-area: to; min-width: 0; }
 .composer-message { grid-area: message; }
-.composer-networks { grid-area: networks; min-width: 0; margin: 0; padding: 0; border: 0; }
-.composer-networks legend { padding: 0; font-weight: 600; }
+.composer-route { font-size: .9rem; line-height: 1.4; }
 .form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
 .form-pair > label { min-width: 0; }
 .template-insert { grid-area: template; }
@@ -600,7 +599,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 @media (max-width: 36rem) {
     .composer-layout {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-template-areas: "from to" "template template" "message message" "networks networks";
+        grid-template-areas: "from to" "template template" "message message";
         grid-template-rows: auto;
         column-gap: .65rem;
     }
