@@ -134,7 +134,7 @@ function conversationTarget(OpsLog $log, array $routes, ?array $flights, int $me
     if ($target === null && ($messageId > 0 || (!isset($flights['flights'][$aircraft]) && !($callsign === $aircraft && isset($online[$callsign]))))) {
         return null;
     }
-    $aircraft = $target['aircraft'] ?? $callsign;
+    $aircraft = $target['aircraft'] ?? $flights['flights'][$aircraft]['vamsys']['hoppie_callsign'] ?? $callsign;
     $station = Config::stationForCallsign($aircraft, $routes);
     return $station === null ? null : ['station' => $station, 'aircraft' => $aircraft] + array_intersect_key($target ?? [], ['network' => true]);
 }
@@ -555,6 +555,11 @@ function activeFlightsPanel(
     $snapshot = ActiveFlights::forFlightList($snapshot);
     $flights = $snapshot['flights'] ?? [];
     $listedCallsigns = array_fill_keys(array_map(ActiveFlights::callsign(...), array_keys($flights)), true);
+    foreach ($flights as $row) {
+        if (isset($row['vamsys']['hoppie_callsign'])) {
+            $listedCallsigns[$row['vamsys']['hoppie_callsign']] = true;
+        }
+    }
     foreach (hoppieOnline($hoppie) as $callsign => $station) {
         if (!isset($listedCallsigns[$callsign], $snapshot['hidden_planless_callsigns'][$callsign])
             && !isset($listedCallsigns[$callsign]) && !isset($snapshot['hidden_planless_callsigns'][$callsign])
@@ -607,7 +612,7 @@ function renderActiveFlights(
             'scheduled' => !empty($snapshot['sources']['vamsys']) && $row['actual'] === 'Scheduled',
             'airborne' => in_array($row['timing']['label'] ?? '', ['ETA', 'ELDT'], true),
             'tight' => !empty($row['firstConnection']['tight']),
-            'watch' => $row['delay'] !== null || !empty($row['firstConnection']['tight']),
+            'watch' => $row['delay'] !== null || !empty($row['flight']['vamsys']['callsign_conflict']) || !empty($row['firstConnection']['tight']),
         ];
         foreach (array_keys(array_filter($matches)) as $key) {
             $counts[$key]++;
@@ -667,11 +672,12 @@ function renderActiveFlights(
             'timing' => $timing] = $row;
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
         $aircraft = activeFlightAircraft($flight) ?? '—';
-        $station = Config::stationForCallsign((string) $callsign, $routes);
+        $recipient = $flight['vamsys']['hoppie_callsign'] ?? $callsign;
+        $station = Config::stationForCallsign($recipient, $routes);
         $only = ActiveFlights::hoppieRoute($flight);
         $blockedReason = flightTelexBlockedReason($flight);
         $presence = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
-            ? null : hoppiePresence($hoppie, $station, $callsign, $only);
+            ? null : hoppiePresence($hoppie, $station, $recipient, $only);
         $bookedCallsign = $flight['vamsys']['callsign'] ?? $callsign;
         echo '<tr><th scope="row">';
         if ($bookedCallsign !== $callsign) {
@@ -680,13 +686,18 @@ function renderActiveFlights(
         } else {
             echo escape($callsign);
         }
+        if (isset($flight['vamsys']['crew'])) {
+            echo ' <span title="Shared cockpit" aria-label="Shared cockpit">👥</span>';
+        }
         echo '</th><td data-label="Pilot">';
-        if ($profile !== null) {
+        if (isset($flight['vamsys']['crew'])) {
+            echo crewLinks($flight['vamsys']);
+        } elseif ($profile !== null) {
             echo '<a target="_blank" rel="noopener noreferrer" href="', escape($profile), '">', escape($pilot), '</a>';
         } else {
             echo escape($pilot);
         }
-        echo '</td><td data-label="Origin">', escape($dep ?? '—'), '</td><td data-label="Dest.">', escape($arr ?? '—'),
+        echo '</td><td data-label="Origin">', escape($dep ?? '—'), '</td><td data-label="Dest."><span>', flightDestination($flight['vamsys'] ?? [], $arr ?? '—'), '</span>',
             '</td><td data-label="A/C">', escape($aircraft), '</td>';
         echo '<td data-label="Time">', $timing === null || $timing['value'] === '—' ? '—'
             : '<span class="message-token" title="' . escape($timing['description']) . '"><small class="muted">'
@@ -702,6 +713,9 @@ function renderActiveFlights(
             echo '<small class="muted" title="Estimated from ', $phaseSource, ' telemetry">EST</small> ';
         }
         echo escape($actual ?? $estimated ?? '—');
+        if (!empty($flight['vamsys']['callsign_conflict'])) {
+            echo ' <small class="watch-delay">Check C/S</small>';
+        }
         if (!empty($row['firstConnection']['tight'])) {
             echo ' <small class="tight-conx">CONX ', (int) $row['firstConnection']['minutes'], ' min</small>';
         }
@@ -717,7 +731,7 @@ function renderActiveFlights(
             echo '</div></td></tr>';
             continue;
         }
-        $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $callsign, $only);
+        $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $recipient, $only);
         if ($blockedReason === null && $hoppie !== [] && (!$ambiguous || $only !== null) && $station !== null
             && (in_array(null, $options, true) || canOpenFlightTelex($config, $flight, $snapshot['sources'], null))) {
             composerLink(['aircraft' => $flightKey], 'TELEX');

@@ -32,6 +32,9 @@ final class BookingBoard
                 continue;
             }
             $live[$id] = true;
+            if (isset($details['crew']['session'])) {
+                $live[$details['crew']['session']] = true;
+            }
             if (empty($details['landed']) && !empty($observations[$id]['flight']['landed'])) {
                 continue;
             }
@@ -95,7 +98,6 @@ final class BookingBoard
                 'booking_only' => true, 'no_live_telex' => $details['phase'] === 'Scheduled',
             ]];
         }
-        // A completed booking can be dropped as soon as the bookings feed has caught up.
         $cutoff = $snapshot['checked'] ?? $now - 86400;
         $observations = array_filter($observations, static fn (array $observation, int|string $id): bool =>
             isset($current[$id]) || isset($live[$id]) || $observation['seen'] >= $cutoff, ARRAY_FILTER_USE_BOTH);

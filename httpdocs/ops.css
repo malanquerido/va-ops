@@ -393,6 +393,8 @@ select option { font-weight: 400; }
     border-radius: .45rem;
     background: #10191e;
 }
+.diversion { color: var(--status-pending); }
+.crew-links { line-height: 1.55; overflow-wrap: anywhere; }
 .flight-info-destination { text-align: end; }
 .flight-info-route small { display: block; color: #a9cbce; }
 .flight-info-route strong { font: 600 1.65rem/1.2 ui-monospace, Consolas, monospace; }

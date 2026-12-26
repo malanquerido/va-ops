@@ -1,0 +1,49 @@
+# Flight identity in OPS
+
+A booking ID identifies a leg. A network session identifies a connection. A Hoppie callsign identifies a recipient on one network. A display link alone grants no permission to send.
+
+## Initial association
+
+1. Keep VATSIM and IVAO separate. Prefer the booking's selected network.
+2. Lead with the confirmed ATC callsign. Use the booked alias only when it alone is reachable and unclaimed.
+3. Pair two live parked bookings after two observations within 10 m with identical route, type and nonempty registration. Keep scheduled bookings separate.
+4. Allow a different callsign or a different type, never both.
+5. Require the same origin and destination before departure. Once airborne, follow confirmed ATC changes. Treat ZZZZ as unknown.
+6. A stationary planless namesake within 10 m is provisional.
+7. A valid plan may finish that association during taxi.
+8. The same applies in flight with continuity of pilot and session.
+
+## Continuity
+
+9. A known pilot can reconnect to the same leg without another position check.
+10. Follow that pilot across callsign changes. Protect the old alias against reuse.
+11. A different pilot ID requires a confirmed shared crew, same callsign, route and type within 10 NM.
+12. Recheck a changed SI flight ID twice at least 60 seconds apart.
+13. A planless reconnect remains provisional.
+14. Expire confirmation after 24 hours without contact or at the end of the leg.
+15. Switching ATC networks requires 120 seconds of verified absence and two observations of the matching flight within 10 NM. An outage proves nothing.
+16. Start each new booking afresh. After landing wait for renewed inbound contact.
+17. Apply SI checks to standalone ATC flights too.
+18. Leave ambiguous candidates separate.
+19. Allow a unique pair moving together after an ambiguous parked observation. A return to the stand allows another parked check.
+20. Show both pilots without guessing CM1 or CM2.
+
+## SI and destination changes
+
+21. SI may join during taxi or in flight within 10 NM after two fresh observations at least 60 seconds apart. Require matching route, type, callsign and compatible registrations.
+22. Accept an uncontested booked or confirmed ATC alias.
+23. Accept the original or confirmed diversion destination.
+24. Keep the last confirmed diversion during ZZZZ and suspend destination messages.
+25. Returning to the original restores schedule comparisons.
+26. Change arrival advice and stand context on confirmation. No separate diversion message.
+27. Show the first change immediately. Require a second fresh observation before dispatch.
+28. Compare against the last arrival sent, including returns to the original.
+
+## Delivery and turnaround
+
+29. When only a conflicting old alias is online for two minutes, suppress normal delivery and allow one neutral SYSINFO subject to contact and settings.
+30. Prefer ATC when both aliases are online.
+31. Keep Arrived while the same network session and plan remain.
+32. Show a new Preflight separately until the plan changes.
+33. Release the old leg on a new plan, including without a new booking.
+34. One unambiguous exact parked match suffices at 0 kt within 10 lateral metres. Require two observations for an alias or type discrepancy.

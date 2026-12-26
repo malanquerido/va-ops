@@ -82,13 +82,24 @@ final class ViffUpdates
             if ($speed > self::MAX_TAXI_SPEED) {
                 continue;
             }
+            $liveCallsign = $callsign;
+            $callsign = $matched['recipient'] ?? $callsign;
+            $station = Config::stationForCallsign($callsign, $this->routes);
+            if (!in_array($station, $availableStations, true) || $this->hoppie->awaitingContact($callsign)) {
+                continue;
+            }
             try {
                 if (!$this->airports->onGround($airport, $pilot['latitude'] ?? null, $pilot['longitude'] ?? null, $pilot['altitude'] ?? null)) {
                     continue;
                 }
+                $pending = $this->ops?->deferredAutomatic($key);
+                if (($pending['status'] ?? null) === 'pending' && $pending['aircraft'] !== $callsign && !empty($matched['ready'])) {
+                    $this->ops->retargetPending($pending['id'], $station, $callsign, $pending['body']);
+                    $pending['station'] = $station;
+                    $pending['aircraft'] = $callsign;
+                }
                 $unavailable = $matched === null ? null : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign,
                     $booking['booking']['callsign'], $matched['ready'], $this->report);
-                $pending = $this->ops?->deferredAutomatic($key);
                 if (($pending['status'] ?? null) === 'pending') {
                     if ($unavailable !== null) {
                         $this->ops->setStatus($pending['id'], 'pending', $unavailable);
@@ -100,7 +111,7 @@ final class ViffUpdates
                 if ($matched === null && $this->hoppie->unavailableReason($station, $callsign) !== null) {
                     continue;
                 }
-                $observed = $this->viff->departure($callsign, $airport, $pilot);
+                $observed = $this->viff->departure($liveCallsign, $airport, $pilot);
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
                 break;

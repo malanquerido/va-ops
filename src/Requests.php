@@ -147,14 +147,25 @@ final class Requests
             return;
         }
         $this->repliedCommands[$from][$replyKey] = true;
+        $live = $from;
+        if (in_array($command, ['ARRINFO', 'DEPINFO', 'STAND'], true)) {
+            foreach ($this->board['flights'] ?? [] as $key => $row) {
+                $leg = $row['vamsys'] ?? [];
+                if (($leg['hoppie_callsign'] ?? ActiveFlights::callsign($key)) === $from
+                    && ActiveFlights::hoppieRoute($row) === $network && empty($leg['no_live_telex'])) {
+                    $live = ActiveFlights::callsign($key);
+                    break;
+                }
+            }
+        }
         $reply = match ($command) {
             'CONX' => [Connections::reply($station, $from, $network, $this->board)],
             'DLY' => [frameTelex($station, "DLY {$delay} MIN RECEIVED", 'SYSINFO')],
             'HELP' => $this->help($station),
             'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
             'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
-            'STAND' => [$this->standInfo($station, $from)],
-            'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $from)],
+            'STAND' => [$this->standInfo($station, $live)],
+            'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $live)],
             'METAR' => $this->weather($station, $airport),
             'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
         };
@@ -327,6 +338,23 @@ final class Requests
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
             }
+        }
+        $source = $this->hoppie->network() === Hoppie::IVAO ? 'ivao' : 'vatsim';
+        foreach ([$callsign, $callsign . ':' . $source] as $key) {
+            $row = $this->board['flights'][$key] ?? [];
+            $leg = $row['vamsys'] ?? [];
+            if (!isset($row[$source], $leg['session']) || !empty($leg['no_live_telex'])) {
+                continue;
+            }
+            if ($command === 'ARRINFO' && !empty($leg['diversion_pending'])) {
+                return frameTelex($station, 'DESTINATION PENDING', 'ARRINFO');
+            }
+            $data['arrival'] = $leg['arrival'] ?? $data['arrival'] ?? null;
+            $data['booking']['bookingId'] = $leg['session'];
+            if (isset($leg['original_arrival'])) {
+                unset($data['booking']['progress']['sta'], $data['booking']['progress']['eta']);
+            }
+            break;
         }
         $airport = $data[$command === 'ARRINFO' ? 'arrival' : 'departure'] ?? null;
         if ($airport === null || ($command === 'DEPINFO' && !isset($data['arrival']))) {

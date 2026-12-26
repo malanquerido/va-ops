@@ -49,6 +49,7 @@ final class OpsWorker
         $network = $this->hoppie->network();
         $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
         $landings = [];
+        $active = array_fill_keys(array_column(array_column($flights, $source), 'callsign'), true);
         foreach ($flights as $key => $flight) {
             $live = $flight[$source] ?? [];
             $booking = $flight['vamsys'] ?? [];
@@ -65,6 +66,11 @@ final class OpsWorker
             }
             if ($landed) {
                 $landings[$callsign]['booking'] = (string) $booking['session'];
+                foreach ([$booking['callsign'] ?? '', $booking['former_callsign'] ?? ''] as $alias) {
+                    if ($alias !== '' && !isset($active[$alias])) {
+                        $landings[$alias]['booking'] = (string) $booking['session'];
+                    }
+                }
             }
             if (!empty($live['session'])) {
                 $landings[$callsign]['track'] = $live['session'] . ':' . ($live['arrival'] ?? '');
@@ -80,6 +86,88 @@ final class OpsWorker
             }
         }
         $this->hoppie->useContacts($this->log, $this->log->updateContacts($network, $landings, array_keys($contacts)));
+    }
+
+    /** Resolve once per worker run, using the same batch presence data as OPS. */
+    public function recipients(array $matches, array $rows, Cache $cache, Settings $settings, int $now): array
+    {
+        $network = $this->hoppie->network();
+        $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
+        $owners = $legs = $display = [];
+        foreach ($rows as $row) {
+            $leg = $row['vamsys'] ?? [];
+            $id = $leg['session'] ?? '';
+            if ($id !== '') {
+                $legs[$id] = $leg;
+                if (($leg['network'] ?? '') === strtoupper($source)) {
+                    $owners[$leg['callsign']][$id] = true;
+                }
+            }
+            if (isset($row[$source])) {
+                $owners[$row[$source]['callsign']][$id] = true;
+            }
+        }
+        foreach ($matches as $id => $match) {
+            if (!$match['ready']) {
+                continue;
+            }
+            $live = ActiveFlights::callsign($match['key']);
+            $old = $match['former'] ?? $match['booked'];
+            if ($live === $old || !empty($legs[$id]['crew'])) {
+                continue;
+            }
+            $station = Config::stationForCallsign($live, $this->routes);
+            $previous = Config::stationForCallsign($old, $this->routes);
+            if (!$station || !$previous) {
+                $matches[$id]['ready'] = false;
+                continue;
+            }
+            $liveStatus = $this->hoppie->cachedPresence($station, $live, 60);
+            $oldStatus = $this->hoppie->cachedPresence($previous, $old, 60);
+            $key = "callsign-conflict:$source:$id:$old:$live";
+            if ($liveStatus === 'online') {
+                $cache->expire($key);
+                continue;
+            }
+            if ($liveStatus !== 'offline' || $oldStatus !== 'online') {
+                $matches[$id]['ready'] = false;
+                $cache->expire($key);
+                continue;
+            }
+            if (empty(array_diff_key($owners[$old] ?? [], [$id => true]))) {
+                $matches[$id]['recipient'] = $old;
+                $display[$id] = ['live' => $live, 'hoppie_callsign' => $old];
+                $cache->expire($key);
+                continue;
+            }
+            $matches[$id]['ready'] = false;
+            $display[$id] = ['live' => $live, 'callsign_conflict' => true, 'no_live_telex' => true];
+            $state = $cache->cached($key);
+            if (!$state || $now - $state['seen'] > 150) {
+                $state = ['first' => $now];
+            }
+            $state['seen'] = $now;
+            $cache->store($key, $state, 300);
+            $policy = $settings->aircraftPolicy();
+            $options = $policy['aircraft'][$legs[$id]['registration'] ?? ''] ?? [];
+            if (empty($match['former']) || $now - $state['first'] < 120 || !$policy['active']
+                || !$settings->telexEnabled('callsign_notice') || ($policy['enabled'] && empty($options['selected']))
+                || !empty($legs[$id]['landed']) || $this->hoppie->awaitingContact($old) || $this->hoppie->awaitingContact($live)
+                || !$cache->claim($key . ':notified', FlightMatching::RECONNECT_SECONDS)) {
+                continue;
+            }
+            $text = frameTelex($previous, "POSSIBLE CALLSIGN\nMISMATCH DETECTED\n\nPLEASE VERIFY YOUR\nACARS CALLSIGN MATCHES\nYOUR ATC CALLSIGN\n\nIF CORRECT DISREGARD", 'SYSINFO');
+            try {
+                $sent = $this->hoppie->send($previous, $old, $text, automatic: true);
+                $this->log->record($previous, $old, 'automatic_out', $text, $sent ? 'sent' : 'rejected',
+                    network: $network, error: $this->hoppie->rejection());
+            } catch (ApiFailure $error) {
+                $this->log->record($previous, $old, 'automatic_out', $text, 'unknown', network: $network, error: $error->getMessage());
+                ($this->report)($error->getMessage(), $error);
+            }
+        }
+        $cache->store('ops-recipients:' . $source, $display, 100);
+        return $matches;
     }
 
     public function refreshOnline(array $availableStations, array $activeCallsigns): void

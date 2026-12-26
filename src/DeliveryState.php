@@ -31,37 +31,50 @@ final class DeliveryState
         $this->db->exec('CREATE INDEX IF NOT EXISTS viff_timings_updated_at ON viff_timings (updated_at)');
     }
 
-    public function arrivalStatus(string $id): ?string
+    public function arrivalStatus(string $id, ?string $destination = null): ?string
     {
         $query = $this->db->prepare('SELECT status FROM arrivals WHERE booking_id = :id');
         $query->bindValue(':id', $id, SQLITE3_TEXT);
         $row = $query->execute()->fetchArray(SQLITE3_ASSOC);
-        return $row === false ? null : $row['status'];
+        if (!$row) {
+            return null;
+        }
+        [$status, $airport] = explode(':', $row['status'] . ':', 3);
+        return $status === 'sent' && $destination && $airport && $airport !== $destination ? null : $status;
     }
 
-    public function reserveArrival(string $id): bool
+    // Preserve the last successful destination during a diversion retry. A pending
+    // reservation with unknown transport outcome always blocks another send.
+    public function reserveArrival(string $id, ?string $destination = null): bool
     {
         $query = $this->db->prepare(
-            "INSERT OR IGNORE INTO arrivals VALUES (:id, 'pending', CURRENT_TIMESTAMP)"
+            "INSERT INTO arrivals VALUES (:id, 'pending', CURRENT_TIMESTAMP)
+             ON CONFLICT(booking_id) DO UPDATE SET status = 'pending:' || status, updated_at = CURRENT_TIMESTAMP
+             WHERE status LIKE 'sent:%' AND status != 'sent:' || :destination"
         );
         $query->bindValue(':id', $id, SQLITE3_TEXT);
+        $query->bindValue(':destination', $destination, $destination === null ? SQLITE3_NULL : SQLITE3_TEXT);
         $query->execute();
         return $this->db->changes() === 1;
     }
 
-    public function finishArrival(string $id, bool $sent): void
+    public function finishArrival(string $id, bool $sent, ?string $destination = null): void
     {
-        $sql = $sent
-            ? "UPDATE arrivals SET status = 'sent', updated_at = CURRENT_TIMESTAMP"
-            : 'DELETE FROM arrivals';
-        $query = $this->db->prepare($sql . " WHERE booking_id = :id AND status = 'pending'");
+        $query = $this->db->prepare("UPDATE arrivals SET status = COALESCE(:sent, substr(status, 9)), updated_at = CURRENT_TIMESTAMP
+            WHERE booking_id = :id AND (status LIKE 'pending:%' OR (status = 'pending' AND :sent IS NOT NULL))");
         $query->bindValue(':id', $id, SQLITE3_TEXT);
+        $query->bindValue(':sent', $sent ? 'sent' . ($destination ? ':' . $destination : '') : null, $sent ? SQLITE3_TEXT : SQLITE3_NULL);
         $query->execute();
+        if (!$sent) {
+            $query = $this->db->prepare("DELETE FROM arrivals WHERE booking_id = :id AND status = 'pending'");
+            $query->bindValue(':id', $id, SQLITE3_TEXT);
+            $query->execute();
+        }
     }
 
     public function pendingArrivals(): array
     {
-        $result = $this->db->query("SELECT booking_id, updated_at FROM arrivals WHERE status = 'pending'");
+        $result = $this->db->query("SELECT booking_id, updated_at FROM arrivals WHERE status LIKE 'pending%'");
         $rows = [];
         while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
             $rows[] = $row;

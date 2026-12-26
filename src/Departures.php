@@ -192,13 +192,24 @@ final class Departures
             $viffSession = isset($candidate['vatsim_pilot'])
                 ? FlightMatching::legSession(Viff::flightSession($candidate['vatsim_pilot']), $newBooking) : null;
             $clearance = [];
-            $buildForSend = function () use ($station, $callsign, $airport, $candidate, $booking, $singleLine, $viffSession, &$clearance): string {
-                $clearance = $viffSession === null ? [] : $this->viffClearance($callsign, $airport, $candidate['vatsim_pilot']);
-                return $this->message($station, $callsign, $airport, $candidate, $booking, $singleLine, $clearance);
+            $liveCallsign = $callsign;
+            $callsign = $matched['recipient'] ?? $callsign;
+            $station = Config::stationForCallsign($callsign, $this->routes);
+            if (!in_array($station, $availableStations, true) || $this->hoppie->awaitingContact($callsign)) {
+                continue;
+            }
+            $buildForSend = function () use ($station, $liveCallsign, $airport, $candidate, $booking, $singleLine, $viffSession, &$clearance): string {
+                $clearance = $viffSession === null ? [] : $this->viffClearance($liveCallsign, $airport, $candidate['vatsim_pilot']);
+                return $this->message($station, $liveCallsign, $airport, $candidate, $booking, $singleLine, $clearance);
             };
             try {
                 if (!$this->airports->onGround($airport, ...$candidate['position'])) {
                     continue;
+                }
+                if (($pending['status'] ?? null) === 'pending' && $pending['aircraft'] !== $callsign && !empty($matched['ready'])) {
+                    $this->ops->retargetPending($pending['id'], $station, $callsign, $pending['body']);
+                    $pending['station'] = $station;
+                    $pending['aircraft'] = $callsign;
                 }
                 $unavailable = $matched === null ? null : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign,
                     $booking['booking']['callsign'], $matched['ready'], $this->report);
@@ -216,7 +227,7 @@ final class Departures
                         }
                         if (in_array($status, ['sent', 'unknown'], true)) {
                             $this->rememberViffClearance($viffSession, $clearance, $now);
-                            $notified[$callsign] = true;
+                            $notified[$liveCallsign] = true;
                         }
                     }
                     continue;
@@ -239,7 +250,7 @@ final class Departures
                 $sent = $this->hoppie->send($station, $callsign, $text, automatic: true);
             } catch (ApiFailure $error) {
                 $this->rememberViffClearance($viffSession, $clearance, $now);
-                $notified[$callsign] = true;
+                $notified[$liveCallsign] = true;
                 $this->ops?->record($station, $callsign, 'automatic_out', $text, 'unknown', network: $network, error: $error->getMessage());
                 ($this->report)('Departure Info: ' . $error->getMessage(), $error);
                 break;
@@ -253,7 +264,7 @@ final class Departures
                 network: $network, error: $this->hoppie->rejection());
             if ($sent) {
                 $this->rememberViffClearance($viffSession, $clearance, $now);
-                $notified[$callsign] = true;
+                $notified[$liveCallsign] = true;
             } else {
                 ($this->report)('Departure Info: Hoppie rejected the TELEX.', null, 'Hoppie telex ' . $station);
             }

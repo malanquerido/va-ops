@@ -86,19 +86,32 @@ final class Arrivals
             $id = (string) $id;
             $booked = $callsign;
             $match = $matches[$id] ?? null;
-            if ($match !== null) {
-                $callsign = ActiveFlights::callsign($match['key']);
+            if ($match === null ? isset($previousLegs[$callsign]) : (!$match['ready'] || !empty($match['pending']))) {
+                continue;
             }
+            $live = $match === null ? $callsign : ActiveFlights::callsign($match['key']);
+            $callsign = $match['recipient'] ?? $live;
             $station = Config::stationForCallsign($callsign, $this->routes);
             if ($station === null || !in_array($station, $availableStations, true) || $this->hoppie->awaitingContact($callsign)) {
                 continue;
             }
-            $track = $boardFlights[$callsign]['vatsim'] ?? [];
+            $track = $boardFlights[$live]['vatsim'] ?? [];
             $origin = icaoCode($flight['departureAirport']['icao'] ?? null);
             $watch = $monitor && ($track['arrival'] ?? null) === $icao && !empty($track['session'])
                 && ($origin === null || $origin === ($track['departure'] ?? null))
-                ? "ukcp-watch:{$id}:{$callsign}:{$icao}:" . $track['session'] : null;
-            $status = $this->delivery->arrivalStatus($id);
+                ? "ukcp-watch:{$id}:{$live}:{$icao}:" . $track['session'] : null;
+            $key = ($network === Hoppie::IVAO ? 'arrival:ivao:' : 'arrival:') . $id;
+            $context = $this->cache?->cached('destination:' . $key);
+            if ($context && $context['airport'] !== $icao) {
+                $obsolete = $this->ops?->deferredAutomatic($key);
+                if (($obsolete['status'] ?? '') === 'pending') {
+                    $this->ops->setStatus($obsolete['id'], 'expired', 'The arrival airport changed.');
+                }
+            }
+            if (($context['airport'] ?? null) !== $icao && ($inRange || $context)) {
+                $this->cache?->store('destination:' . $key, ['airport' => $icao], 86400);
+            }
+            $status = $this->delivery->arrivalStatus($id, $icao);
             if ($status !== null) {
                 if ($status === 'sent' && $watch !== null && isset($track['ukcp'])
                     && is_numeric($distance) && $distance > self::FINAL_NM && $distance <= $this->maxDistance
@@ -110,13 +123,15 @@ final class Arrivals
                 continue;
             }
 
-            $key = ($network === Hoppie::IVAO ? 'arrival:ivao:' : 'arrival:') . $id;
             $pending = $this->ops?->deferredAutomatic($key);
+            if (in_array($pending['status'] ?? '', ['sent', 'expired'], true)) {
+                $pending = null;
+            }
             if ($pending !== null) {
                 if ($pending['status'] !== 'pending') {
                     continue;
                 }
-                if ($this->hasLanded($flight, $callsign, $icao)) {
+                if ($this->hasLanded($flight, $live, $icao)) {
                     $this->ops->setStatus($pending['id'], 'expired', 'The aircraft landed before ARRINFO could be sent.');
                     continue;
                 }
@@ -130,18 +145,18 @@ final class Arrivals
                         continue;
                     }
                     if ($pending['station'] !== $station || $pending['aircraft'] !== $callsign) {
-                        $text = $this->message($station, $callsign, $icao, $flight, !empty($options['single_line']));
+                        $text = $this->message($station, $live, $icao, $flight, !empty($options['single_line']));
                         $this->ops->retargetPending($pending['id'], $station, $callsign, $text);
                         $pending = array_replace($pending, ['station' => $station, 'aircraft' => $callsign, 'body' => $text]);
                     }
                 }
-                if ($this->delivery->reserveArrival($id)) {
+                if ($this->delivery->reserveArrival($id, $icao)) {
                     $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report,
-                        refreshBody: fn (): string => $this->message($station, $callsign, $icao, $flight, !empty($options['single_line'])));
+                        refreshBody: fn (): string => $this->message($station, $live, $icao, $flight, !empty($options['single_line'])));
                     if ($status !== 'unknown') {
-                        $this->delivery->finishArrival($id, $status === 'sent');
+                        $this->delivery->finishArrival($id, $status === 'sent', $icao);
                         if ($status === 'sent' && $watch !== null) {
-                            $this->rememberStand($watch, $icao, $callsign);
+                            $this->rememberStand($watch, $icao, $live);
                         }
                     }
                 }
@@ -159,11 +174,11 @@ final class Arrivals
             }
             if ($unavailable !== null) {
                 $this->ops?->deferAutomatic($key, $station, $callsign, 'automatic_out',
-                    $this->message($station, $callsign, $icao, $flight, !empty($options['single_line'])), $unavailable, $network);
+                    $this->message($station, $live, $icao, $flight, !empty($options['single_line'])), $unavailable, $network);
                 continue;
             }
-            $text = $this->message($station, $callsign, $icao, $flight, !empty($options['single_line']));
-            if (!$this->delivery->reserveArrival($id)) {
+            $text = $this->message($station, $live, $icao, $flight, !empty($options['single_line']));
+            if (!$this->delivery->reserveArrival($id, $icao)) {
                 continue;
             }
             try {
@@ -173,9 +188,9 @@ final class Arrivals
                 ($this->report)("Arrival {$id}: acceptance unknown. " . $error->getMessage(), $error);
                 break;
             }
-            $this->delivery->finishArrival($id, $sent);
+            $this->delivery->finishArrival($id, $sent, $icao);
             if ($sent && $watch !== null) {
-                $this->rememberStand($watch, $icao, $callsign);
+                $this->rememberStand($watch, $icao, $live);
             }
             if (!$sent && $this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
                 $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection(), $network);

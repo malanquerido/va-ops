@@ -46,7 +46,9 @@ For a host managed through a crontab, use the appropriate PHP binary and script 
 - **IVAO** is off by default. Set `IVAO_ENABLED=1` to include matching flights in Active Flights, FLT INFO, the live-flights widget and `FRIENDS` replies. Pilots can send `IVAO` for the IVAO company flight list when the command is enabled in OPS. Its public feed needs no key. TELEX still uses the configured Hoppie subnetwork. [IVAO Tracker API](https://api.ivao.aero/docs?api=tracker)
 - **SayIntentions.AI** currently adds live flights when configured. TELEX from the OPS web app via SayIntentions is planned. [SayIntentions Active Flights API](https://kb.sayintentions.ai/article/active-flights-api)
 
-The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES`. OPS associates IVAO flights with vAMSYS bookings when the selected network and both airports agree. Flights sharing a callsign can appear separately when OPS cannot make that match. If a scheduled SayIntentions preview missed confirmation while parked, OPS can combine the live rows for display when both aircraft are airborne within 10 NM, the callsign, route and type agree and registrations do not conflict. This does not authorize TELEX.
+The worker filters live feeds by `CALLSIGN_PREFIXES`. OPS checks parked aircraft within 10 metres on the selected ATC network. An exact, unique match needs one observation. A callsign or type discrepancy needs two. VATSIM and IVAO stay separate. SayIntentions can join during taxi or in flight after two compatible observations at least a minute apart within 10 NM. See [flight matching](docs/flight-matching.md) for shared cockpits, reconnects and turnarounds.
+
+OPS shows an airborne ATC destination change immediately. Arrival advice and connections wait for a second fresh observation. When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notices**.
 
 ## OPS web app
 

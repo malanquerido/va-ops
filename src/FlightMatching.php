@@ -9,104 +9,238 @@ final class FlightMatching
     public const RECONNECT_SECONDS = 86400;
 
     private const MAX_TRACK_AGE = 180;
-    private const PLANLESS_RADIUS_DEGREES = 3 * 1852 / 111195;
-    private const MIN_CONFIRMATION_INTERVAL = 30;
+    private const RELINK_RADIUS = 10 * 1852 / 111195;
     private const PARKED_RADIUS_DEGREES = 10 / 111195;
+    // Each latitude band is just over 11 metres. A 10 m neighbour can only be one band away.
+    private const BANDS_PER_DEGREE = 10000;
 
-    /**
-     * Match only parked tracks initially. Once confirmed, keep the match for the same
-     * booking, and allow a returning network pilot to resume without parking again.
-     */
-    public static function correlate(array $bookings, array $tracks, array $previous, int $now, array $previousLegs = []): array
+    public static function crews(array &$bookings, array $previous, int $now): array
     {
-        $matches = [];
-        foreach ($tracks as $source => $current) {
-            $byRoute = [];
-            foreach ($current as $key => $track) {
-                if ($track['parked'] && self::fresh($track, $now) && ($route = self::route($track)) !== null) {
-                    $byRoute[$route][$key] = $track;
-                }
+        $groups = $pairs = [];
+        ksort($bookings, SORT_NATURAL);
+        foreach ($bookings as $id => $b) {
+            $reg = self::registration($b);
+            if ($reg !== '' && self::route($b) !== null) {
+                $groups[self::route($b) . ':' . $reg][] = $id;
             }
-            $candidates = [];
-            $claims = [];
-            foreach ($bookings as $id => $booking) {
-                if ($source !== 'sayintentions' && $booking['network'] !== strtoupper($source)) {
-                    continue;
-                }
-                $old = $previous[$source][$id] ?? null;
-                if (($old['confirmed'] ?? false) && ($old['last_seen'] ?? 0) >= $now - self::RECONNECT_SECONDS) {
-                    $track = $current[$old['key']] ?? null;
-                    if ($track !== null && self::resumes($source, $booking, $track, $old, $now)) {
-                        $matches[$source][$id] = array_replace($old, [
-                            'ready' => true, 'session' => $track['session'], 'last_seen' => min($now, $track['stamp']),
-                            'pilot_id' => $track['pilot_id'] ?? $old['pilot_id'] ?? null,
-                        ]);
-                        $claims[$old['key']][] = $id;
-                        continue;
-                    }
-                    // Reserve the prior recipient while waiting for the same pilot and booking to reconnect.
-                    $matches[$source][$id] = array_replace($old, ['ready' => false]);
-                } elseif ($old['confirmed'] ?? false) {
-                    $old = null;
-                }
-                if (($old['session'] ?? '') !== '' && !($old['confirmed'] ?? false)
-                    && ($old['first'] ?? 0) >= $now - self::MAX_TRACK_AGE) {
-                    $track = $current[$old['key']] ?? null;
-                    if ($track === null || $track['session'] === $old['session']) {
-                        $matches[$source][$id] = array_replace($old, ['ready' => false, 'interrupted' => true]);
-                    }
-                }
-                if (!$booking['parked']) {
-                    continue;
-                }
-                $route = self::route($booking);
-                foreach ($byRoute[$route ?? ''] ?? [] as $key => $track) {
-                    if ((!isset($previousLegs[$source][ActiveFlights::callsign($key)]) || !empty($track['at_origin']))
-                        && self::near($booking['position'], $track['position'])) {
-                        $candidates[$id][] = $key;
-                        $claims[$key][] = $id;
-                    }
-                }
+        }
+        foreach ($groups as $ids) {
+            if (count($ids) !== 2) {
+                continue;
             }
-            foreach ($candidates as $id => $keys) {
-                $key = $keys[0];
-                $booked = $bookings[$id]['callsign'];
-                if (count($keys) !== 1 || count($claims[$key]) !== 1) {
-                    if (!($matches[$source][$id]['confirmed'] ?? false)) {
-                        $matches[$source][$id] = ['key' => $booked, 'booked' => $booked, 'session' => '',
-                            'confirmed' => false, 'ready' => false, 'candidates' => $keys];
-                    }
-                    continue;
-                }
-                if ($source === 'sayintentions' && $booked === ActiveFlights::callsign($key) && !isset($bookings[$id]['scheduled_checks'][$source])) {
-                    continue;
-                }
-                $track = $current[$key];
-                $old = $previous[$source][$id] ?? [];
-                if (($matches[$source][$id]['confirmed'] ?? false) && $matches[$source][$id]['key'] === $key) {
-                    // A conflicting track on the previously matched callsign cannot replace it by proximity alone.
-                    continue;
-                }
-                $same = !($old['confirmed'] ?? false) && !($old['interrupted'] ?? false) && ($old['key'] ?? null) === $key
-                    && ($old['session'] ?? null) === $track['session'];
-                $first = $same ? $old['first'] : $now;
-                $firstStamp = $same ? $old['first_stamp'] : $track['stamp'];
-                $scheduledSession = $bookings[$id]['scheduled_checks'][$source] ?? null;
-                $confirmed = ($booked === ActiveFlights::callsign($key) && $scheduledSession === $track['session'])
-                    || ($same && $now - $first >= self::MIN_CONFIRMATION_INTERVAL && $track['stamp'] > $firstStamp);
-                $matches[$source][$id] = ['key' => $key, 'booked' => $booked, 'session' => $track['session'], 'first' => $first,
-                    'first_stamp' => $firstStamp, 'confirmed' => $confirmed, 'ready' => $confirmed,
-                    'last_seen' => $confirmed ? min($now, $track['stamp']) : null, 'pilot_id' => $track['pilot_id'] ?? null,
-                    'departure' => $bookings[$id]['departure'],
-                    'next_leg' => isset($previousLegs[$source][ActiveFlights::callsign($key)])];
+            [$id, $other] = $ids;
+            $a = $bookings[$id];
+            $b = $bookings[$other];
+            if (!empty($a['username']) && $a['username'] === ($b['username'] ?? null)) {
+                continue;
             }
-            foreach ($matches[$source] ?? [] as $id => $match) {
-                if ($match['ready'] && count($claims[$match['key']] ?? []) > 1) {
-                    $matches[$source][$id]['ready'] = false;
+            $old = $previous[$id] ?? [];
+            $same = ($old['other'] ?? null) === $other && ($old['route'] ?? '') === self::route($a)
+                && ($old['reg'] ?? '') === self::registration($a);
+            $confirmed = $same && $old['confirmed'];
+            if (!$confirmed && (!$a['parked'] || !$b['parked'] || !self::near($a['position'], $b['position']))) {
+                continue;
+            }
+            $confirmed = $confirmed || ($same && $now > $old['stamp'] && $now - $old['stamp'] <= self::MAX_TRACK_AGE);
+            $pairs[$id] = ['other' => $other, 'stamp' => $now, 'confirmed' => $confirmed,
+                'reg' => self::registration($a), 'route' => self::route($a)];
+            if ($confirmed) {
+                $bookings[$id]['crew'] = array_intersect_key($b, array_flip(['username', 'name', 'callsign', 'session']));
+                if (!in_array($a['network'], ['VATSIM', 'IVAO'], true)) {
+                    $bookings[$id]['network'] = $b['network'];
+                }
+                unset($bookings[$other]);
+            }
+        }
+        return $pairs;
+    }
+
+    private static function registration(array $row): string
+    {
+        return strtoupper(str_replace('-', '', (string) ($row['registration'] ?? '')));
+    }
+
+    public static function correlate(array $bookings, array $tracks, array $previous, int $now,
+        array $previousLegs = [], array $sources = []): array
+    {
+        // Index only fresh tracks. Collect both directions of every claim before committing a pair.
+        $matches = $index = $options = $claims = [];
+        foreach (['vatsim', 'ivao'] as $source) {
+            foreach ($tracks[$source] ?? [] as $key => $track) {
+                if (!self::fresh($track, $now)) {
+                    continue;
+                }
+                $index[$source]['call'][ActiveFlights::callsign($key)] = $key;
+                if (isset($track['pilot_id'])) {
+                    $index[$source]['pilot'][$track['pilot_id']][] = $key;
+                }
+                if ($track['parked'] && !empty($track['departure']) && is_numeric($track['position'][0] ?? null)) {
+                    $band = (int) floor($track['position'][0] * self::BANDS_PER_DEGREE);
+                    $index[$source]['origin'][$track['departure']][$band][] = $key;
                 }
             }
         }
+        foreach ($bookings as $id => $b) {
+            $source = strtolower($b['network']);
+            foreach (['vatsim', 'ivao'] as $prior) {
+                if (!empty(self::prior($previous[$prior][$id] ?? [], $b, $now)['confirmed'])) {
+                    $source = $prior;
+                }
+            }
+            if (!in_array($source, ['vatsim', 'ivao'], true)) {
+                continue;
+            }
+            $old = self::prior($previous[$source][$id] ?? [], $b, $now);
+            $known = !empty($old['confirmed']);
+            $call = $b['callsign'];
+            $keys = [];
+            if ($known) {
+                $keys = $index[$source]['pilot'][$old['pilot_id'] ?? ''] ?? [];
+            } elseif ($b['parked'] && is_numeric($b['position'][0] ?? null)) {
+                $band = (int) floor($b['position'][0] * self::BANDS_PER_DEGREE);
+                $bands = $index[$source]['origin'][$b['departure']] ?? [];
+                $keys = array_merge($bands[$band - 1] ?? [], $bands[$band] ?? [], $bands[$band + 1] ?? []);
+            }
+            foreach ([$call, $b['crew']['callsign'] ?? '', ActiveFlights::callsign($old['key'] ?? '')] as $alias) {
+                if (isset($index[$source]['call'][$alias])) {
+                    $keys[] = $index[$source]['call'][$alias];
+                }
+            }
+            foreach (array_unique($keys) as $key) {
+                $t = $tracks[$source][$key];
+                $live = ActiveFlights::callsign($key);
+                $sameCall = $live === $call || $live === ($b['crew']['callsign'] ?? null);
+                $sameType = !empty($b['aircraft']) && $b['aircraft'] === $t['aircraft'];
+                $sameSession = ($old['session'] ?? '') === $t['session'] && $old['key'] === $key;
+                $pilot = isset($old['pilot_id']) && $old['pilot_id'] === ($t['pilot_id'] ?? null);
+                $continuity = $pilot || ($sameSession && !isset($old['pilot_id']));
+                $planless = empty($t['departure']) && empty($t['arrival']);
+                $sameRoute = !empty($b['departure']) && $b['departure'] === $t['departure']
+                    && !empty($b['arrival']) && ($b['arrival'] === $t['arrival'] || $t['arrival'] === 'ZZZZ');
+                $parked = $b['parked'] && $t['parked'] && self::near($b['position'], $t['position']);
+                if ($known) {
+                    $handover = isset($b['crew']) && $key === $old['key'] && $sameRoute && $sameType
+                        && self::near($b['position'], $t['position'], self::RELINK_RADIUS);
+                    if ((!$continuity && !$handover) || (!empty($b['landed']) && !$sameSession)
+                        || (!$planless && ($t['departure'] !== $b['departure'] || empty($t['arrival'])
+                            || (!$sameRoute && empty($b['airborne']) && $t['arrival'] !== ($old['destination'] ?? null))))) {
+                        continue;
+                    }
+                    $mode = $planless ? 'provisional' : 'resume';
+                } else {
+                    if (isset($previousLegs[$source][$live]) && empty($t['at_origin'])) {
+                        continue;
+                    }
+                    $provisional = $sameSession && $continuity && !empty($old['provisional']) && $sameCall;
+                    $moving = isset($old['parked_candidates'][$key]) && $old['parked_candidates'][$key] === $t['session']
+                        && $sameCall && $sameType && empty($b['airborne']) && !empty($t['on_ground'])
+                        && ($b['groundspeed'] ?? 0) > 0 && ($t['groundspeed'] ?? 0) > 0
+                        && self::near($b['position'], $t['position']);
+                    if (!$parked && !$provisional && !$moving) {
+                        continue;
+                    }
+                    if ($planless && $sameCall) {
+                        $mode = 'provisional';
+                    } elseif ($sameRoute && self::route($t) && self::route($b) && ($sameType || $sameCall)) {
+                        $mode = $sameCall && $sameType ? 'exact' : 'check';
+                    } else {
+                        continue;
+                    }
+                }
+                $options[$source][$id][$key] = $mode;
+                $claims[$source][$key][] = $id;
+            }
+            if ($known) {
+                $hold = array_replace($old, ['ready' => false, 'provisional' => false, 'interrupted' => true]);
+                unset($hold['candidate'], $hold['switch']);
+                $other = $source === 'ivao' ? 'vatsim' : 'ivao';
+                $absent = !isset($options[$source][$id]) && ($sources[$source] ?? false)
+                    && empty($index[$source]['pilot'][$old['pilot_id'] ?? ''])
+                    && !isset($tracks[$source][$old['key']]) && empty($b['landed']);
+                $hold['absent'] = $absent ? ($old['absent'] ?? $now) : null;
+                $key = $index[$other]['call'][ActiveFlights::callsign($old['key'])] ?? null;
+                $t = $tracks[$other][$key] ?? null;
+                if ($absent && $t && self::route($b) !== null && self::route($b) === self::route($t)
+                    && self::near($b['position'], $t['position'], self::RELINK_RADIUS)) {
+                    $hold['switch'] = [$t['session'], $t['stamp']];
+                    if ($now - $hold['absent'] >= 120 && ($old['switch'][0] ?? null) === $t['session']
+                        && $old['switch'][1] < $t['stamp']) {
+                        $options[$other][$id][$key] = 'switch';
+                        $claims[$other][$key][] = $id;
+                    }
+                }
+                $matches[$source][$id] = $hold;
+            }
+        }
+        foreach ($options as $source => $entries) {
+            foreach ($entries as $id => $choices) {
+                $b = $bookings[$id];
+                $key = array_key_first($choices);
+                $mode = $choices[$key];
+                $old = self::prior($previous[$source][$id] ?? [], $b, $now);
+                $base = ['booked' => $b['callsign'], 'departure' => $b['departure'], 'first' => $now];
+                if (count($choices) !== 1 || count($claims[$source][$key]) !== 1) {
+                    $sessions = [];
+                    foreach ($choices as $candidate => $reason) {
+                        if ($reason === 'exact' && $tracks[$source][$candidate]['parked']) {
+                            $sessions[$candidate] = $tracks[$source][$candidate]['session'];
+                        }
+                    }
+                    $matches[$source][$id] ??= $base + ['key' => $b['callsign'], 'session' => '',
+                        'confirmed' => false, 'ready' => false, 'candidates' => array_keys($choices),
+                        'parked_candidates' => $sessions];
+                    continue;
+                }
+                $t = $tracks[$source][$key];
+                $repeat = ($old['key'] ?? '') === $key && $old['session'] === $t['session']
+                    && empty($old['interrupted']) && ($old['mode'] ?? '') === $mode
+                    && ($old['pilot_id'] ?? null) === ($t['pilot_id'] ?? null)
+                    && ($old['type'] ?? null) === $t['aircraft'];
+                $ready = $mode !== 'provisional' && ($mode !== 'check' || ($repeat
+                    && $now - $old['first'] >= 30 && $t['stamp'] > $old['first_stamp']));
+                if ($mode === 'switch') {
+                    unset($matches[$source === 'ivao' ? 'vatsim' : 'ivao'][$id]);
+                }
+                $m = ['key' => $key, 'session' => $t['session'], 'mode' => $mode, 'type' => $t['aircraft'],
+                    'first' => $repeat ? $old['first'] : $now, 'first_stamp' => $repeat ? $old['first_stamp'] : $t['stamp'],
+                    'confirmed' => $ready || !empty($matches[$source][$id]['confirmed']), 'ready' => $ready,
+                    'provisional' => $mode === 'provisional', 'pilot_id' => $t['pilot_id'] ?? null,
+                    'last_seen' => $ready ? min($now, $t['stamp']) : ($old['last_seen'] ?? null),
+                    'next_leg' => !empty($old['next_leg']) || isset($previousLegs[$source][ActiveFlights::callsign($key)])] + $base;
+                $matches[$source][$id] = self::destination($m, $old, $b, $t);
+            }
+        }
         return $matches;
+    }
+
+    private static function prior(array $old, array $booking, int $now): array
+    {
+        $age = $now - ($old['last_seen'] ?? $old['first'] ?? 0);
+        $ttl = !empty($old['confirmed']) ? self::RECONNECT_SECONDS : self::MAX_TRACK_AGE;
+        return $age <= $ttl && ($old['departure'] ?? null) === $booking['departure'] ? $old : [];
+    }
+
+    private static function destination(array $m, array $old, array $b, array $t): array
+    {
+        $key = $m['key'];
+        if (!empty($old['confirmed']) && $old['key'] !== $key) {
+            $m['former'] = ActiveFlights::callsign($old['key']);
+        } elseif (isset($old['former'])) {
+            $m['former'] = $old['former'];
+        }
+        $m['destination'] = $old['destination'] ?? $b['arrival'];
+        $dest = $t['arrival'];
+        if ($dest && $dest !== 'ZZZZ' && $dest !== $m['destination']) {
+            if (($old['candidate'] ?? null) === $dest && $t['stamp'] > $old['candidate_stamp'] && empty($old['interrupted'])) {
+                $m['destination'] = $dest;
+            } else {
+                $m['candidate'] = $dest;
+                $m['candidate_stamp'] = $t['stamp'];
+            }
+        }
+        $m['pending'] = isset($m['candidate']) || ((empty($dest) || $dest === 'ZZZZ')
+            && $m['destination'] !== $b['arrival']);
+        return $m;
     }
 
     public static function scheduledLinks(array $rows, array $tracks, array $live, array $previousLegs, int $now): array
@@ -178,6 +312,11 @@ final class FlightMatching
             }
             $knownSessions = $previousSessions[$id] ?? [];
             foreach ($history as $source => $bookings) {
+                if ($source !== 'sayintentions' && in_array($booking['network'] ?? '', ['VATSIM', 'IVAO'], true)
+                    && strtoupper($source) !== $booking['network']) {
+                    unset($knownSessions[$source]);
+                    continue;
+                }
                 if (!isset($knownSessions[$source]) && isset($bookings[$id])) {
                     $match = $bookings[$id];
                     $knownSessions[$source] = ['callsign' => ActiveFlights::callsign($match['key']), 'session' => $match['session']];
@@ -192,6 +331,7 @@ final class FlightMatching
                 $track = $tracks[$source][$networkKey] ?? null;
                 if ($track === null || $track['session'] !== $previous['session']
                     || ($track['departure'] !== null && $booking['departure'] !== null && $track['departure'] !== $booking['departure'])
+                    || (!empty($track['arrival']) && $track['arrival'] !== $booking['arrival'])
                     || (!empty($track['aircraft']) && !empty($previous['aircraft']) && $track['aircraft'] !== $previous['aircraft'])) {
                     continue;
                 }
@@ -201,17 +341,65 @@ final class FlightMatching
         return [$links, $sessions];
     }
 
-    /** Display only. Allow for different polling times once the aircraft has left the stand. */
-    public static function canPreviewAirborneSi(array $booking, array $track, int $now): bool
+    public static function trackers(array $bookings, array $tracks, array $matches, array $previous, int $now): array
     {
-        $route = self::route($booking);
-        return !empty($booking['airborne']) && empty($booking['landed']) && !empty($track['sample']['airborne'])
-            && empty($track['sample']['landing_at']) && self::fresh($track, $now)
-            && $booking['callsign'] === $track['callsign'] && $route !== null && $route === self::route($track)
-            && (empty($booking['registration']) || empty($track['registration'])
-                || (is_string($track['registration']) && strcasecmp(str_replace('-', '', $booking['registration']),
-                    str_replace('-', '', $track['registration'])) === 0))
-            && self::near($booking['position'], $track['position'], 10 * 1852 / 111195);
+        $reserved = $claims = $options = $result = [];
+        if (empty($tracks['sayintentions'])) {
+            return [];
+        }
+        foreach (['ivao', 'vatsim'] as $source) {
+            foreach ($matches[$source] ?? [] as $id => $m) {
+                if ($m['ready']) {
+                    $reserved[$source][$m['key']] = true;
+                    $bookings[$id]['alias'] = ActiveFlights::callsign($m['key']);
+                    $bookings[$id]['diversion'] = $m['destination'];
+                }
+            }
+            foreach ($tracks[$source] ?? [] as $key => $track) {
+                if (!isset($reserved[$source][$key]) && self::fresh($track, $now)) {
+                    $bookings[$source . ':' . $key . ':' . $track['session']] = $track + ['standalone' => [$source, $key]];
+                }
+            }
+        }
+        foreach ($bookings as $id => $b) {
+            foreach (array_unique([$b['callsign'], $b['alias'] ?? '', $b['crew']['callsign'] ?? '']) as $key) {
+                $t = $tracks['sayintentions'][$key] ?? null;
+                if (!$t || !self::fresh($t, $now) || !self::route($b) || !$t['arrival']
+                    || $b['departure'] !== $t['departure'] || $b['aircraft'] !== $t['aircraft']
+                    || !in_array($t['arrival'], [$b['arrival'], $b['diversion'] ?? null], true)
+                    || (self::registration($b) && self::registration($t) && self::registration($b) !== self::registration($t))) {
+                    continue;
+                }
+                $old = $previous[$id] ?? [];
+                $same = ($old['key'] ?? null) === $key && $old['session'] === $t['session']
+                    && $now - $old['last_seen'] <= ($old['confirmed'] ? self::RECONNECT_SECONDS : self::MAX_TRACK_AGE);
+                $resume = $same && $old['confirmed'] && $old['last_seen'] >= $now - self::RECONNECT_SECONDS;
+                $parked = $b['parked'] && $t['parked'];
+                $reconnect = isset($old['session']) && !$same;
+                if (!$resume && !$parked && !empty($b['parked']) && empty($t['sample']['airborne'])) {
+                    continue;
+                }
+                if (!$resume && (!empty($b['landed']) || !empty($t['sample']['landing_at'])
+                    || !self::near($b['position'], $t['position'], $parked ? self::PARKED_RADIUS_DEGREES : self::RELINK_RADIUS))) {
+                    continue;
+                }
+                $first = $same && empty($old['interrupted']) ? $old['first'] : $now;
+                $ready = $resume || ($parked && !$reconnect && empty($old['reconnect']))
+                    || ($now - $first >= 60 && $same && $t['stamp'] > $old['first_stamp']);
+                $options[$id][$key] = ['key' => $key, 'booked' => $b['callsign'], 'session' => $t['session'],
+                    'first' => $first, 'first_stamp' => $first === $now ? $t['stamp'] : $old['first_stamp'],
+                    'ready' => $ready, 'confirmed' => $ready, 'last_seen' => $now, 'departure' => $b['departure'],
+                    'reconnect' => $reconnect || !empty($old['reconnect']), 'standalone' => $b['standalone'] ?? null];
+                $claims[$key][] = $id;
+            }
+        }
+        foreach ($options as $id => $choices) {
+            $key = array_key_first($choices);
+            if (count($choices) === 1 && count($claims[$key]) === 1) {
+                $result[$id] = $choices[$key];
+            }
+        }
+        return $result;
     }
 
     public static function canPreviewScheduled(array $booking, ?array $track, int $now): bool
@@ -234,25 +422,6 @@ final class FlightMatching
         return $retained;
     }
 
-    private static function resumes(string $source, array $booking, array $track, array $old, int $now): bool
-    {
-        if (!self::fresh($track, $now) || $booking['departure'] === null
-            || $booking['departure'] !== ($old['departure'] ?? null)) {
-            return false;
-        }
-        $oldPilot = $old['pilot_id'] ?? null;
-        $livePilot = $track['pilot_id'] ?? null;
-        $samePilot = $oldPilot !== null && $oldPilot === $livePilot;
-        if ($oldPilot !== null && $livePilot !== null && !$samePilot) {
-            return false;
-        }
-        if ($track['session'] !== $old['session'] && ($source === 'sayintentions' || !$samePilot)) {
-            return false;
-        }
-        return $track['departure'] !== null ? $track['departure'] === $booking['departure']
-            : $samePilot && self::near($booking['position'], $track['position'], self::PLANLESS_RADIUS_DEGREES);
-    }
-
     /**
      * Track callsigns already used for a previous booking. A fresh match for the
      * new booking can release the callsign even if the network connection stayed up.
@@ -266,6 +435,7 @@ final class FlightMatching
     ): array
     {
         $blocked = [];
+        $activeCalls = array_fill_keys(array_column($bookings, 'callsign'), true);
         foreach ($history as $source => $entries) {
             if ($source === 'sayintentions') {
                 continue;
@@ -275,6 +445,10 @@ final class FlightMatching
             foreach ($entries as $id => $old) {
                 $track = $tracks[$source][$old['key']] ?? null;
                 if ($track === null || isset($assigned[$old['key']]) || (!$holdUnconfirmed && isset($bookings[$id]))) {
+                    continue;
+                }
+                if (!isset($bookings[$id]) && !empty($track['departure']) && $track['departure'] !== ($old['departure'] ?? null)
+                    && !empty($track['arrival']) && !isset($activeCalls[ActiveFlights::callsign($old['key'])])) {
                     continue;
                 }
                 $sameSession = $old['session'] === $track['session'];
@@ -311,7 +485,8 @@ final class FlightMatching
             $flight = $byBooking[$id] ?? ['booking' => ['callsign' => $match['booked']]];
             foreach ($match['candidates'] ?? [$match['key']] as $key) {
                 $callsign = ActiveFlights::callsign($key);
-                $result[$callsign] = ['flight' => $flight, 'ready' => $match['ready'] && !isset($result[$callsign]),
+                $result[$callsign] = ['flight' => $flight, 'recipient' => $match['recipient'] ?? $callsign,
+                    'ready' => $match['ready'] && !isset($result[$callsign]),
                     'new_booking' => !empty($match['next_leg']) ? (string) $id : null];
             }
         }

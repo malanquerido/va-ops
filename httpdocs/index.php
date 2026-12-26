@@ -347,12 +347,14 @@ function runOps(): never
         }
         $sources = $snapshot['sources'] ?? [];
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
+        $recipient = $flight['vamsys']['hoppie_callsign'] ?? $callsign;
+        $station = Config::stationForCallsign($recipient, $routes);
         $only = ActiveFlights::hoppieRoute($flight);
         $blockedReason = flightTelexBlockedReason($flight);
-        $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $callsign, $only);
+        $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $recipient, $only);
         $liveRoutes = array_keys($options, null, true);
         $presence = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
-            ? null : hoppiePresence($hoppie, $station, $callsign, $only);
+            ? null : hoppiePresence($hoppie, $station, $recipient, $only);
         $linkRoute = $liveRoutes[0] ?? null;
         $disabledReason = $blockedReason ?? match (true) {
             $hoppie === [] => Hoppie::MISSING_LOGON,

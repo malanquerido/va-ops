@@ -33,7 +33,7 @@ final class Settings
         'dep_remark' => ['text' => 'PLS TRACK FLT', 'limit' => 48],
     ];
     public const AUTOMATIC_TELEX = ['arrival_info' => 'Arrival Info', 'departure_info' => 'Departure Info',
-        'viff' => 'vIFF updates', 'stand_updates' => 'stand updates after Arrival Info'];
+        'callsign_notice' => 'callsign mismatch notices', 'viff' => 'vIFF updates', 'stand_updates' => 'stand updates after Arrival Info'];
 
     public const DEFAULT_PAGE_SIZE = 20;
     public const PAGE_SIZES = [10, 20, 30, 40, 50];

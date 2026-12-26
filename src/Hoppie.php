@@ -296,8 +296,8 @@ final class Hoppie
             $liveStatus = $statuses[$recipient];
             $bookedStatus = $statuses[$booked];
         }
-        if ($liveStatus === 'online' && $bookedStatus === 'online') {
-            return 'Both the live and booked callsigns are reachable on Hoppie.';
+        if ($liveStatus === 'online') {
+            return null;
         }
         if ($bookedStatus === 'online') {
             return 'Only the booked callsign is reachable on Hoppie.';

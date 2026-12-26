@@ -165,6 +165,33 @@ runCli(static function (): int {
             $boardFlights = $boardSnapshot['flights'] ?? [];
         }
         $departureFlightMap = is_array($flightMap) ? $flightMap : [];
+        $secondary = $legs = [];
+        foreach ($boardFlights as $row) {
+            $leg = $row['vamsys'] ?? [];
+            if (!empty($leg['session'])) {
+                $legs[$leg['session']] = $leg;
+            }
+            if (isset($leg['crew'])) {
+                $secondary[$leg['crew']['session']] = true;
+            }
+        }
+        foreach ($departureFlightMap as $index => &$flight) {
+            $id = $flight['bookingId'] ?? '';
+            if (isset($secondary[$id])) {
+                unset($departureFlightMap[$index]);
+                continue;
+            }
+            $leg = $legs[$id] ?? [];
+            if (!empty($leg['network'])) {
+                $flight['booking']['network'] = $leg['network'];
+            }
+            if (!empty($leg['original_arrival'])) {
+                $flight['arrivalAirport'] = ['icao' => $leg['arrival']];
+                $flight['progress']['distanceRemaining'] = $leg['distance'];
+                unset($flight['progress']['eta'], $flight['progress']['sta']);
+            }
+        }
+        unset($flight);
         $trackerAliases = FlightMatching::dispatchBookings($departureFlightMap, $matches['sayintentions'] ?? []);
         foreach ($dispatchers as $network => [$batches, $arrivals, $departures, $requests]) {
             $client = $hoppie[$network];
@@ -176,12 +203,11 @@ runCli(static function (): int {
                 continue;
             }
             $arrivals->useBoardFlights($tracks);
-            $requests->respond($batches, $ops !== null ? $boardSnapshot : null);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
             $previousLegs = $boardSnapshot['previous_legs'][$source] ?? [];
             $matchedBookings = FlightMatching::dispatchBookings($departureFlightMap, $networkMatches);
-            if ($ops !== null) {
+            if ($ops !== null || $networkMatches !== []) {
                 $knownFlights = [];
                 foreach ($boardFlights as $key => $flight) {
                     $flightRoute = ActiveFlights::hoppieRoute($flight);
@@ -193,10 +219,27 @@ runCli(static function (): int {
                 foreach ($matchedBookings as $matched) {
                     $knownFlights[] = $matched['flight']['booking']['callsign'];
                 }
+                array_push($knownFlights, ...array_column($networkMatches, 'former'));
                 $opsWorker->refreshOnline($availableStations, $knownFlights);
             }
+            $networkMatches = $opsWorker->recipients($networkMatches, $boardFlights, $cache, $settings, time());
+            $matchedBookings = FlightMatching::dispatchBookings($departureFlightMap, $networkMatches);
+            $requestBoard = $boardSnapshot;
+            foreach ($requestBoard['flights'] ?? [] as $key => $row) {
+                $id = $row['vamsys']['session'] ?? '';
+                if (isset($networkMatches[$id]['recipient'])) {
+                    $requestBoard['flights'][$key]['vamsys']['hoppie_callsign'] = $networkMatches[$id]['recipient'];
+                }
+                if (isset($networkMatches[$id]) && !$networkMatches[$id]['ready']) {
+                    $requestBoard['flights'][$key]['vamsys']['no_live_telex'] = true;
+                }
+                if (($row['vamsys']['network'] ?? '') === strtoupper($source) && !empty($row['vamsys']['no_live_telex'])) {
+                    $previousLegs[$row['vamsys']['callsign']] = true;
+                }
+            }
+            $requests->respond($batches, $ops !== null ? $requestBoard : null);
             if (is_array($flightMap)) {
-                $arrivals->run($availableStations, $flightMap, $networkMatches, $previousLegs, $boardFlights);
+                $arrivals->run($availableStations, $departureFlightMap, $networkMatches, $previousLegs, $boardFlights);
             }
             $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights,
                 matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs);

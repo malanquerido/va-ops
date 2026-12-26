@@ -111,7 +111,7 @@ final class FlightForecast
             return ['value' => self::shift($sta, $minutes), 'eldt' => self::shift($sta, $minutes - $taxi),
                 'at' => isset($leg['sta_at']) ? $leg['sta_at'] + 60 * $minutes : null, 'basis' => $basis, 'source' => $origin];
         }
-        if (isset($network['filed_eta'])) {
+        if (isset($network['filed_eta']) && empty($leg['original_arrival'])) {
             // The feed supplies EOBT and airborne duration, so include taxi-out before take-off.
             $start = isset($sample['takeoff_at']) ? gmdate('Hi', $sample['takeoff_at']) . 'Z' : self::takeoff($flight);
             $minutes = FlightPhase::scheduleDifference($network['eobt'] ?? null, $start) ?? 0;

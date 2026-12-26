@@ -78,7 +78,7 @@ final class Connections
             $leg = $flight['vamsys'] ?? [];
             $airport = $leg['arrival'] ?? null;
             $live = $flight['vatsim'] ?? $flight['ivao'] ?? [];
-            if (!$airport || empty($leg['airborne']) || !empty($leg['landed']) || !empty($live['sample']['landing_at'])
+            if (!$airport || !empty($leg['diversion_pending']) || empty($leg['airborne']) || !empty($leg['landed']) || !empty($live['sample']['landing_at'])
                 || !empty($live['sample']['ground_at_destination']) || (isset($live['arrival']) && $live['arrival'] !== $airport)) {
                 continue;
             }
@@ -128,7 +128,7 @@ final class Connections
         $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
         foreach ($board['flights'] ?? [] as $key => $flight) {
             $leg = $flight['vamsys'] ?? [];
-            if (ActiveFlights::callsign($key) !== $callsign || ($leg['network'] ?? '') !== strtoupper($source)
+            if (($leg['hoppie_callsign'] ?? ActiveFlights::callsign($key)) !== $callsign || ($leg['network'] ?? '') !== strtoupper($source)
                 || ActiveFlights::hoppieRoute($flight) !== $network || !isset($leg['connections']) || !empty($leg['no_live_telex'])) {
                 continue;
             }
