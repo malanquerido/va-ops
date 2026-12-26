@@ -2,8 +2,13 @@
 
 ## v1.0.2 (Unreleased)
 
+### New
+
+- Send `STAND` on VATSIM to request the current UKCP arrival stand. OPS admins can toggle the command in Pilot requests.
+
 ### Changed
 
+- Check UKCP for Arrival Info even when the destination has no arrival ATIS.
 - Hide scheduled bookings more than two hours after their off-block time. Grounded flights already matched to a live network remain visible as preflight or their reported phase.
 - Use standard button styling for FLT INFO radio and network links, with disabled offline network controls and a muted amber border for unknown network status.
 - Keep the regular FLT INFO layout for scheduled bookings, with an empty progress bar and a note in Flight data.

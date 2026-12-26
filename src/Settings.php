@@ -19,6 +19,7 @@ final class Settings
         'FRIENDS' => 'Company flights on all sources',
         'ARRINFO' => 'Arrival information',
         'DEPINFO' => 'Departure information',
+        'STAND' => 'Arrival stand (VATSIM UK)',
         'TEST' => 'Check the ACARS link',
         'METAR' => 'Airport weather',
     ];

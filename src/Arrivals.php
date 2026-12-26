@@ -185,6 +185,20 @@ final class Arrivals
         return false;
     }
 
+    public function assignedStand(string $icao, string $callsign): ?string
+    {
+        if ($this->hoppie->network() !== Hoppie::VATSIM || $this->ukcp === null) {
+            return null;
+        }
+        try {
+            $stand = trim($this->ukcp->stand($icao, $callsign));
+            return preg_match('/^[A-Z0-9-]{1,12}$/iD', $stand) ? strtoupper($stand) : null;
+        } catch (ApiFailure $error) {
+            ($this->report)($error->getMessage(), $error);
+            return null;
+        }
+    }
+
     public function message(string $station, string $callsign, string $icao, array $flight, bool $singleLine = false): string
     {
         $booking = $flight['booking'] ?? [];
@@ -198,15 +212,13 @@ final class Arrivals
                 $atis = $this->vatsim->atis($icao, 'arr');
                 $position = $atis === null ? 'Y/D' : 'BY ATC';
                 $runways = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'arr');
-                if ($atis !== null && $this->ukcp !== null) {
-                    $position = $this->ukcp->stand($icao, $callsign);
-                }
             } elseif ($this->ivao !== null) {
                 $runways = $this->ivao->runways($icao, 'arr');
             }
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
         }
+        $position = $this->assignedStand($icao, $callsign) ?? $position;
         $metar = '';
         try {
             $metar = $this->vatsim->metar($icao);

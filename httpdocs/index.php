@@ -596,6 +596,9 @@ function fleetSettings(
             $disabledPilotRequests[$command] = "Set {$command}_ENABLED=1 in .env to enable this command.";
         }
     }
+    if (isset($disabledPilotRequests['VATSIM'])) {
+        $disabledPilotRequests['STAND'] = $disabledPilotRequests['VATSIM'];
+    }
     $option = field($_POST, 'setting');
     $enabled = field($_POST, 'enabled') === '1';
     if ($method === 'POST' && $option === 'personal') {

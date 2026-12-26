@@ -138,6 +138,7 @@ final class Requests
             'HELP' => $this->help($station),
             'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
             'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
+            'STAND' => [$this->standInfo($station, $from)],
             'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $from)],
             'METAR' => $this->weather($station, $airport),
             'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
@@ -196,6 +197,7 @@ final class Requests
             'IVAO' => 'IVAO - IVAO FLIGHTS',
             'LOGON' => 'LOGON - ACARS SIGN-IN',
             'METAR' => 'METAR ICAO - WEATHER',
+            'STAND' => 'STAND - UK ARR STAND',
             'START' => 'START - ACARS SIGN-IN',
             'TEST' => 'TEST - ACARS LINK',
             'VATSIM' => 'VATSIM - VATSIM FLIGHTS',
@@ -230,6 +232,7 @@ final class Requests
     private function flightFeedAvailable(string $command): bool
     {
         return match ($command) {
+            'STAND' => $this->hoppie->network() === Hoppie::VATSIM && $this->vatsim->enabled() && $this->arrivals !== null,
             'VATSIM' => $this->vatsim->enabled(),
             'IVAO' => $this->ivao !== null,
             default => true,
@@ -262,6 +265,22 @@ final class Requests
             }
         }
         return self::pages($station, 'FLTINFO', $columns, $rows);
+    }
+
+    private function standInfo(string $station, string $callsign): string
+    {
+        if (!$this->flightFeedAvailable('STAND')) {
+            return frameTelex($station, 'VATSIM UK ONLY', 'STAND');
+        }
+        // Never resolve a UKCP assignment against a booking or another network.
+        [$flights, $failed] = $this->flights('VATSIM');
+        $airport = $flights[$callsign]['arrival'] ?? null;
+        if ($airport === null) {
+            return frameTelex($station, $failed ? 'DATA UNAVAILABLE' : 'NO ACTIVE FLIGHT PLAN', 'STAND');
+        }
+        $stand = $this->arrivals->assignedStand($airport, $callsign);
+        $body = $stand === null ? "{$airport} NO STAND INFO" : "{$airport} EXPECT {$stand}";
+        return frameTelex($station, $body . "\nSUBJECT TO ATC", 'STAND');
     }
 
     private function flightInfo(string $station, string $command, string $callsign): string

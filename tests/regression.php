@@ -1227,7 +1227,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     $now = gmdate('dHi') . 'Z';
     $http = new FakeHttp([
         'Hoppie poll' => ['ok {EXV401 telex {HELP}} {EXV401 telex {LOGON}} {EXV401 telex {LOGIN}} {EXV401 telex {START}} '
-            . '{EXV401 telex {VATSIM}} {EXV401 telex {FRIENDS}} {EXV401 telex {ARRINFO}} '
+            . '{EXV401 telex {VATSIM}} {EXV401 telex {FRIENDS}} {EXV401 telex {ARRINFO}} {EXV401 telex {STAND}} {EXV401 telex {STAND}} '
             . '{EXV401 telex {DEPINFO}} {EXV401 telex {METAR EDDF}}', 'ok {EXV401 telex {HELP}}'],
         'Hoppie ping' => ['ok {EXV EXV401}'],
         'Hoppie telex' => array_fill(0, 15, 'ok'),
@@ -1238,6 +1238,8 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
             ],
             'atis' => [],
         ]],
+        'UKCP stand catalog' => [['EGLL' => [['id' => 508, 'identifier' => '512A']]]],
+        'UKCP assignments' => [[['callsign' => 'EXV401', 'stand_id' => 508]]],
         'VATSIM METAR' => ["EGLL {$now} 22005KT CAVOK 10/04 Q1013", "EDDH {$now} 22005KT CAVOK 10/04 Q1013",
             "EDDF {$now} 22005KT CAVOK 10/04 Q1013"],
     ]);
@@ -1245,7 +1247,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     $hoppie = new Hoppie($http, 'test-logon', ['EXV']);
     $routes = ['EXV' => 'EXV'];
     $arrivals = new Arrivals(null, $vatsim, $hoppie, $settings, $delivery, Config::load($directory, useEnvironment: false),
-        $routes, null, $report);
+        $routes, new Ukcp($http, $cache), $report);
     $departures = new Departures($vatsim, new Airports($http, $cache), $hoppie, $settings, $delivery, $routes, $report);
     $map = static fn (): array => [['booking' => ['callsign' => 'EXV403'],
         'departureAirport' => ['icao' => 'EDDF'], 'arrivalAirport' => ['icao' => 'EDDM']]];
@@ -1272,6 +1274,22 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         && str_contains($all, "PAGE 2/2\nFLIGHT  DEP  ARR  NETW")
         && !str_contains($all, '1234567') && !str_contains($all, 'OTHER1') && !str_contains($all, 'LEBL'),
         'Use names or source labels, preserve aligned routes and repeat the column headers on subsequent pages.');
+    expect(substr_count($all, "STAND FROM EXV\n\nEGLL EXPECT 512A\nSUBJECT TO ATC") === 1
+        && str_contains($all, 'GATE  512A') && array_count_values(array_column($http->calls, 'service'))['UKCP assignments'] === 1,
+        'Share one UKCP lookup across ARRINFO without ATIS and duplicate STAND requests.');
+    expect($arrivals->assignedStand('EGLL', 'EXV401A') === null && $arrivals->assignedStand('EDDH', 'EXV401') === null,
+        'Ignore assignments for another callsign or airport.');
+    $ivaoHttp = new FakeHttp([
+        'Hoppie IVAO poll' => ['ok {EXV401 telex {STAND}}'],
+        'Hoppie IVAO ping' => ['ok {EXV EXV401}'],
+        'Hoppie IVAO telex' => ['ok'],
+    ]);
+    $ivaoClient = new Hoppie($ivaoHttp, 'fixture-ivao', ['EXV'], network: Hoppie::IVAO);
+    (new Requests($ivaoClient, $vatsim, ['EXV'], $report, $settings, $cache, arrivals: $arrivals))->poll('EXV');
+    expect(in_array(frameTelex('EXV', 'VATSIM UK ONLY', 'STAND'), array_column(array_column($ivaoHttp->calls, 'form'), 'packet'), true),
+        'Never forward VATSIM stands to the same callsign on IVAO.');
+    $cache->expire('ukcp-stands');
+    $cache->expire('ukcp-stands-daily-refresh');
     expect(str_contains($all, 'ARRINFO FROM EXV') && str_contains($all, 'DEPINFO FROM EXV')
         && str_contains($all, "RMK   CHECK THE COMPANY\nBRIEFING") && str_contains($all, "METAR FROM EXV\n\nMETAR EDDF"),
         'Explicit info requests and METAR work independently of scheduled notifications.');
@@ -1299,7 +1317,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         && str_starts_with($helpPages[1], "SYSINFO FROM EXV\n\nACARS COMMANDS 2/2\n"),
         'Number the HELP pages directly in the title.');
     preg_match_all('/^([A-Z]+(?:\/[A-Z]+)?)(?: ICAO)? - /m', implode("\n", $helpPages), $listed);
-    expect($listed[1] === ['ARRINFO', 'DEPINFO', 'FRIENDS', 'HELP', 'LOGON/START', 'METAR', 'TEST', 'VATSIM']
+    expect($listed[1] === ['ARRINFO', 'DEPINFO', 'FRIENDS', 'HELP', 'LOGON/START', 'METAR', 'STAND', 'TEST', 'VATSIM']
         && max(array_map('strlen', $helpPages)) <= Hoppie::TELEX_MAX_LENGTH,
         'List enabled commands alphabetically, combine LOGON and START, and omit LOGIN.');
     foreach (['HELP', 'START', 'dep_remark'] as $name) {
