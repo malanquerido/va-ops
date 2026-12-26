@@ -190,7 +190,7 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
         if ($url !== null) {
             echo ' href="', escape($url), '" target="_blank" rel="noopener noreferrer"';
         } else {
-            $reason = $status === 'Online' ? $network['label'] . ': Tracking link unavailable.'
+            $reason = $status === 'Online' ? ($network['tooltip'] ?? $network['label'] . ': Online') . '. Tracking link unavailable.'
                 : ($network['tooltip'] ?? ($network['label'] . ': ' . $status));
             echo ' type="button" disabled title="', escape($reason), '" data-disabled-reason="', escape($reason), '"';
         }

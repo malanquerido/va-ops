@@ -75,7 +75,7 @@ At the departure stand, pilots connect with their flight callsign and send `LOGO
 
 Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie network to a vAMSYS flight with an ETA. The reply lists up to five company departures from the destination in the next three hours after ETA, subject to packet size. For example, `EXV305 EDDM 0015Z 25M!` means 25 minutes between ETA and planned off-block time. `!` indicates a gap below the company threshold. The threshold is advisory. These are possible itineraries only. Passenger bookings and confirmed connections are unavailable.
 
-On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. An online VATSIM or IVAO connection with **No FPL** means the network feed has no flight plan for that connection. OPS shows this on an existing vAMSYS row and in FLT INFO. Standalone connections without a flight plan stay hidden.
+On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. A yellow question mark means the VATSIM or IVAO connection is online but the feed has no flight plan. Hover for details or tap an unlinked indicator on a touchscreen. A grey question mark means the network status is unknown. OPS shows this on an existing vAMSYS row and in FLT INFO. Standalone connections without a flight plan stay hidden.
 
 **Flight Watch** lists flights with a tight connection or a projected delay of more than 15 minutes. It compares ETA with scheduled arrival and off-block time with scheduled departure. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
 

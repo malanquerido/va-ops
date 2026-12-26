@@ -39,6 +39,29 @@ function noticeHarness() {
     };
 }
 
+test('touch titles use the current notice region and leave links and desktop clicks alone', () => {
+    const tapped = vm.runInNewContext(feedbackScript + '\nshowTappedTitle', { window: { matchMedia: () => ({ matches: false }) } });
+    const view = noticeHarness();
+    view.notice.querySelector = () => view.notice.children.find(child => child.dataset.state === 'tooltip');
+    const item = { getAttribute: () => 'VATSIM: Online – No flight plan available', closest: () => null };
+    const target = { closest: selector => selector === '[title]' ? item : null };
+    tapped({ target, pointerType: 'mouse' }, view.notice);
+    assert.equal(view.notice.children.length, 0);
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    assert.equal(view.notice.children.length, 1);
+    assert.equal(view.textContent, item.getAttribute());
+    const dialog = noticeHarness();
+    dialog.notice.querySelector = () => null;
+    item.closest = () => ({ querySelector: () => dialog.notice });
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    assert.equal(dialog.state, 'tooltip');
+    target.closest = selector => selector === '[title]' ? item : { href: '/tracker' };
+    item.getAttribute = () => 'Tracker';
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    assert.notEqual(dialog.textContent, 'Tracker');
+});
+
 test('notices stack and dismiss independently with the configured lifetimes', () => {
     const { beginActionFeedback } = vm.runInNewContext(feedbackScript + '\n({ beginActionFeedback })');
     const view = noticeHarness();

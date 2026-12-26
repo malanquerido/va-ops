@@ -305,11 +305,12 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
     $dual = $combineAtcNetworks && count($atcSources) === 2;
     $noPlan = $atcNetwork !== null && !empty($sources[$atcNetwork])
         && ($flight[$atcNetwork]['has_flight_plan'] ?? null) === false;
+    $planHint = $noPlan ? ' – No flight plan available' : '';
     $tooltip = [];
     if ($dual) {
         foreach ($atcSources as $source => $name) {
             $state = !$sources[$source] ? 'Unknown' : (isset($flight[$source]) ? 'Online' : 'Offline');
-            $tooltip[] = $name . ': ' . $state . ($source === $atcNetwork && $noPlan ? ' – No FPL' : '');
+            $tooltip[] = $name . ': ' . $state . ($source === $atcNetwork ? $planHint : '');
         }
     }
     $networks = [];
@@ -354,7 +355,7 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
         }
         if ($key === $atcNetwork && $status === 'Online' && $noPlan) {
             $networks[$key]['noPlan'] = true;
-            $networks[$key]['tooltip'] ??= $label . ': Online – No FPL';
+            $networks[$key]['tooltip'] ??= $label . ': Online' . $planHint;
         }
     }
     return $networks;
@@ -362,7 +363,7 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
 
 function renderFlightNetwork(string $label, string $status, ?string $tooltip = null, ?string $active = null, bool $noPlan = false): void
 {
-    $icon = match ($status) {
+    $icon = match ($noPlan ? 'No plan' : $status) {
         'Online' => '<path d="m4.7 8 2.2 2.2 4.4-4.4"/>',
         'Offline' => '<path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8"/>',
         default => '<path d="M6.3 6.3a1.7 1.7 0 1 1 2.6 1.4c-.6.4-.9.7-.9 1.4m0 1.9v.1"/>',
@@ -374,10 +375,8 @@ function renderFlightNetwork(string $label, string $status, ?string $tooltip = n
     } else {
         echo escape($label);
     }
-    if ($noPlan) {
-        echo '<span class="no-fpl">No FPL</span>';
-    }
-    echo '<svg viewBox="0 0 16 16" role="img" aria-label="', escape($status),
+    echo '<svg', $noPlan ? ' class="missing-plan"' : '', ' viewBox="0 0 16 16" role="img" aria-label="',
+        escape($noPlan ? ($tooltip ?? $status) : $status),
         '" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">',
         '<circle cx="8" cy="8" r="7"/>', $icon, '</svg></span>';
 }

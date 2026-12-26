@@ -568,7 +568,11 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 .flight-network:is([data-state="offline"], [data-state="unknown"]) { color: #a9bdc5; }
 .flight-network-pair { color: #a9bdc5; }
 .flight-network[data-state="online"] .flight-network-pair .is-active { color: #fff; }
-.flight-network[data-state="unknown"] svg { color: var(--status-pending); }
+.flight-network[data-state="online"] svg.missing-plan { color: #ffda65; fill: #493b19; }
+@media (hover: none) {
+    :is(span, small, progress)[title] { cursor: pointer; }
+}
+.action-toast[data-state="tooltip"] .action-toast-content > span { white-space: pre-line; }
 .flight-action { text-align: end; white-space: nowrap; }
 .flight-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
 .flight-action > .flight-actions { flex-wrap: nowrap; }
@@ -690,14 +694,6 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .telex-setting-row { grid-template-columns: minmax(0, 1fr); }
 }
 
-.no-fpl {
-    padding: .05rem .3rem;
-    border-radius: .25rem;
-    background: #4a391f;
-    color: var(--status-pending);
-    font-size: .73rem;
-    font-weight: 650;
-}
 .flight-views {
     display: grid;
     grid-auto-flow: column;

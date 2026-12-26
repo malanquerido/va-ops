@@ -1574,13 +1574,14 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         $panel = activeFlightsPanel($snapshot, ['EXV' => 'EXV'], [], Config::load(__DIR__, useEnvironment: false), false);
         $info = renderFlightInfo('EXV521', $row, $atcSources, null, null, $now, false);
         foreach ([$panel, $info] as $html) {
-            expect(str_contains($html, "$name: Online – No FPL") && str_contains($html, 'class="no-fpl">No FPL')
+            expect(str_contains($html, "$name: Online – No flight plan available") && str_contains($html, '<svg class="missing-plan"')
+                && !str_contains($html, '>No FPL<')
                 && !str_contains($html, 'EXV522'), 'Show planless connectivity only for the existing flight.');
         }
         expect(str_contains($info, 'data-state="online" href="https://'), 'Keep the tracker link for a connected pilot.');
         $snapshot['sources'][$source] = false;
         $stale = activeFlightsPanel($snapshot, [], [], Config::load(__DIR__, useEnvironment: false), false);
-        expect(str_contains($stale, "$name: Unknown") && !str_contains($stale, 'No FPL'), 'A stale feed cannot confirm a planless login.');
+        expect(str_contains($stale, "$name: Unknown") && !str_contains($stale, 'missing-plan'), 'A stale feed cannot confirm a planless login.');
         $row[$source]['has_flight_plan'] = true;
         expect(!isset(flightNetworks($row, $atcSources, null)[$source]['noPlan']), 'Remove the badge when the flight plan appears.');
     }

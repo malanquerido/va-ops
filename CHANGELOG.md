@@ -35,7 +35,7 @@
 
 ### Fixed
 
-- Show connected VATSIM and IVAO flights without a flight plan as online with a No FPL badge in both Flights and FLT INFO.
+- Show connected VATSIM and IVAO flights without a flight plan as online with a yellow question mark in both Flights and FLT INFO. Tap unlinked indicators on touchscreens to read their tooltips.
 
 ## v1.0.1
 

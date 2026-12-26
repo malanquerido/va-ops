@@ -469,6 +469,7 @@ async function openFlightInfo(button) {
 }
 
 document.addEventListener('click', async event => {
+    showTappedTitle(event, pageActionNotice);
     const flightInfoButton = event.target.closest('[data-flight-info]');
     if (flightInfoButton) {
         await openFlightInfo(flightInfoButton);
