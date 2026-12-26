@@ -9,6 +9,8 @@ use SQLite3;
 
 final class DatabaseBackups
 {
+    private const MIGRATION_LIMIT = 3;
+    private const ID_PATTERN = '/^\d{8}-\d{6}-[a-f0-9]{10}$/D';
     private string $root;
 
     public function __construct(private string $directory)
@@ -72,6 +74,60 @@ final class DatabaseBackups
         return $id;
     }
 
+    /** Rotate only verified migration sets under the same exclusive locks as create(). */
+    public function createMigration(array $names): ?string
+    {
+        $current = $this->create($names);
+        if ($current === null) {
+            return null;
+        }
+        // IDs have random suffixes, so retain sub-second ordering for rapid retries.
+        $stamp = sprintf('%.0F', microtime(true) * 1000000);
+        if (file_put_contents("$this->root/$current/migration", $stamp) !== strlen($stamp)) {
+            throw new RuntimeException('Cannot mark migration backup.');
+        }
+        $older = [];
+        foreach (scandir($this->root) ?: [] as $id) {
+            $folder = "$this->root/$id";
+            $marker = "$folder/migration";
+            if ($id === $current || !preg_match(self::ID_PATTERN, $id) || is_link($folder)
+                || is_link($marker) || !is_file($marker) || !is_file("$folder/versions.json")) {
+                continue;
+            }
+            $created = file_get_contents($marker);
+            if (is_string($created) && preg_match('/^[0-9]{16}$/D', $created)) {
+                $older[$folder] = $created;
+            }
+        }
+        arsort($older, SORT_STRING);
+        foreach (array_slice(array_keys($older), self::MIGRATION_LIMIT - 1) as $folder) {
+            $this->removeMigration($folder);
+        }
+        return $current;
+    }
+
+    private function removeMigration(string $folder): void
+    {
+        $files = array_diff(scandir($folder) ?: [], ['.', '..']);
+        $allowed = ['versions.json', 'migration'];
+        foreach (array_keys(Schema::TARGETS) as $name) {
+            $allowed[] = "$name.sqlite3";
+        }
+        // Never recurse into an unexpected directory or follow a link.
+        foreach ($files as $file) {
+            if (!in_array($file, $allowed, true) || is_link("$folder/$file") || !is_file("$folder/$file")) {
+                error_log('Skipping unexpected migration backup contents in ' . basename($folder));
+                return;
+            }
+        }
+        foreach ($files as $file) {
+            if (!unlink("$folder/$file")) {
+                return;
+            }
+        }
+        rmdir($folder);
+    }
+
     public function available(): array
     {
         $sets = [];
@@ -83,7 +139,7 @@ final class DatabaseBackups
 
     public function restore(string $id, string $name): string
     {
-        if (!preg_match('/^\d{8}-\d{6}-[a-f0-9]{10}$/D', $id) || !isset(Schema::TARGETS[$name])) {
+        if (!preg_match(self::ID_PATTERN, $id) || !isset(Schema::TARGETS[$name])) {
             throw new RuntimeException('Invalid backup ID or database.');
         }
         $version = $this->available()[$id][$name] ?? null;

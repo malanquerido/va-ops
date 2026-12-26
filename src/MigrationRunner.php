@@ -101,7 +101,7 @@ final class MigrationRunner
                 throw new RuntimeException('Cannot enable database maintenance.');
             }
             $plan = $this->plan($versions);
-            $backup = (new DatabaseBackups($this->directory))->create(array_keys($plan));
+            $backup = (new DatabaseBackups($this->directory))->createMigration(array_keys($plan));
             foreach ($plan as $name => $steps) {
                 $db = openDatabase($this->directory, "$name.sqlite3", migrating: true);
                 try {

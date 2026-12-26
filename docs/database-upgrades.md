@@ -34,7 +34,20 @@ php cli.php restore BACKUP_ID settings --confirm
 
 Choose one of `settings`, `acars`, `worker`, or `cache` per command. Restore related files from the same backup when necessary. The command creates a safety copy of the current file first. Check the target code's schema versions before resuming. This release refuses newer database versions. Software predating the migration runner has no such guard. Restoring ACARS may lose recent messages or cause duplicate notifications. Review pending deliveries before re-enabling the worker.
 
-Snapshots in `db/backups/` are retained until an operator removes them. Monitor free space and apply the airline's retention policy. The database backups exclude configuration, sessions and other non-SQLite files.
+After creating a complete pre-migration snapshot, the worker or CLI keeps the newest three marked migration sets in `db/backups/` across all databases. A set can cover only some databases. Manual backups, safety copies created by restore and legacy snapshots without a migration marker remain until an operator removes them. Monitor free space and apply the airline's retention policy. The database backups exclude configuration, sessions and other non-SQLite files.
+
+## Live data retention
+
+The regular worker runs history cleanup once per UTC day. Backups keep their original contents independently of live cleanup.
+
+| Database | Retention |
+|---|---|
+| Settings | Preferences, templates and fleet configuration persist until changed or removed. |
+| ACARS | Messages, submissions and related records expire after one year. Arrival, departure and vIFF delivery state use one year since the last update. The latest landing contact state persists per network and callsign to enforce the contact requirement across worker restarts. |
+| Worker | Cron events expire after one year. Outage state clears on recovery. The last cleanup day is overwritten. |
+| Cache | Each regular run removes expired entries. The flight board lasts twice the configured live data age. Confirmed matches support reconnection for 24 hours. Some snapshots such as airports, fleet and UKCP stands remain until replaced. |
+
+SQLite can reuse freed pages without immediately reducing file size.
 
 ## Adding a migration
 

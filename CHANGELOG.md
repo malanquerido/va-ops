@@ -4,6 +4,7 @@
 
 ### New
 
+- Keep the three newest marked pre-migration backup sets. Preserve manual backups and restore safety copies.
 - Upgrade SQLite databases in order before worker startup. Back up affected files and support offline migration rehearsals, manual backups and guarded restoration through the CLI.
 - Show both pilots of a confirmed shared cockpit and display diversions in Flights and FLT INFO.
 - Use the reachable Hoppie alias for a confirmed flight. Flag conflicts in Flight Watch and support one neutral callsign notice.

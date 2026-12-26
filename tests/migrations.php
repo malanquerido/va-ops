@@ -68,6 +68,22 @@ function exerciseMigrations(string $root): void
         $runner->migrate();
         expect(!(new Settings($directory))->aircraftPolicy()['active'], 'Restored settings survive re-migration.');
 
+        $manual = $backups->create(['settings']);
+        $recent = [];
+        for ($i = 0; $i < 4; ++$i) {
+            $db = openDatabase($directory, 'acars.sqlite3');
+            $db->exec('PRAGMA user_version = 1');
+            $db->close();
+            $recent[] = $runner->migrate(automatic: true);
+        }
+        $kept = $backups->available();
+        expect(count($kept) === 5 && isset($kept[$manual], $kept[$safety])
+            && !is_dir("$directory/backups/$snapshot") && !is_dir("$directory/backups/$recent[0]")
+            && !array_diff(array_slice($recent, 1), array_keys($kept)),
+            'Keep three latest migration sets plus manual and restore safety copies.');
+        expect($backups->createMigration([]) === null && $backups->available() === $kept,
+            'No rotation without a completed snapshot.');
+
         $db = openDatabase($directory, 'settings.sqlite3');
         $db->exec('PRAGMA user_version = 9999');
         $db->close();
