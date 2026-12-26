@@ -22,14 +22,18 @@ function exerciseMigrations(string $root): void
 {
     $legacy = new SQLite3(':memory:');
     $legacy->enableExceptions(true);
-    foreach (range(1, 4) as $step) {
-        (require glob(__DIR__ . "/../migrations/acars/00{$step}_*.php")[0])($legacy);
-    }
+    (require __DIR__ . '/../migrations/acars/001_initial.php')($legacy);
+    $legacy->exec("INSERT INTO arrival_contacts(network, aircraft, waiting) VALUES('hoppie','EXV123',1)");
     $legacy->exec("INSERT INTO messages(stamp,station,aircraft,kind,body,status)
         VALUES(123,'EXV','EXV123','manual_in','OLD LEG','received')");
-    (require __DIR__ . '/../migrations/acars/005_operational_flights.php')($legacy);
+    (require __DIR__ . '/../migrations/acars/002_operations.php')($legacy);
     expect($legacy->querySingle("SELECT count(*) FROM messages WHERE body='OLD LEG' AND operational_flight_id IS NULL") === 1,
-        'Upgrade v4 archives without assigning historical messages to current callsigns.');
+        'Upgrade v1 archives without assigning historical messages to current callsigns.');
+    expect($legacy->querySingle("SELECT landed_at FROM arrival_contacts WHERE aircraft='EXV123'") > 0
+        && $legacy->querySingle("SELECT count(*) FROM pragma_table_info('automatic_messages') WHERE name='departure_std'") === 1
+        && $legacy->querySingle("SELECT count(*) FROM pragma_table_info('viff_timings') WHERE name='confirmed'") === 1
+        && $legacy->querySingle('SELECT changed_at FROM messages') === null,
+        'Preserve legacy contact holds and install departure, timing and message changes together.');
     $legacy->close();
 
     $directory = $root . '/migration-fixture';

@@ -58,7 +58,7 @@ A unique scheduled booking may preview a fresh SI session with matching callsign
 
 ## Operational flight records
 
-ACARS migration 005 adds an internal flight ID. The worker stores source sessions, callsigns, route endpoints and the diversion destination. It keeps positions in the live cache. A scheduled booking stays separate from a network track during provisional matching. When the matcher confirms a group, OPS consolidates its source references and messages, including both shared cockpit bookings.
+ACARS migration 002 adds an internal flight ID. The worker stores source sessions, callsigns, route endpoints and the diversion destination. It keeps positions in the live cache. A scheduled booking stays separate from a network track during provisional matching. When the matcher confirms a group, OPS consolidates its source references and messages, including both shared cockpit bookings.
 
 A new booking or a changed departure on a continuous ATC connection starts a separate leg. A reconnect needs a surviving identifier such as a confirmed booking. A Hoppie callsign alone cannot carry history across sessions. A flight with no remaining messages is eligible for daily cleanup after 48 hours of inactivity.
 
