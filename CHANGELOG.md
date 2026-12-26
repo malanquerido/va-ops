@@ -15,7 +15,7 @@
 ### Changed
 
 - Rename the automatic stand update setting to “Send stand updates after Arrival Info” and retain its saved value.
-- Link the personal ACARS unread total to an unread-only view. Label mobile sorting controls on ACARS and Flights.
+- Add Show unread and Reset filters on mobile ACARS. Group compact mobile sort controls and support sorting flights by destination and UTC time.
 - Display flight counts and filters in a responsive dashboard with highlighted alerts.
 - Expire pending automatic TELEX after landing and wait for fresh aircraft contact on the same Hoppie network.
 - Check UKCP for Arrival Info even when the destination has no arrival ATIS.

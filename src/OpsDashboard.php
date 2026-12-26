@@ -191,9 +191,10 @@ function renderAcarsTable(
         '"><h2 tabindex="-1">ACARS</h2>',
         '<div class="message-summary" role="status">',
         '<a data-message-notice href="./acars?type=unread#messages-dashboard" hidden></a>',
-        '<a data-unread-reset data-clear-filters href="./acars#messages-dashboard" hidden>Show all messages</a></div>',
+        '</div><div class="mobile-message-actions">',
         '<button type="button" class="message-filter-toggle" data-message-filter-toggle',
-        ' aria-expanded="false" aria-controls="message-filter-row" hidden>Show filters</button>';
+        ' aria-expanded="false" aria-controls="message-filter-row" hidden>Show filters</button>',
+        '<a class="button" data-unread-toggle href="./acars?type=unread#messages-dashboard" hidden>Show unread</a></div>';
     $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], opsPageNumber('message_page'), $flights, array_keys($hoppie));
     $order = ($filters['order'] ?? '') === 'asc' ? 'asc' : 'desc';
     $sort = ($filters['sort'] ?? '') === 'callsign' ? 'callsign' : 'time';
@@ -417,7 +418,8 @@ function activeFlightAircraft(array $flight): ?string
 
 function activeFlightSortColumns(): array
 {
-    return ['callsign' => 'Callsign', 'pilot' => 'Pilot', 'origin' => 'Origin', 'status' => 'Status'];
+    return ['callsign' => 'Callsign', 'pilot' => 'Pilot', 'origin' => 'Origin', 'destination' => 'Destination',
+        'time' => 'Time', 'status' => 'Status'];
 }
 
 function activeFlightSort(): array
@@ -466,7 +468,7 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
             'destination' => $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? null,
             'actual' => $flight['vamsys']['phase'] ?? null, 'estimated' => $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null,
             'phaseSource' => isset($network['sample']['phase']) ? (isset($flight['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
-            'timing' => $timing,
+            'timing' => $timing, 'time' => $timing['value'] ?? null,
             'delay' => flightWatchDelay($leg, $timing),
             'firstConnection' => ($timing['label'] ?? '') === 'ETA' ? ($leg['connections']['options'][0] ?? null) : null,
         ];
@@ -488,6 +490,14 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
     return $rows;
 }
 
+function mobileSortLabel(string $field): string
+{
+    return match ($field) {
+        'callsign' => 'C/S', 'pilot' => 'PIC', 'origin' => 'DEP',
+        'destination' => 'ARR', 'time' => 'UTC', 'status' => 'STS',
+    };
+}
+
 function renderSortArrows(): void
 {
     echo '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
@@ -496,7 +506,7 @@ function renderSortArrows(): void
         '<path class="sort-arrow-down" d="M11 4v8m-2-2 2 2 2-2"/></svg>';
 }
 
-function renderActiveFlightSortLink(string $field, string $label, string $column, string $order, array $query): void
+function renderActiveFlightSortLink(string $field, string $label, string $column, string $order, array $query, bool $mobile = false): void
 {
     $selected = $field === $column;
     $next = $selected && $order === 'asc' ? 'desc' : 'asc';
@@ -505,6 +515,9 @@ function renderActiveFlightSortLink(string $field, string $label, string $column
     echo '<a class="message-header-icon flight-sort-icon" href="', escape($url), '" data-flight-sort-link="', escape($field),
         '" data-sort-direction="', $selected ? $order : '', '" aria-label="Sort flights by ', escape($label), ', ', $direction,
         '" title="Sort by ', escape($label), ', ', $direction, '">';
+    if ($mobile) {
+        echo mobileSortLabel($field);
+    }
     renderSortArrows();
     echo '</a>';
 }
@@ -521,9 +534,7 @@ function renderMobileFlightSort(string $column, string $order, array $query): vo
 {
     echo '<div class="flight-sort-mobile" role="group" aria-label="Sort active flights"><strong class="mobile-sort-label">Sort by</strong>';
     foreach (activeFlightSortColumns() as $field => $label) {
-        echo '<span>', escape($label);
-        renderActiveFlightSortLink($field, $label, $column, $order, $query);
-        echo '</span>';
+        renderActiveFlightSortLink($field, $label, $column, $order, $query, mobile: true);
     }
     echo '</div>';
 }
@@ -643,8 +654,8 @@ function renderActiveFlights(
     renderMobileFlightSort($column, $order, $query);
     echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
     foreach (activeFlightSortColumns() as $field => $label) {
-        if ($field === 'status') {
-            echo '<th scope="col">Dest.</th><th scope="col">A/C</th><th scope="col">Time</th>';
+        if ($field === 'time') {
+            echo '<th scope="col">A/C</th>';
         }
         renderActiveFlightSortHeading($field, $label, $column, $order, $query);
     }
@@ -784,11 +795,12 @@ function renderMessageSortHeading(string $field, string $label, string $sort, st
     $hint = 'Sort messages by ' . $label . ', ' . ($next === 'asc' ? 'ascending' : 'descending');
     echo '<th scope="col" data-message-sort-heading="', $field, '"',
         $selected ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
-        '><div class="message-heading-tools"><span>',
-        $field === 'callsign' ? '<span class="message-station-prefix">Station ↔ </span>' : '', escape($label),
+        '><div class="message-heading-tools"><span class="message-sort-full">',
+        $field === 'callsign' ? 'Station ↔ ' : '', escape($label),
         '</span><button type="button" class="message-header-icon" data-message-sort="', $field,
         '" data-sort-label="', escape($label), '" data-sort-direction="', $selected ? $order : '',
         '" aria-label="', escape($hint), '" title="', escape($hint), '">';
+    echo '<span class="message-sort-short">', mobileSortLabel($field), '</span>';
     renderSortArrows();
     echo '</button></div></th>';
 }

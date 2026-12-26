@@ -180,8 +180,9 @@ textarea.telex-text, .telex-frame .telex-editor { white-space: break-spaces; wor
 .message-callsign[title] { text-decoration: underline dotted; }
 .message-dispatcher { display: block; white-space: normal; overflow-wrap: anywhere; }
 .button-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
-.message-filter-toggle { display: none; }
-.message-filter-row { background: #14222a; }
+.mobile-message-actions, .message-sort-short { display: none; }
+.message-filter-row, .responsive-table thead th, .flight-sort-mobile,
+[data-message-filters] :is(.mobile-sort-label, .message-column-headings) { background: #14222a; }
 .message-filter-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 .message-filter-controls label { font-size: .85rem; }
 .message-filter-actions { text-align: right; }
@@ -613,17 +614,31 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .filter-toggle input { flex-shrink: 0; }
     .templates { align-items: stretch; }
     .templates button { flex: 1 1 13rem; }
-    .flight-sort-mobile { display: flex; flex-wrap: wrap; gap: .125rem .5rem; margin-bottom: .5rem; }
+    .flight-sort-mobile {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        margin-bottom: .5rem;
+        padding: .5rem .125rem .25rem;
+        border-radius: .4rem;
+    }
+    .flight-sort-mobile .flight-sort-icon {
+        width: 100%;
+        grid-template-rows: auto auto;
+        align-content: center;
+        gap: .15rem;
+        font-size: .75rem;
+        font-weight: 650;
+    }
     .mobile-sort-label {
         display: block;
-        flex-basis: 100%;
+        grid-column: 1 / -1;
+        padding: 0 .4rem .25rem;
         color: #a9bdc5;
         font-size: .8rem;
         font-weight: 650;
         letter-spacing: .06em;
         text-transform: uppercase;
     }
-    .flight-sort-mobile > span { display: inline-flex; align-items: center; gap: .125rem; }
     .responsive-table .flight-sort-icon { display: none; }
     .responsive-table, .responsive-table tbody, .responsive-table tr { display: block; }
     .responsive-table thead {
@@ -673,7 +688,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         clip-path: none;
         white-space: normal;
     }
-    [data-message-filters] .mobile-sort-label { border: 0; padding: .25rem 0 0; }
+    [data-message-filters] .mobile-sort-label { border: 0; padding: .5rem .5rem 0; }
     [data-message-filters] .mobile-sort-label td { padding: 0; }
     [data-message-filters] .message-heading-label { display: none; }
     [data-message-filters] .message-column-headings [data-message-heading] { margin-left: auto; }
@@ -693,8 +708,11 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         white-space: nowrap;
     }
     .message-header-icon { width: 2.75rem; min-height: 2.75rem; }
-    .message-station-prefix { display: none; }
-    .message-filter-toggle { display: inline-block; margin-bottom: .65rem; }
+    .message-summary, .message-sort-full { display: none; }
+    .message-sort-short { display: inline; }
+    [data-message-sort] { width: auto; grid-auto-flow: column; gap: .35rem; padding: 0 .5rem; font-size: .8rem; font-weight: 650; }
+    .mobile-message-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin-bottom: .65rem; }
+    .mobile-message-actions > * { font-size: .875rem; padding-inline: .2rem; }
     #messages-dashboard:has(.message-filter-toggle[aria-expanded="false"]:not([hidden])) .message-filter-row {
         display: none;
     }

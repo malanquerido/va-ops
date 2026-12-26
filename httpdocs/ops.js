@@ -671,8 +671,16 @@ function initMessageFilters(form) {
     const sortButtons = form.querySelectorAll('[data-message-sort]');
     const clearButtons = form.querySelectorAll('[data-clear-filter]');
     let cancelFeedback;
-    const unreadReset = board.querySelector('[data-unread-reset]');
-    if (unreadReset) unreadReset.hidden = new URL(window.location.href).searchParams.get('type') !== 'unread';
+    const unreadToggle = board.querySelector('[data-unread-toggle]');
+    function syncUnreadToggle(url) {
+        if (!unreadToggle) return;
+        const unread = url.searchParams.get('type') === 'unread';
+        unreadToggle.textContent = unread ? 'Reset filters' : 'Show unread';
+        unreadToggle.href = unread ? './acars#messages-dashboard' : './acars?type=unread#messages-dashboard';
+        unreadToggle.toggleAttribute('data-clear-filters', unread);
+        unreadToggle.hidden = false;
+    }
+    syncUnreadToggle(new URL(window.location.href));
     const filterToggle = board.querySelector('[data-message-filter-toggle]');
     if (filterToggle) {
         filterToggle.hidden = false;
@@ -736,7 +744,7 @@ function initMessageFilters(form) {
             if (listingRequest !== request) return;
             if (!data.listing) throw new Error('Could not refresh the message list.');
             updateMessageListing(data);
-            if (unreadReset) unreadReset.hidden = destination.searchParams.get('type') !== 'unread';
+            syncUnreadToggle(destination);
             showSortOrder(destination.searchParams.get('message_sort') === 'callsign' ? 'callsign' : 'time',
                 destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc');
             showUnread(data.unread);

@@ -56,7 +56,7 @@ The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES
 
 **Flights** shows company flights from vAMSYS, Hoppie and the enabled VATSIM, IVAO and SayIntentions feeds. Open **FLT INFO** for the route, timings and telemetry. **ACARS** shows the TELEX log and lets you reply or resend through Hoppie. In **Settings**, **Results per page** and **App refresh rate** apply to both views. Settings also covers alerts, pilot requests, automatic notifications, fleet eligibility and templates.
 
-Select the unread count above the ACARS filters to see all incoming manual messages you have not marked as read. The total includes other pages and messages outside the current filters. Resolving a delay and marking its message as read are separate actions. Select **Show all messages** to leave the unread view.
+On mobile, select **Show unread** next to **Show filters**. On desktop, select the unread count above the ACARS filters to see all incoming manual messages you have not marked as read. The total includes other pages and messages outside the current filters. Resolving a delay and marking its message as read are separate actions. Select **Reset filters** on mobile or clear the desktop filters to leave the unread view.
 
 ![Example Air OPS dashboard showing active flights and the TELEX message log](docs/images/ops-dashboard.png)
 

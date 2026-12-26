@@ -422,6 +422,8 @@ function exerciseActiveFlightSorting(): void
         ['callsign', 'asc', ['EXV1', 'EXV2', 'EXV4', 'EXV7', 'EXV10', 'EXV20']],
         ['pilot', 'asc', ['EXV7', 'EXV10', 'EXV20', 'EXV4', 'EXV2', 'EXV1']],
         ['origin', 'asc', ['EXV2', 'EXV10', 'EXV20', 'EXV7', 'EXV4', 'EXV1']],
+        ['destination', 'asc', ['EXV10', 'EXV7', 'EXV4', 'EXV20', 'EXV2', 'EXV1']],
+        ['time', 'asc', ['EXV4', 'EXV20', 'EXV2', 'EXV10', 'EXV7', 'EXV1']],
     ] as [$column, $direction, $expected]) {
         expect(array_column(activeFlightRows($snapshot, $column, $direction), 'callsign') === $expected,
             "Sort OPS flights by {$column} {$direction}.");
@@ -432,7 +434,8 @@ function exerciseActiveFlightSorting(): void
         $html = activeFlightsPanel($snapshot, $routes, [], Config::load(__DIR__, useEnvironment: false), false, 2);
         expect(str_contains($html, '>Company flights</h2>') && str_contains($html, 'aria-sort="descending"')
             && str_contains($html, 'class="flight-sort-mobile"') && str_contains($html, 'flight_sort=pilot&amp;flight_order=asc')
-            && str_contains($html, '<th scope="col">Dest.</th>') && !str_contains($html, 'data-flight-sort-link="destination"')
+            && str_contains($html, 'data-flight-sort-link="time"') && str_contains($html, 'data-flight-sort-link="destination"')
+            && str_contains($html, '>ARR<svg') && str_contains($html, '>UTC<svg')
             && !str_contains($html, 'message_page='),
             'Render the selected sort in Company flights independently of ACARS query parameters.');
         expect(str_contains($html, 'name="flight_page"') && str_contains($html, 'value="2" selected')
