@@ -419,14 +419,16 @@ function activeFlightAircraft(array $flight): ?string
 function activeFlightSortColumns(): array
 {
     return ['callsign' => 'Callsign', 'pilot' => 'Pilot', 'origin' => 'Origin', 'destination' => 'Destination',
-        'time' => 'Time', 'status' => 'Status'];
+        'status' => 'Status'];
 }
 
 function activeFlightSort(): array
 {
     $column = field($_GET, 'flight_sort');
-    return [isset(activeFlightSortColumns()[$column]) ? $column : 'status',
-        field($_GET, 'flight_order') === 'desc' ? 'desc' : 'asc'];
+    if (!isset(activeFlightSortColumns()[$column])) {
+        return ['status', 'asc'];
+    }
+    return [$column, field($_GET, 'flight_order') === 'desc' ? 'desc' : 'asc'];
 }
 
 function flightListQuery(): array
@@ -444,11 +446,10 @@ function flightListQuery(): array
 function flightWatchDelay(array $leg, ?array $timing): ?string
 {
     $label = $timing['label'] ?? '';
-    if (!in_array($label, ['ETA', 'OBT'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])
-        || ($label === 'OBT' && !empty($leg['atd']))) {
+    if (!in_array($label, ['ETA', 'OBT', 'TSAT', 'ATD'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])) {
         return null;
     }
-    $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? null;
+    $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
     $minutes = FlightPhase::scheduleDifference($scheduled, $timing['value'] ?? null);
     return $minutes > 15 ? $label . ' +' . $minutes . ' min' : null;
 }
@@ -468,7 +469,7 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
             'destination' => $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? null,
             'actual' => $flight['vamsys']['phase'] ?? null, 'estimated' => $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null,
             'phaseSource' => isset($network['sample']['phase']) ? (isset($flight['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
-            'timing' => $timing, 'time' => $timing['value'] ?? null,
+            'timing' => $timing,
             'delay' => flightWatchDelay($leg, $timing),
             'firstConnection' => ($timing['label'] ?? '') === 'ETA' ? ($leg['connections']['options'][0] ?? null) : null,
         ];
@@ -604,7 +605,7 @@ function renderActiveFlights(
         $matches = [
             'all' => true,
             'scheduled' => !empty($snapshot['sources']['vamsys']) && $row['actual'] === 'Scheduled',
-            'airborne' => ($row['timing']['label'] ?? '') === 'ETA',
+            'airborne' => in_array($row['timing']['label'] ?? '', ['ETA', 'ELDT'], true),
             'tight' => !empty($row['firstConnection']['tight']),
             'watch' => $row['delay'] !== null || !empty($row['firstConnection']['tight']),
         ];
@@ -641,7 +642,7 @@ function renderActiveFlights(
     }
     echo '</nav>';
     if ($view === 'watch') {
-        echo '<p class="muted">Flights over 15 minutes behind schedule (ETA or off-block time) or with a tight onward connection.</p>';
+        echo '<p class="muted">Flights over 15 minutes behind schedule (arrival or departure) or with a tight onward connection.</p>';
     }
     if (!$rows) {
         echo $view === 'all' ? '<p>No active company flights in the available sources.</p>' : '<p>No flights match this view.</p>';
@@ -654,8 +655,8 @@ function renderActiveFlights(
     renderMobileFlightSort($column, $order, $query);
     echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
     foreach (activeFlightSortColumns() as $field => $label) {
-        if ($field === 'time') {
-            echo '<th scope="col">A/C</th>';
+        if ($field === 'status') {
+            echo '<th scope="col">A/C</th><th scope="col">Time</th>';
         }
         renderActiveFlightSortHeading($field, $label, $column, $order, $query);
     }
@@ -689,7 +690,12 @@ function renderActiveFlights(
             '</td><td data-label="A/C">', escape($aircraft), '</td>';
         echo '<td data-label="Time">', $timing === null || $timing['value'] === '—' ? '—'
             : '<span class="message-token" title="' . escape($timing['description']) . '"><small class="muted">'
-                . escape($timing['label']) . '</small> ' . escape($timing['value']) . '</span>', '</td>';
+                . escape($timing['label']) . '</small> ' . escape($timing['value']) . '</span>';
+        if (isset($timing['forecast']) && !in_array($timing['label'], ['ETA', 'ELDT'], true)) {
+            echo '<br><span class="message-token" title="Estimated time of arrival (ETA). Based on ', escape($timing['forecast']['basis']),
+                '"><small class="muted">ETA</small> ', escape($timing['forecast']['value']), '</span>';
+        }
+        echo '</td>';
         echo '<td data-label="Status">';
         if ($actual === null && $estimated !== null) {
             echo '<small class="muted" title="Estimated from ', $phaseSource, ' telemetry">EST</small> ';

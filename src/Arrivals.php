@@ -16,6 +16,7 @@ final class Arrivals
     private int $minAltitude;
     private int $maxDistance;
     private int $etaBuffer;
+    private array $boardFlights = [];
 
     public function __construct(
         private ?Vamsys $vamsys,
@@ -292,6 +293,11 @@ final class Arrivals
         }
     }
 
+    public function useBoardFlights(array $flights): void
+    {
+        $this->boardFlights = $flights;
+    }
+
     public function message(string $station, string $callsign, string $icao, array $flight, bool $singleLine = false): string
     {
         $booking = $flight['booking'] ?? [];
@@ -318,8 +324,30 @@ final class Arrivals
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
         }
-        $arrivalEstimate = FlightPhase::estimatedArrival($progress['distanceRemaining'] ?? null, $progress['groundSpeed'] ?? null, time());
-        $eta = $arrivalEstimate === null ? '----Z' : gmdate('Hi', $arrivalEstimate + $this->etaBuffer * 60) . 'Z';
+        $key = $this->hoppie->network() === Hoppie::IVAO && isset($this->boardFlights[$callsign . ':ivao'])
+            ? $callsign . ':ivao' : $callsign;
+        $row = $this->boardFlights[$key] ?? [];
+        $leg = $row['vamsys'] ?? [];
+        $source = $this->hoppie->network() === Hoppie::IVAO ? 'ivao' : 'vatsim';
+        $track = $row[$source] ?? [];
+        if (!isset($flight['bookingId']) && !empty($flight['network_session'])
+            && ($track['session'] ?? null) === $flight['network_session'] && ($track['arrival'] ?? null) === $icao) {
+            $eta = FlightForecast::arrival([$source => $track])['eldt'] ?? '----Z';
+        } elseif (!empty($leg['session']) && $leg['session'] === (string) ($flight['bookingId'] ?? '')
+            && ($leg['arrival'] ?? null) === $icao && ActiveFlights::hoppieRoute($row) === $this->hoppie->network()) {
+            $eta = FlightForecast::arrival($row)['eldt'] ?? '----Z';
+        } else {
+            // A standalone request has no cruise history. Respect the initial climb guard.
+            $phase = FlightPhase::vamsys($flight);
+            $landing = AircraftSpeeds::landing($aircraft['code'] ?? null, $progress['distanceRemaining'] ?? null,
+                $progress['groundSpeed'] ?? null, time());
+            $eta = FlightForecast::arrival(['vamsys' => [
+                'airborne' => true, 'phase' => $phase, 'eldt_at' => $landing, 'taxi_in' => $this->etaBuffer,
+                'eta' => FlightPhase::utcTime($progress['eta'] ?? null),
+                'std' => FlightPhase::utcTime($progress['std'] ?? null), 'sta' => FlightPhase::utcTime($progress['sta'] ?? null),
+                'atd' => FlightPhase::utcTime($progress['atd'] ?? null), 'eobt' => FlightPhase::utcTime($progress['eobt'] ?? null),
+            ]])['eldt'] ?? '----Z';
+        }
         $sta = '----Z';
         $rawSta = $progress['sta'] ?? '';
         if (is_string($rawSta) && preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/', $rawSta)) {

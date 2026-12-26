@@ -34,11 +34,12 @@ final class PublicFlights
             $timing = ActiveFlights::timing($flight, $sources);
             $takeoffAt = $network['sample']['takeoff_at'] ?? null;
             $atd = $vamsys['atd'] ?? (is_int($takeoffAt) ? gmdate('Hi\Z', $takeoffAt) : null);
-            $departed = $atd !== null || in_array($timing['label'] ?? null, ['ETA', 'ATA'], true);
+            $arrived = in_array($timing['label'] ?? null, ['ATA', 'ALDT'], true);
+            $hasArrival = $arrived || in_array($timing['label'] ?? null, ['ETA', 'ELDT'], true);
+            $departed = $atd !== null || $hasArrival;
             $etd = $network['eobt'] ?? $vamsys['eobt'] ?? $vamsys['std'] ?? null;
-            $arrived = ($timing['label'] ?? null) === 'ATA';
-            $arrival = in_array($timing['label'] ?? null, ['ETA', 'ATA'], true) ? $timing['value']
-                : ($vamsys['eta'] ?? $network['filed_eta'] ?? null);
+            $arrival = $hasArrival ? ($timing['forecast']['value'] ?? $timing['value'])
+                : ($timing['forecast']['value'] ?? $vamsys['eta'] ?? $network['filed_eta'] ?? null);
             $aircraft = null;
             foreach ([$vamsys, $network, $sayIntentions] as $entry) {
                 $code = $entry['aircraft'] ?? null;

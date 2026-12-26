@@ -68,15 +68,6 @@ final class FlightPhase
         }
     }
 
-    public static function estimatedArrival(mixed $distance, mixed $speed, int $now): ?int
-    {
-        if (!is_numeric($speed) || $speed < 1 || !is_numeric($distance) || $distance < 0
-            || !is_finite((float) $speed) || !is_finite((float) $distance)) {
-            return null;
-        }
-        return $now + (int) round($distance / $speed * 3600);
-    }
-
     public static function vamsysRouteProgress(array $progress, bool $airborne, bool $landed): ?int
     {
         if ($landed) {
@@ -155,7 +146,7 @@ final class FlightPhase
         $groundAtOrigin = ($origin['distance'] ?? INF) <= 3 && abs($origin['height']) <= 150;
         $groundAtDestination = ($destination['distance'] ?? INF) <= 3 && abs($destination['height']) <= 150;
         $wasAirborne = $previous['airborne'] ?? false;
-        $airborne = !$groundAtOrigin && !$groundAtDestination && $speed >= 65;
+        $airborne = !$groundAtOrigin && !$groundAtDestination && $speed > 50;
         $phase = match (true) {
             $groundAtDestination && $wasAirborne && $speed <= 2
                 && (($previous['stopped'] ?? false) || ($previous['phase'] ?? null) === 'Arrived') => 'Arrived',
@@ -185,13 +176,16 @@ final class FlightPhase
                 default => null,
             };
         }
+        $cruise = $groundAtOrigin ? 0 : FlightForecast::cruiseCount($phase, $previous, $stamp);
         return ['phase' => $phase, 'identity' => $identity, 'stamp' => $stamp, 'altitude' => (float) $altitude,
+            'cruise_count' => $cruise,
             'airborne' => $wasAirborne || $airborne, 'stopped' => $groundAtDestination && $wasAirborne && $speed <= 2,
             'ground_at_origin' => $groundAtOrigin, 'ground_at_destination' => $groundAtDestination,
             'takeoff_at' => $takeoffAt, 'landing_at' => $landingAt,
             'distance' => $destination['distance'] ?? null,
             'route_progress' => $progress,
-            'eta' => $airborne ? self::estimatedArrival($destination['distance'] ?? null, $speed, $stamp) : null];
+            'eta' => $airborne && !FlightForecast::initialClimb($phase, $cruise)
+                ? AircraftSpeeds::landing($pilot['aircraft'] ?? null, $destination['distance'] ?? null, $speed, $stamp) : null];
     }
 
     public static function sayIntentions(array $flight, array $previous, int $now): array
@@ -203,7 +197,10 @@ final class FlightPhase
             return [];
         }
         $identity = [(string) $id, $flight['origin'] ?? null, $flight['final_destination'] ?? null];
-        $rate = ($previous['identity'] ?? null) === $identity ? self::verticalRate((float) $altitude, $now, $previous) : null;
+        if (($previous['identity'] ?? null) !== $identity) {
+            $previous = [];
+        }
+        $rate = self::verticalRate((float) $altitude, $now, $previous);
         $phase = match (true) {
             $height <= 100 => 'On ground',
             $rate !== null && $rate >= 250 => 'Climbing',

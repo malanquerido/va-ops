@@ -4,6 +4,8 @@
 
 ### New
 
+- Expand time abbreviations in FLT INFO, identify observed runway times and show the forecast source.
+- Calculate landing times for supported ICAO types above 50 kt. Use ELDT for cockpit ETA and EIBT for onward connections.
 - Review projected delays and tight connections together in Flight Watch.
 - Request possible onward departures with CONX and review short transfer times in FLT INFO.
 - Filter the Flights overview by scheduled, airborne or tight connections and jump to open delay reports.
@@ -15,7 +17,8 @@
 ### Changed
 
 - Rename the automatic stand update setting to “Send stand updates after Arrival Info” and retain its saved value.
-- Add Show unread and Reset filters on mobile ACARS. Group compact mobile sort controls and support sorting flights by destination and UTC time.
+- Estimate arrival from the departure delay until cruise stabilizes. Consider available vIFF TOBT, TSAT and CTOT before ATD and show the forecast basis in FLT INFO.
+- Add Show unread and Reset filters on mobile ACARS. Group compact mobile sort controls and support sorting flights by destination. Time is used only to order flights with the same status.
 - Display flight counts and filters in a responsive dashboard with highlighted alerts.
 - Expire pending automatic TELEX after landing and wait for fresh aircraft contact on the same Hoppie network.
 - Check UKCP for Arrival Info even when the destination has no arrival ATIS.

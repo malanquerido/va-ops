@@ -337,7 +337,7 @@ final class Requests
         $singleLine = !empty($this->settings->aircraftPolicy()['aircraft'][$registration]['single_line']);
         return match ($command) {
             'ARRINFO' => $this->arrivals?->message($station, $callsign, $airport,
-                $booking + ['aircraft' => ['code' => $data['aircraft'] ?? null]], $singleLine)
+                $booking + ['aircraft' => ['code' => $data['aircraft'] ?? null], 'network_session' => $data['network_session'] ?? null], $singleLine)
                 ?? frameTelex($station, 'ARRINFO NOT AVAILABLE.', $command),
             'DEPINFO' => $this->departures?->message($station, $callsign, $airport, $data, $booking, $singleLine)
                 ?? frameTelex($station, 'DEPINFO NOT AVAILABLE.', $command),
@@ -387,6 +387,9 @@ final class Requests
                 }
                 $entry = &$flights[$callsign];
                 $entry['source'] ??= $source;
+                if ($source === 'VATSIM' || $source === 'IVAO') {
+                    $entry['network_session'] = $row['logon_time'] ?? null;
+                }
                 $departure = icaoCode($departure);
                 $arrival = icaoCode($arrival);
                 $entry['departure'] ??= $departure;

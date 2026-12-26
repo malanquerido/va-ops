@@ -616,7 +616,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .templates button { flex: 1 1 13rem; }
     .flight-sort-mobile {
         display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         margin-bottom: .5rem;
         padding: .5rem .125rem .25rem;
         border-radius: .4rem;

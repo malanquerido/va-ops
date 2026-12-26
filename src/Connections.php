@@ -8,12 +8,10 @@ namespace VaAcars;
 final class Connections
 {
     private int $minimum;
-    private int $buffer;
 
-    public function __construct(Config $config)
+    public function __construct(Config $config, private ?DeliveryState $delivery = null)
     {
         $this->minimum = $config->number('CONX_MIN_TRANSFER_MIN', 45, 1, 180);
-        $this->buffer = $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120);
     }
 
     private static function clock(?string $utc, int $now): ?int
@@ -26,21 +24,42 @@ final class Connections
         return $now + (($seconds - $now % 86400 + 129600) % 86400) - 43200;
     }
 
-    public function attach(array &$rows, array $scheduled, int $now, bool $partial): void
+    public function attach(array &$rows, array $scheduled, int $now, bool $partial, array $links = []): void
     {
         $departures = [];
         foreach ([$rows, $scheduled] as $set) {
-            foreach ($set as $flight) {
+            foreach ($set as $key => $flight) {
+                foreach ($links[$key] ?? [] as $source => $track) {
+                    if (!isset($rows[$track][$source])) {
+                        $track = ActiveFlights::callsign($track);
+                    }
+                    if (isset($rows[$track][$source])) {
+                        $flight[$source] = $rows[$track][$source];
+                    }
+                }
                 $leg = $flight['vamsys'] ?? [];
                 $live = $flight['vatsim'] ?? $flight['ivao'] ?? [];
                 if (empty($leg['departure']) || empty($leg['arrival']) || !empty($leg['landed']) || !empty($leg['airborne'])
-                    || !empty($leg['atd']) || !empty($live['sample']['airborne'])
+                    || !empty($leg['atd']) || !empty($live['sample']['airborne']) || !empty($flight['sayintentions']['sample']['airborne'])
                     || !in_array(strtolower($leg['phase'] ?? ''), ['scheduled', 'preflight', 'parked', 'on ground', 'boarding'], true)) {
                     continue;
                 }
                 $off = $leg['scheduled_off_blocks_at'] ?? null;
                 if ($off === null && empty($leg['booking_only'])) {
                     $off = self::clock($leg['eobt'] ?? $leg['std'] ?? null, $now);
+                }
+                $target = $live['tobt'] ?? $live['eobt'] ?? null;
+                if (isset($flight['vatsim']['viff_session']) && $this->delivery !== null) {
+                    $times = $this->delivery->viffTimings($flight['vatsim']['viff_session']);
+                    if ($times['airborne']) {
+                        continue;
+                    }
+                    if (isset($times['tobt'])) {
+                        $target = $times['tobt'] . 'Z';
+                    }
+                }
+                if ($target !== null) {
+                    $off = self::clock($target, $off ?? $now);
                 }
                 if ($off !== null && $off > $now) {
                     $departures[$leg['departure']][] = ['at' => $off, 'callsign' => $leg['callsign'], 'to' => $leg['arrival']];
@@ -60,10 +79,8 @@ final class Connections
                 || !empty($live['sample']['ground_at_destination']) || (isset($live['arrival']) && $live['arrival'] !== $airport)) {
                 continue;
             }
-            $eta = $leg['eta_at'] ?? self::clock($leg['eta'] ?? null, $now);
-            if ($eta === null && isset($leg['estimated_eta'])) {
-                $eta = $leg['estimated_eta'] + 60 * $this->buffer;
-            }
+            $forecast = FlightForecast::arrival($flight);
+            $eta = $forecast['at'] ?? self::clock($forecast['value'] ?? null, $now);
             if ($eta === null || $eta < $now - 59 || $eta > $now + 86400) {
                 continue;
             }
@@ -106,9 +123,9 @@ final class Connections
             $result = $leg['connections'];
         }
         if ($result === null || empty($board['sources']['vamsys'])) {
-            return frameTelex($station, "CONX NOT AVAILABLE\nCHECK FLIGHT AND ETA", 'CONX');
+            return frameTelex($station, "CONX NOT AVAILABLE\nCHECK FLIGHT AND EIBT", 'CONX');
         }
-        $lines = [$result['airport'] . ' ETA ' . gmdate('Hi', $result['eta']) . 'Z'];
+        $lines = [$result['airport'] . ' EIBT ' . gmdate('Hi', $result['eta']) . 'Z'];
         $footer = [];
         if (!$result['options']) {
             $footer[] = 'NONE FOUND WITHIN 3H';

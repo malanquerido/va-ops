@@ -52,9 +52,13 @@ final class ActiveFlights
             foreach ($snapshot['flights'] as &$flight) {
                 $session = $flight['vatsim']['viff_session'] ?? null;
                 if ($session !== null) {
-                    $tobt = $this->delivery->viffTimings($session)['tobt'];
-                    if ($tobt !== null) {
-                        $flight['vatsim']['tobt'] = $tobt . 'Z';
+                    $times = $this->delivery->viffTimings($session);
+                    if (!$times['airborne']) {
+                        foreach (['tobt', 'tsat', 'ctot'] as $name) {
+                            if (isset($times[$name]) && ($name !== 'tsat' || $times['is_cdm'] !== false)) {
+                                $flight['vatsim'][$name] = $times[$name] . 'Z';
+                            }
+                        }
                     }
                 }
             }
@@ -132,32 +136,54 @@ final class ActiveFlights
         return $snapshot;
     }
 
-    /** @return array{label: string, value: string, estimated: bool, description: string}|null */
+    /** @return array{label: string, value: string, estimated: bool, description: string, basis?: ?string, forecast?: array}|null */
     public static function timing(array $flight, array $sources): ?array
     {
         $flight = array_intersect_key($flight, array_filter($sources));
         $vamsys = $flight['vamsys'] ?? [];
-        $vatsim = $flight['vatsim'] ?? [];
         $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
         $sample = $network['sample'] ?? [];
         $landingAt = $sample['landing_at'] ?? $flight['sayintentions']['sample']['landing_at'] ?? null;
         if (!empty($vamsys['landed']) || $landingAt !== null) {
             $ata = $vamsys['ata'] ?? null;
             $observed = $ata === null && $landingAt !== null;
-            return ['label' => 'ATA', 'value' => $ata ?? ($landingAt === null ? '—' : gmdate('Hi', $landingAt) . 'Z'),
+            return ['label' => $observed ? 'ALDT' : 'ATA', 'value' => $ata ?? ($landingAt === null ? '—' : gmdate('Hi', $landingAt) . 'Z'),
                 'estimated' => $observed, 'description' => $observed
-                    ? 'First observed on the ground at the destination.' : 'Actual time of arrival (ATA).'];
+                    ? 'Actual landing time (ALDT), approximated from the first ground observation.' : 'Actual time of arrival (ATA).'];
         }
+        $forecast = FlightForecast::arrival($flight);
         if (!empty($vamsys['airborne']) || !empty($sample['airborne']) || !empty($flight['sayintentions']['sample']['airborne'])) {
-            $eta = $vamsys['eta'] ?? null;
-            $estimated = $vamsys['estimated_eta'] ?? $sample['eta'] ?? null;
-            return ['label' => 'ETA', 'value' => $eta ?? ($estimated === null ? ($network['filed_eta'] ?? '—') : gmdate('Hi', $estimated) . 'Z'),
-                'estimated' => false, 'description' => 'Estimated time of arrival (ETA).'];
+            $label = $vamsys === [] && isset($forecast['eldt']) ? 'ELDT' : 'ETA';
+            return ['label' => $label, 'value' => $label === 'ELDT' ? $forecast['eldt'] : ($forecast['value'] ?? '—'),
+                'estimated' => false, 'forecast' => $forecast,
+                'basis' => $forecast['basis'] ?? null,
+                'description' => ($label === 'ELDT' ? 'Estimated landing time (ELDT).' : 'Estimated time of arrival (ETA).')
+                    . ($forecast ? ' Based on ' . $forecast['basis'] . '.' : '')];
         }
-        $tobt = $vatsim['tobt'] ?? null;
-        $obt = $tobt ?? $network['eobt'] ?? $vamsys['eobt'] ?? null;
-        return $obt === null ? null : ['label' => 'OBT', 'value' => $obt, 'estimated' => false, 'description' => $tobt !== null
-            ? 'Target off-block time (TOBT) from vIFF.' : 'Estimated off-block time (EOBT) from the flight plan.'];
+        $departure = FlightForecast::departure($flight);
+        $basis = $departure['label'] ?? null;
+        if ($departure === null && !isset($vamsys['sta'])) {
+            return null;
+        }
+        $timing = [
+            'label' => match ($basis) {
+                'TSAT', 'ATD' => $basis,
+                null => 'STD',
+                default => 'OBT',
+            },
+            'value' => $departure['value'] ?? $vamsys['std'] ?? '—', 'estimated' => false,
+            'description' => match ($basis) {
+                'TOBT' => 'Target off-block time (TOBT) from vIFF.',
+                'TSAT' => 'Target start-up approval time (TSAT) from vIFF.',
+                'ATD' => 'Actual departure time (ATD) from vAMSYS.',
+                'EOBT' => 'Estimated off-block time (EOBT) from the flight plan.',
+                default => 'Scheduled departure time (STD).',
+            },
+        ];
+        if ($forecast !== null && isset($vamsys['sta'])) {
+            $timing['forecast'] = $forecast;
+        }
+        return $timing;
     }
 
     public function publish(
@@ -174,6 +200,7 @@ final class ActiveFlights
         bool $includeBookings = false,
         ?Ukcp $ukcp = null,
         ?Connections $connections = null,
+        int $etaBufferMinutes = 8,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);
@@ -223,12 +250,31 @@ final class ActiveFlights
                 $phaseKey = strtolower($phase ?? '');
                 $ata = FlightPhase::utcTime($progress['ata'] ?? null);
                 $landed = $ata !== null || in_array($phaseKey, ['landed', 'taxiing to gate', 'arrived', 'on blocks'], true);
-                $airborne = in_array($phaseKey, ['airborne', 'climbing', 'cruising', 'descending', 'arriving', 'approach', 'landing'], true)
+                $airborne = in_array($phaseKey, ['airborne', 'departing', 'takeoff', 'taking off', 'take off', 'climb', 'climbing',
+                    'cruise', 'cruising', 'descending', 'arriving', 'approach', 'landing'], true)
                     || (!empty($progress['atd']) && !in_array($phaseKey, ['preflight', 'pushing', 'pushing back', 'taxiing', 'taxiing to runway'], true));
+                $departure = icaoCode($flight['departureAirport']['icao'] ?? null);
+                $arrival = icaoCode($flight['arrivalAirport']['icao'] ?? null);
+                $prior = $priorBySource['vamsys'][$callsign] ?? [];
+                $session = (string) ($flight['bookingId'] ?? '');
+                $flightId = $flight['flightId'] ?? $flight['flight_id'] ?? null;
+                if (($prior['session'] ?? null) !== $session || ($prior['flight_id'] ?? null) !== $flightId
+                    || ($prior['departure'] ?? null) !== $departure
+                    || ($prior['arrival'] ?? null) !== $arrival
+                    || !empty($prior['landed']) || ($session === '' && $flightId === null
+                        && ($prior['atd'] ?? null) !== FlightPhase::utcTime($progress['atd'] ?? null))) {
+                    $prior = [];
+                }
+                $cruise = $airborne && !$landed ? FlightForecast::cruiseCount($phase, $prior, $now) : 0;
+                $estimate = $airborne && !$landed && !FlightForecast::initialClimb($phase, $cruise)
+                    ? AircraftSpeeds::landing($flight['aircraft']['code'] ?? null, $progress['distanceRemaining'] ?? null, $progress['groundSpeed'] ?? null, $now)
+                    : null;
                 $rows[$callsign]['vamsys'] = [
+                    'stamp' => $now, 'cruise_count' => $cruise,
+                    'sta_at' => FlightPhase::timestamp($progress['sta'] ?? null),
                     'callsign' => $callsign,
-                    'departure' => icaoCode($flight['departureAirport']['icao'] ?? null),
-                    'arrival' => icaoCode($flight['arrivalAirport']['icao'] ?? null),
+                    'departure' => $departure,
+                    'arrival' => $arrival,
                     'name' => $name,
                     'username' => $username,
                     'registration' => strtoupper((string) ($flight['aircraft']['registration'] ?? '')),
@@ -245,12 +291,11 @@ final class ActiveFlights
                     'scheduled_off_blocks_at' => FlightPhase::timestamp($progress['eobt'] ?? $flight['booking']['eobt'] ?? $progress['std'] ?? null),
                     'eta' => FlightPhase::utcTime($progress['eta'] ?? null),
                     'ata' => $ata,
-                    'estimated_eta' => FlightPhase::estimatedArrival($progress['distanceRemaining'] ?? null, $progress['groundSpeed'] ?? null, $now),
+                    'eldt_at' => $estimate, 'taxi_in' => $etaBufferMinutes,
                     'landed' => $landed,
                     'airborne' => $airborne,
                     'route_progress' => FlightPhase::vamsysRouteProgress($progress, $airborne, $landed),
-                    'flight_id' => $flight['flightId'] ?? $flight['flight_id'] ?? null,
-                    'session' => (string) ($flight['bookingId'] ?? ''),
+                    'flight_id' => $flightId, 'session' => $session,
                     'network' => strtoupper((string) ($flight['booking']['network'] ?? '')),
                 ];
                 $id = $rows[$callsign]['vamsys']['session'];
@@ -313,7 +358,7 @@ final class ActiveFlights
                         'session' => is_string($pilot['logon_time'] ?? null) ? $pilot['logon_time'] : '',
                         'eobt' => FlightPhase::utcTime($pilot['eobt'] ?? null),
                         'filed_eta' => FlightPhase::filedArrival($pilot['eobt'] ?? null, $pilot['enroute_time'] ?? null),
-                        'sample' => $sample,
+                        'sample' => $sample, 'taxi_in' => $etaBufferMinutes,
                     ];
                     if ($source === 'vatsim') {
                         $rows[$key][$source]['viff_session'] = Viff::flightSession($pilot);
@@ -559,7 +604,7 @@ final class ActiveFlights
         $this->cache->store(self::MATCH_CACHE_KEY, ['matches' => $matches, 'history' => $history, 'scheduled_checks' => $scheduledChecks],
             FlightMatching::RECONNECT_SECONDS);
         if ($bookingBoard !== null && $sources['vamsys']) {
-            $connections?->attach($rows, $bookingRows, $now, $bookingBoard->partial);
+            $connections?->attach($rows, $bookingRows, $now, $bookingBoard->partial, $links);
         }
         ksort($rows, SORT_NATURAL);
         $this->cache->store(self::CACHE_KEY, [

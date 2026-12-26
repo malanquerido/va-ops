@@ -75,13 +75,19 @@ At the departure stand, pilots connect with their flight callsign and send `LOGO
 
 ### Onward flights and OPS overview
 
-Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie network to a vAMSYS flight with an ETA. The reply lists up to five company departures from the destination in the next three hours after ETA, subject to packet size. For example, `EXV305 EDDM 0015Z 25M!` means 25 minutes between ETA and planned off-block time. `!` indicates a gap below the company threshold. The threshold is advisory. These are possible itineraries only. Passenger bookings and confirmed connections are unavailable.
+Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie network to a vAMSYS flight with an estimated in-block time (EIBT). The reply lists up to five company departures from the destination in the next three hours after EIBT, subject to packet size. For example, `EXV305 EDDM 0015Z 25M!` means 25 minutes between EIBT and the onward TOBT, EOBT or scheduled off-block time. `!` indicates a gap below the company threshold. The threshold is advisory. These are possible itineraries only. Passenger bookings and confirmed connections are unavailable.
 
 On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. A yellow question mark means the VATSIM or IVAO connection is online but the feed has no flight plan. Hover for details or tap an unlinked indicator on a touchscreen. A grey question mark means the network status is unknown. OPS shows this on an existing vAMSYS row and in FLT INFO. Standalone connections without a flight plan stay hidden.
 
-**Flight Watch** lists flights with a tight connection or a projected delay of more than 15 minutes. It compares ETA with scheduled arrival and off-block time with scheduled departure. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
+**Forecasts** use gate times for the OPS ETA and EIBT. ARRINFO reports estimated landing (ELDT) as cockpit ETA. FLT INFO shows the source and method. Hover or tap a time abbreviation for its meaning. Observed take-off and landing times are approximate because network reports are periodic.
 
-**Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX uses existing vAMSYS live flights and current bookings across the company, including other networks. Estimates from distance and speed include the configured arrival buffer. Partial data can occur while airport details load or the booking feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
+Before cruise OPS shifts scheduled gate arrival by departure delay. It uses vAMSYS ATD as the departure reference when available, otherwise TOBT or EOBT, constrained by a later TSAT. A later CTOT is compared with planned take-off (STD plus 15 minutes). After take-off a network observation of ATOT takes priority over ATD. The vAMSYS live feed does not specify whether ATD is off-block or wheels-up, so OPS assumes a gate reference when no ATOT is available.
+
+After three consecutive cruise observations, during subsequent step climbs or during descent and approach, OPS uses current groundspeed above 50 kt and remaining distance from vAMSYS, then direct distance from VATSIM or IVAO. The nominal speeds in `src/AircraftSpeeds.php` apply inside 100 NM and are capped at current groundspeed. Inside 5 NM the calculation uses actual groundspeed. No speed history is stored. Missing data or an unknown ICAO type leaves only provider or schedule estimates. SayIntentions airspeed alone cannot supply a forecast. Taxi-in defaults to eight minutes. Set `ARRIVAL_ETA_BUFFER_MIN` to change it.
+
+**Flight Watch** lists flights with a tight connection or a projected delay of more than 15 minutes. It compares ETA with scheduled arrival in flight and the departure reference with scheduled departure on the ground. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
+
+**Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX uses existing vAMSYS live flights and current bookings across the company, including other networks. Partial data can occur while airport details load or the booking feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
 
 ### Delay reports and turnarounds
 
@@ -217,7 +223,7 @@ The OPS footer and its asset URLs use the shipped `VERSION` file. If you deploy 
 | `VAMSYS_PILOT_SCOPE` | For OPS | `"identity:basic pilot:read"` | Space-separated permissions requested at sign-in. These two scopes cover the current OPS login. |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Optional | `10000` | Initially trigger Arrival Info above this altitude in feet. Defaults to 10,000. |
 | `ARRIVAL_MAX_DISTANCE_NM` | Optional | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles. Defaults to 150. |
-| `ARRIVAL_ETA_BUFFER_MIN` | Optional | `8` | Minutes added to the estimated arrival time. Defaults to 8. |
+| `ARRIVAL_ETA_BUFFER_MIN` | Optional | `8` | Estimated taxi-in minutes between landing and gate arrival. |
 | `CONX_MIN_TRANSFER_MIN` | Optional | `45` | Flag shorter connections as tight (1–180 minutes). |
 
 ## Diagnostics and tests
