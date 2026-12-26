@@ -4,6 +4,7 @@
 
 ### New
 
+- Review projected delays and tight connections together in Flight Watch.
 - Request possible onward departures with CONX and review short transfer times in FLT INFO.
 - Filter the Flights overview by scheduled, airborne or tight connections and jump to open delay reports.
 - Track DLY reports in ACARS with the Open delays filter, ownership, handover and resolution. Optionally acknowledge receipt when the aircraft is reachable.

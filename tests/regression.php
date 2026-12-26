@@ -1790,6 +1790,8 @@ function exerciseConnections(string $directory, Settings $settings, Cache $cache
     expect(array_column($conx['options'], 'minutes') === [25, 45, 180] && !$conx['options'][1]['tight']
         && !isset($rows['EXV702']['vamsys']['connections']), 'Use the correct airport, date, boundaries and active leg.');
     $reply = Connections::reply('EXV', 'EXV701', Hoppie::VATSIM, $board);
+    expect(str_starts_with($reply, "CONX FROM EXV\n\nEDDF ETA 2350Z\nEXV305 ") && !str_contains($reply, 'MIN TRANSFER'),
+        'List onward flights immediately after the arrival ETA.');
     expect(str_contains($reply, 'EXV305 EDDM 0015Z 25M!') && str_contains($reply, 'PARTIAL DATA')
         && !str_contains(Connections::reply('EXV', 'EXV701', Hoppie::IVAO, $board), 'EXV305')
         && !str_contains(Connections::reply('EXV', 'EXV701', Hoppie::VATSIM, ['sources' => []] + $board), 'EXV305')
@@ -1819,6 +1821,18 @@ function exerciseConnections(string $directory, Settings $settings, Cache $cache
         $html = activeFlightsPanel($board, ['EXV' => 'EXV'], [], $config, true, 1, $log);
         expect(str_contains($html, 'CONX 25 min') && !str_contains($html, 'EXV702') && str_contains($html, 'type=delays')
             && str_contains($html, 'All flights <strong>2'), 'Filter before pagination and keep the company totals.');
+        $_GET = ['flight_view' => 'watch'];
+        $board['flights']['EXV701']['vamsys']['sta'] = '2325Z';
+        $board['flights']['EXV703'] = ['vamsys' => ['callsign' => 'EXV703', 'std' => '2350Z', 'eobt' => '0006Z']];
+        $board['flights']['EXV704'] = ['vamsys' => ['callsign' => 'EXV704', 'std' => '2350Z', 'eobt' => '0005Z']];
+        $html = activeFlightsPanel($board, ['EXV' => 'EXV'], [], $config, false);
+        expect(str_contains($html, 'Flight Watch <strong>2') && str_contains($html, 'ETA +25 min')
+            && str_contains($html, 'CONX 25 min') && str_contains($html, 'OBT +16 min')
+            && !str_contains($html, 'EXV704') && !str_contains($html, 'EXV702'),
+            'Count each watched flight once, handle UTC rollover and exclude landed flights and delays of exactly 15 minutes.');
+        $board['sources']['vamsys'] = false;
+        expect(str_contains(activeFlightsPanel($board, ['EXV' => 'EXV'], [], $config, false), 'Flight Watch <strong>0'),
+            'Do not flag stale schedule or transfer data.');
     } finally {
         $_GET = $before;
     }
@@ -2161,6 +2175,15 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
         'A manual message can be answered on its original route without a listed flight.');
     $first = $log->prepareDispatch($target, 'Dispatch acknowledges', '123', str_repeat('a', 32));
     $retry = $log->prepareDispatch($target, 'DISPATCH ACKNOWLEDGES', '123', str_repeat('a', 32));
+    // A successful delivery updates its timestamp. Submit the next message after that update,
+    // so the expected history order also holds across a second boundary.
+    $http = new FakeHttp([
+        'Hoppie telex' => ['ok', new ApiFailure('Timed out')],
+        'Hoppie ping' => ['ok {EXV EXV987}', 'ok {EXV EXV987}', 'ok {EXV}'],
+    ]);
+    $hoppie = new Hoppie($http, 'ops-presence-fixture', ['EXV'], $cache);
+    $dispatch = new OpsDispatch($log, [Hoppie::VATSIM => $hoppie]);
+    $dispatch->deliver($first);
     $second = $log->prepareDispatch($target, "PLEASE ADVISE CURRENT\nETA.", '123', str_repeat('b', 32));
     expect(!$retry['created'] && $retry['messages'] === $first['messages'], 'Retrying a submission keeps the original TELEX.');
     expect($first['messages'][0]['body'] === "COMPANY MSG FROM EXV\n\nDISPATCH ACKNOWLEDGES\n\nEND",
@@ -2176,13 +2199,6 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
     } catch (\InvalidArgumentException $expected) {
         expect(count($log->history('EXV987', ['EXV'])) === 4, 'An overlong message body is not recorded for dispatch.');
     }
-    $http = new FakeHttp([
-        'Hoppie telex' => ['ok', new ApiFailure('Timed out')],
-        'Hoppie ping' => ['ok {EXV EXV987}', 'ok {EXV EXV987}', 'ok {EXV}'],
-    ]);
-    $hoppie = new Hoppie($http, 'ops-presence-fixture', ['EXV'], $cache);
-    $dispatch = new OpsDispatch($log, [Hoppie::VATSIM => $hoppie]);
-    $dispatch->deliver($first);
     $dispatch->deliver($second);
     $worker = new OpsWorker($log, $hoppie, new Vatsim($http, $cache), ['EXV' => 'EXV'], $report);
     $worker->refreshOnline(['EXV'], []);

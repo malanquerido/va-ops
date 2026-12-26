@@ -422,9 +422,21 @@ function flightListQuery(): array
     return array_filter([
         'flight_sort' => $sort === 'status' && $order === 'asc' ? null : $sort,
         'flight_order' => $order === 'asc' ? null : $order,
-        'flight_view' => in_array(field($_GET, 'flight_view'), ['scheduled', 'airborne', 'tight'], true) ? $_GET['flight_view'] : null,
+        'flight_view' => in_array(field($_GET, 'flight_view'), ['scheduled', 'airborne', 'tight', 'watch'], true) ? $_GET['flight_view'] : null,
         'flight_page' => $page > 1 ? $page : null,
     ], static fn (mixed $value): bool => $value !== null);
+}
+
+function flightWatchDelay(array $leg, ?array $timing): ?string
+{
+    $label = $timing['label'] ?? '';
+    if (!in_array($label, ['ETA', 'OBT'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])
+        || ($label === 'OBT' && !empty($leg['atd']))) {
+        return null;
+    }
+    $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? null;
+    $minutes = FlightPhase::scheduleDifference($scheduled, $timing['value'] ?? null);
+    return $minutes > 15 ? $label . ' +' . $minutes . ' min' : null;
 }
 
 function activeFlightRows(array $snapshot, string $column, string $order): array
@@ -434,14 +446,17 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
         $callsign = ActiveFlights::callsign($flightKey);
         $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
         [$pilot, $profile] = activeFlightPilot($flight, $snapshot['sources'], $callsign);
+        $leg = !empty($snapshot['sources']['vamsys']) ? ($flight['vamsys'] ?? []) : [];
+        $timing = ActiveFlights::timing($flight, $snapshot['sources']);
         $rows[] = [
             'flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'pilot' => $pilot, 'profile' => $profile,
             'origin' => $network['departure'] ?? $flight['vamsys']['departure'] ?? $flight['sayintentions']['departure'] ?? null,
             'destination' => $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? null,
             'actual' => $flight['vamsys']['phase'] ?? null, 'estimated' => $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null,
             'phaseSource' => isset($network['sample']['phase']) ? (isset($flight['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
-            'timing' => ActiveFlights::timing($flight, $snapshot['sources']),
-            'firstConnection' => !empty($snapshot['sources']['vamsys']) ? ($flight['vamsys']['connections']['options'][0] ?? null) : null,
+            'timing' => $timing,
+            'delay' => flightWatchDelay($leg, $timing),
+            'firstConnection' => ($timing['label'] ?? '') === 'ETA' ? ($leg['connections']['options'][0] ?? null) : null,
         ];
     }
     usort($rows, static function (array $left, array $right) use ($column, $order): int {
@@ -556,7 +571,7 @@ function renderActiveFlights(
     $query = flightListQuery();
     unset($query['flight_page']);
     $view = $query['flight_view'] ?? 'all';
-    $labels = ['all' => 'All flights', 'scheduled' => 'Scheduled', 'airborne' => 'Airborne', 'tight' => 'Tight CONX'];
+    $labels = ['all' => 'All flights', 'watch' => 'Flight Watch', 'scheduled' => 'Scheduled', 'airborne' => 'Airborne', 'tight' => 'Tight CONX'];
     $counts = array_fill_keys(array_keys($labels), 0);
     $rows = [];
     foreach (activeFlightRows($snapshot, $column, $order) as $row) {
@@ -565,6 +580,7 @@ function renderActiveFlights(
             'scheduled' => !empty($snapshot['sources']['vamsys']) && $row['actual'] === 'Scheduled',
             'airborne' => ($row['timing']['label'] ?? '') === 'ETA',
             'tight' => !empty($row['firstConnection']['tight']),
+            'watch' => $row['delay'] !== null || !empty($row['firstConnection']['tight']),
         ];
         foreach (array_keys(array_filter($matches)) as $key) {
             $counts[$key]++;
@@ -583,6 +599,9 @@ function renderActiveFlights(
         echo '<a href="./acars?type=delays#messages-dashboard">Open delays <strong>', $log->countMessages(['type' => 'delays']), '</strong> ↗</a>';
     }
     echo '</nav>';
+    if ($view === 'watch') {
+        echo '<p class="muted">Flights over 15 minutes behind schedule (ETA or off-block time) or with a tight onward connection.</p>';
+    }
     if (!$rows) {
         echo $view === 'all' ? '<p>No active company flights in the available sources.</p>' : '<p>No flights match this view.</p>';
         echo '</section>';
@@ -635,6 +654,9 @@ function renderActiveFlights(
             echo '<small class="muted" title="Estimated from ', $phaseSource, ' telemetry">EST</small> ';
         }
         echo escape($actual ?? $estimated ?? '—');
+        if ($row['delay'] !== null) {
+            echo ' <small class="watch-delay">', escape($row['delay']), '</small>';
+        }
         if (!empty($row['firstConnection']['tight'])) {
             echo ' <small class="tight-conx">CONX ', (int) $row['firstConnection']['minutes'], ' min</small>';
         }

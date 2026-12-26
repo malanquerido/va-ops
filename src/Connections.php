@@ -108,8 +108,7 @@ final class Connections
         if ($result === null || empty($board['sources']['vamsys'])) {
             return frameTelex($station, "CONX NOT AVAILABLE\nCHECK FLIGHT AND ETA", 'CONX');
         }
-        $lines = [$result['airport'] . ' ETA ' . gmdate('Hi', $result['eta']) . 'Z',
-            'POSSIBLE ONWARD FLIGHTS', 'MIN TRANSFER ' . $result['minimum'] . ' MIN'];
+        $lines = [$result['airport'] . ' ETA ' . gmdate('Hi', $result['eta']) . 'Z'];
         $footer = [];
         if (!$result['options']) {
             $footer[] = 'NONE FOUND WITHIN 3H';

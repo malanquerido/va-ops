@@ -75,6 +75,8 @@ At the departure stand, pilots connect with their flight callsign and send `LOGO
 
 Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie network to a vAMSYS flight with an ETA. The reply lists up to five company departures from the destination in the next three hours after ETA, subject to packet size. For example, `EXV305 EDDM 0015Z 25M!` means 25 minutes between ETA and planned off-block time. `!` indicates a gap below the company threshold. The threshold is advisory. These are possible itineraries only. Passenger bookings and confirmed connections are unavailable.
 
+**Flight Watch** lists flights with a tight connection or a projected delay of more than 15 minutes. It compares ETA with scheduled arrival and off-block time with scheduled departure. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
+
 **Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX uses existing vAMSYS live flights and current bookings across the company, including other networks. Estimates from distance and speed include the configured arrival buffer. Partial data can occur while airport details load or the booking feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
 
 ### Delay reports and turnarounds

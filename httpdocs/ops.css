@@ -706,4 +706,4 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     border-color: var(--status-success);
     color: var(--status-success);
 }
-.tight-conx { color: var(--status-pending); white-space: nowrap; }
+.watch-delay, .tight-conx { color: var(--status-pending); white-space: nowrap; }
