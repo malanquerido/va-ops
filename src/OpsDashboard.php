@@ -82,7 +82,7 @@ function messagePage(OpsLog $log, array $filters, array $actor, array $routes, i
     $page = min($page, $lastPage);
     $rows = $log->latest($filters, $actor['id'], $size, ($page - 1) * $size);
     ob_start();
-    renderMessageRows($rows, $routes, $actor['admin'], $flights, $hoppieNetworks);
+    renderMessageRows($rows, $routes, $actor['admin'], $flights, $hoppieNetworks, $actor['id']);
     $messages = ob_get_clean();
 
     $query = messageFilterQuery();
@@ -162,7 +162,7 @@ function renderOpsPage(
         echo '<div id="active-flights" data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '"',
             $showTelex ? ' data-acars-alerts data-alerts="' . (int) $preferences['alerts'] . '" data-latest="' . $unread['latest']
                 . '" data-unread="' . $unread['count'] . '"' : '', '>',
-            activeFlightsPanel($flights, $routes, $hoppie, $config, $showTelex, $preferences['page_size']), '</div>';
+            activeFlightsPanel($flights, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log), '</div>';
     } elseif ($showTelex) {
         renderAcarsTable($log, $csrf, $actor, $flights, $routes, $filters, $preferences, $hoppie, $unread);
     } else {
@@ -422,8 +422,21 @@ function flightListQuery(): array
     return array_filter([
         'flight_sort' => $sort === 'status' && $order === 'asc' ? null : $sort,
         'flight_order' => $order === 'asc' ? null : $order,
+        'flight_view' => in_array(field($_GET, 'flight_view'), ['scheduled', 'airborne', 'tight', 'watch'], true) ? $_GET['flight_view'] : null,
         'flight_page' => $page > 1 ? $page : null,
     ], static fn (mixed $value): bool => $value !== null);
+}
+
+function flightWatchDelay(array $leg, ?array $timing): ?string
+{
+    $label = $timing['label'] ?? '';
+    if (!in_array($label, ['ETA', 'OBT'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])
+        || ($label === 'OBT' && !empty($leg['atd']))) {
+        return null;
+    }
+    $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? null;
+    $minutes = FlightPhase::scheduleDifference($scheduled, $timing['value'] ?? null);
+    return $minutes > 15 ? $label . ' +' . $minutes . ' min' : null;
 }
 
 function activeFlightRows(array $snapshot, string $column, string $order): array
@@ -433,13 +446,17 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
         $callsign = ActiveFlights::callsign($flightKey);
         $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
         [$pilot, $profile] = activeFlightPilot($flight, $snapshot['sources'], $callsign);
+        $leg = !empty($snapshot['sources']['vamsys']) ? ($flight['vamsys'] ?? []) : [];
+        $timing = ActiveFlights::timing($flight, $snapshot['sources']);
         $rows[] = [
             'flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'pilot' => $pilot, 'profile' => $profile,
             'origin' => $network['departure'] ?? $flight['vamsys']['departure'] ?? $flight['sayintentions']['departure'] ?? null,
             'destination' => $network['arrival'] ?? $flight['vamsys']['arrival'] ?? $flight['sayintentions']['arrival'] ?? null,
             'actual' => $flight['vamsys']['phase'] ?? null, 'estimated' => $network['sample']['phase'] ?? $flight['sayintentions']['sample']['phase'] ?? null,
             'phaseSource' => isset($network['sample']['phase']) ? (isset($flight['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
-            'timing' => ActiveFlights::timing($flight, $snapshot['sources']),
+            'timing' => $timing,
+            'delay' => flightWatchDelay($leg, $timing),
+            'firstConnection' => ($timing['label'] ?? '') === 'ETA' ? ($leg['connections']['options'][0] ?? null) : null,
         ];
     }
     usort($rows, static function (array $left, array $right) use ($column, $order): int {
@@ -506,6 +523,7 @@ function activeFlightsPanel(
     Config $config,
     bool $showTelex,
     int $pageSize = Settings::DEFAULT_PAGE_SIZE,
+    ?OpsLog $log = null,
 ): string
 {
     $snapshot = ActiveFlights::forFlightList($snapshot);
@@ -523,7 +541,7 @@ function activeFlightsPanel(
         $snapshot['flights'] = $flights;
     }
     ob_start();
-    renderActiveFlights($snapshot, $routes, $hoppie, $config, $showTelex, $pageSize);
+    renderActiveFlights($snapshot, $routes, $hoppie, $config, $showTelex, $pageSize, $log);
     return ob_get_clean();
 }
 
@@ -534,6 +552,7 @@ function renderActiveFlights(
     Config $config,
     bool $showTelex,
     int $pageSize = Settings::DEFAULT_PAGE_SIZE,
+    ?OpsLog $log = null,
 ): void {
     echo '<section><h2 tabindex="-1">Company flights</h2>';
     if ($snapshot === null) {
@@ -548,16 +567,49 @@ function renderActiveFlights(
             echo '<p role="status">', escape($label), ' data is unavailable.</p>';
         }
     }
-    if ($snapshot['flights'] === []) {
-        echo '<p>No active company flights in the available sources.</p></section>';
-        return;
-    }
     [$column, $order] = activeFlightSort();
     $query = flightListQuery();
     unset($query['flight_page']);
-    $lastPage = (int) ceil(count($snapshot['flights']) / $pageSize);
+    $view = $query['flight_view'] ?? 'all';
+    $labels = ['all' => 'All flights', 'watch' => 'Flight Watch', 'scheduled' => 'Scheduled', 'airborne' => 'Airborne', 'tight' => 'Tight CONX'];
+    $counts = array_fill_keys(array_keys($labels), 0);
+    $rows = [];
+    foreach (activeFlightRows($snapshot, $column, $order) as $row) {
+        $matches = [
+            'all' => true,
+            'scheduled' => !empty($snapshot['sources']['vamsys']) && $row['actual'] === 'Scheduled',
+            'airborne' => ($row['timing']['label'] ?? '') === 'ETA',
+            'tight' => !empty($row['firstConnection']['tight']),
+            'watch' => $row['delay'] !== null || !empty($row['firstConnection']['tight']),
+        ];
+        foreach (array_keys(array_filter($matches)) as $key) {
+            $counts[$key]++;
+        }
+        if ($matches[$view]) {
+            $rows[] = $row;
+        }
+    }
+    echo '<nav class="flight-views" aria-label="Flight overview">';
+    foreach ($labels as $key => $label) {
+        $params = http_build_query([...$query, 'flight_view' => $key === 'all' ? null : $key]);
+        echo '<a href="./flights', $params === '' ? '' : '?' . escape($params), '#active-flights" data-flight-view="', $key, '"',
+            $key === $view ? ' aria-current="page"' : '', '>', $label, ' <strong>', $counts[$key], '</strong></a>';
+    }
+    if ($showTelex && $log !== null) {
+        echo '<a href="./acars?type=delays#messages-dashboard">Open delays <strong>', $log->countMessages(['type' => 'delays']), '</strong> ↗</a>';
+    }
+    echo '</nav>';
+    if ($view === 'watch') {
+        echo '<p class="muted">Flights over 15 minutes behind schedule (ETA or off-block time) or with a tight onward connection.</p>';
+    }
+    if (!$rows) {
+        echo $view === 'all' ? '<p>No active company flights in the available sources.</p>' : '<p>No flights match this view.</p>';
+        echo '</section>';
+        return;
+    }
+    $lastPage = (int) ceil(count($rows) / $pageSize);
     $page = min(opsPageNumber('flight_page'), $lastPage);
-    $rows = array_slice(activeFlightRows($snapshot, $column, $order), ($page - 1) * $pageSize, $pageSize);
+    $rows = array_slice($rows, ($page - 1) * $pageSize, $pageSize);
     renderMobileFlightSort($column, $order, $query);
     echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
     foreach (activeFlightSortColumns() as $field => $label) {
@@ -601,7 +653,14 @@ function renderActiveFlights(
         if ($actual === null && $estimated !== null) {
             echo '<small class="muted" title="Estimated from ', $phaseSource, ' telemetry">EST</small> ';
         }
-        echo escape($actual ?? $estimated ?? '—'), '</td>';
+        echo escape($actual ?? $estimated ?? '—');
+        if ($row['delay'] !== null) {
+            echo ' <small class="watch-delay">', escape($row['delay']), '</small>';
+        }
+        if (!empty($row['firstConnection']['tight'])) {
+            echo ' <small class="tight-conx">CONX ', (int) $row['firstConnection']['minutes'], ' min</small>';
+        }
+        echo '</td>';
         echo '<td data-label="Networks"><div class="flight-networks">';
         foreach (flightNetworks($flight, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
             renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null);
@@ -650,7 +709,7 @@ function renderMessageFilters(array $stations, array $types): void
     renderMessageFilter('station', 'Station', $values, options: ['' => 'All stations', ...array_combine($stations, $stations)]);
     renderMessageFilter('callsign', 'Callsign', $values, 'maxlength="16" spellcheck="false"');
     echo '</div></td><td><div class="message-filter-controls">';
-    renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', ...array_combine($types, array_map('strtoupper', $types))]);
+    renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', 'delays' => 'Open delays', ...array_combine($types, array_map('strtoupper', $types))]);
     echo '</div></td><td><div class="message-filter-controls">';
     renderMessageFilter('message', 'Search messages', $values, 'maxlength="120" placeholder="At least 3 characters" autocomplete="off"');
     echo '</div></td><td class="message-filter-actions"><a class="filter-icon" data-clear-filters href="./acars#messages-dashboard"',
@@ -816,7 +875,7 @@ function messageFlightTooltip(array $message, ?array $snapshot): ?string
 }
 
 function renderMessageRows(array $messages, ?array $routes = null, bool $canDelete = false, ?array $flights = null,
-    array $hoppieNetworks = [Hoppie::VATSIM]): void
+    array $hoppieNetworks = [Hoppie::VATSIM], string $actorId = ''): void
 {
     if ($messages === []) {
         echo '<tr><td class="empty-messages" colspan="', $routes === null ? 4 : 5, '">No messages found.</td></tr>';
@@ -834,6 +893,9 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             'automatic_in' => $incomingTelex ? ['command', 'Command'] : ['protocol', 'Protocol'],
             default => ['automatic', 'Automatic'],
         };
+        if (isset($row['delay_minutes'])) {
+            $label = 'Delay +' . (int) $row['delay_minutes'] . ' min';
+        }
         $muted = in_array($origin, ['command', 'protocol', 'automatic'], true);
         $network = Hoppie::LABELS[$row['network']] ?? 'SayIntentions';
         [$status, $tone] = match ($row['status']) {
@@ -883,6 +945,11 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             '>', escape($status), '</span></div><span class="muted">',
             escape(strtoupper($row['type'])), ' · ', escape($network), '</span>',
             '</td><td class="telex', $incomingTelex ? ' telex-incoming' : '', '" data-label="Message">';
+        if (isset($row['delay_minutes'])) {
+            $state = $row['resolved'] ? 'Resolved by ' : ($row['owner'] === null ? 'Open' : 'Handling: ');
+            echo '<small class="message-dispatcher"', $row['resolved'] ? '' : ' data-open-delay', '>',
+                escape($state . ($row['owner_name'] ?? '')), '</small>';
+        }
         if ($routes === null) {
             echo '<pre class="telex-text"><span>', escape($row['body']), '</span></pre>';
         } else {
@@ -931,6 +998,18 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
                     echo '>RESEND</button>';
                 }
                 echo '</div>';
+            }
+            if (isset($row['delay_minutes']) && !$row['resolved']) {
+                $actions = $row['owner'] === null ? ['claim'] : ($row['owner'] === $actorId
+                    ? ['resolve', 'release'] : ($canDelete ? ['release'] : []));
+                if ($actions !== []) {
+                    echo '<div class="message-action-buttons" data-delay-revision="', (int) $row['revision'], '">';
+                    foreach ($actions as $action) {
+                        echo '<button type="button" class="message-read-toggle" data-delay-action="', $action, '">',
+                            ucfirst($action), '</button>';
+                    }
+                    echo '</div>';
+                }
             }
             if ($row['kind'] === 'manual_in' && $row['status'] === 'received') {
                 echo '<div class="message-read-action"><button type="button" class="message-read-toggle" data-read-toggle="',

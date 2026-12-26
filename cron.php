@@ -107,7 +107,7 @@ runCli(static function (): int {
             }
             $isVatsim = $network === Hoppie::VATSIM;
             $arrivals = new Arrivals($vamsys, $vatsim, $client, $settings, $delivery, $config, $routes,
-                $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao);
+                $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao, $cache);
             $departures = new Departures($vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log,
                 $isVatsim ? $viff : null, $ivao);
             $requests = new Requests($client, $vatsim, array_keys($routes), $report, $settings, $cache, $log,
@@ -120,8 +120,7 @@ runCli(static function (): int {
                     $batches[$station] = $messages;
                 }
             }
-            $requests->respond($batches);
-            $dispatchers[$network] = [array_keys($batches), $arrivals, $departures];
+            $dispatchers[$network] = [$batches, $arrivals, $departures, $requests];
         }
         try {
             $vatsim->data();
@@ -157,17 +156,24 @@ runCli(static function (): int {
         if (($ops !== null || $dispatchers !== []) && $vamsys !== null) {
             $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
             $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report, $sayFlights,
-                SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null);
+                SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
+                ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
+                connections: $ops !== null ? new Connections($config) : null);
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
         }
         $departureFlightMap = is_array($flightMap) ? $flightMap : [];
         $trackerAliases = FlightMatching::dispatchBookings($departureFlightMap, $matches['sayintentions'] ?? []);
-        foreach ($dispatchers as $network => [$availableStations, $arrivals, $departures]) {
+        foreach ($dispatchers as $network => [$batches, $arrivals, $departures, $requests]) {
+            $client = $hoppie[$network];
+            $opsWorker = new OpsWorker($log, $client, $vatsim, $routes, $report);
+            $tracks = $vamsys === null ? $opsWorker->standaloneTracks($cache, $airports, $ivao) : $boardFlights;
+            $opsWorker->syncContacts($tracks, $batches);
+            $availableStations = array_keys($batches);
             if ($availableStations === []) {
                 continue;
             }
-            $client = $hoppie[$network];
+            $requests->respond($batches, $ops !== null ? $boardSnapshot : null);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
             $previousLegs = $boardSnapshot['previous_legs'][$source] ?? [];
@@ -184,10 +190,10 @@ runCli(static function (): int {
                 foreach ($matchedBookings as $matched) {
                     $knownFlights[] = $matched['flight']['booking']['callsign'];
                 }
-                (new OpsWorker($ops, $client, $vatsim, $routes, $report))->refreshOnline($availableStations, $knownFlights);
+                $opsWorker->refreshOnline($availableStations, $knownFlights);
             }
             if (is_array($flightMap)) {
-                $arrivals->run($availableStations, $flightMap, $networkMatches, $previousLegs);
+                $arrivals->run($availableStations, $flightMap, $networkMatches, $previousLegs, $boardFlights);
             }
             $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights,
                 matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs);

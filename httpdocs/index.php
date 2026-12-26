@@ -367,7 +367,7 @@ function runOps(): never
     }
     if ($method === 'GET' && $action === 'active-flights') {
         $size = $settings->preferences($actor['id'])['page_size'];
-        respond(['activeFlights' => activeFlightsPanel($snapshotForOps(), $routes, $hoppie, $config, $showTelex, $size)]);
+        respond(['activeFlights' => activeFlightsPanel($snapshotForOps(), $routes, $hoppie, $config, $showTelex, $size, $log)]);
     }
     if ($action === 'settings') {
         fleetSettings($method, $settings, $operations(), $csrf, $access->redirectUri, $actor,
@@ -382,7 +382,7 @@ function runOps(): never
         $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie)];
         $flightsView = field($_GET, 'active_flights') === '1';
         if ($flightsView) {
-            $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size']);
+            $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log);
         }
         if (!$showTelex) {
             respond($data);
@@ -409,6 +409,18 @@ function runOps(): never
             $config, opsDataOutdated($flights, $hoppie), false, $acarsView);
     }
     $formAction = field($_POST, 'action');
+    if ($method === 'POST' && $formAction === 'delay') {
+        $command = field($_POST, 'command');
+        $id = field($_POST, 'message_id');
+        $revision = field($_POST, 'revision');
+        if (!in_array($command, ['claim', 'release', 'resolve'], true) || !ctype_digit($id) || !ctype_digit($revision)) {
+            page(422, 'Invalid delay action.');
+        }
+        if (!$log->updateDelay((int) $id, (int) $revision, $command, $actor)) {
+            page(409, 'This report changed or belongs to another dispatcher. Check the updated list.');
+        }
+        respond(['saved' => true]);
+    }
     if ($method === 'POST' && in_array($formAction, ['read', 'unread'], true)) {
         $id = (int) field($_POST, 'message_id');
         if ($formAction === 'unread') {
@@ -595,6 +607,9 @@ function fleetSettings(
         if (!$flightNetworks[$network]) {
             $disabledPilotRequests[$command] = "Set {$command}_ENABLED=1 in .env to enable this command.";
         }
+    }
+    if (isset($disabledPilotRequests['VATSIM'])) {
+        $disabledPilotRequests['STAND'] = $disabledPilotRequests['VATSIM'];
     }
     $option = field($_POST, 'setting');
     $enabled = field($_POST, 'enabled') === '1';

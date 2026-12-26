@@ -53,7 +53,7 @@ final class ViffUpdates
             $airport = icaoCode($pilot['departure'] ?? null);
             $speed = $pilot['groundspeed'] ?? null;
             $matched = $matchedBookings[$callsign] ?? null;
-            if ($matched === null && isset($previousLegs[$callsign])) {
+            if ($this->hoppie->awaitingContact($callsign) || ($matched === null && isset($previousLegs[$callsign]))) {
                 continue;
             }
             $session = FlightMatching::legSession(Viff::flightSession($pilot), $matched['new_booking'] ?? null);

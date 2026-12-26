@@ -43,6 +43,32 @@ final class Hoppie
     private bool $blockedBeforeSend = false;
     private array $presence = [];
     private array $logonReplyDeadlines = [];
+    private array $awaitingContact = [];
+    private ?OpsLog $contacts = null;
+
+    public function useContacts(OpsLog $contacts, array $newLandings): void
+    {
+        $this->contacts = $contacts;
+        $this->awaitingContact = [];
+        foreach ($newLandings as $callsign) {
+            unset($this->logonReplyDeadlines[$callsign]);
+            if ($this->cache?->has($this->logonReplyKey($callsign))) {
+                $this->cache->expire($this->logonReplyKey($callsign));
+            }
+            foreach ($this->stations as $station) {
+                $key = $this->presenceKey($station, $callsign);
+                unset($this->presence[$key]);
+                if ($this->cache?->has($key)) {
+                    $this->cache->expire($key);
+                }
+            }
+        }
+    }
+
+    public function awaitingContact(string $callsign): bool
+    {
+        return $this->awaitingContact[$callsign] ??= $this->contacts?->awaitingContact($this->network, $callsign) ?? false;
+    }
 
     public function __construct(
         private Http $http,
@@ -126,6 +152,11 @@ final class Hoppie
         $this->blockedBeforeSend = false;
         if (!preg_match(self::STATION_PATTERN, $recipient) || trim($text) === '') {
             throw new RuntimeException('Invalid TELEX recipient or empty message.');
+        }
+        if ($automatic && $this->awaitingContact($recipient)) {
+            $this->blockedBeforeSend = true;
+            $this->rejection = 'Waiting for fresh aircraft contact after landing.';
+            return false;
         }
         if ($automatic && !$logonReply && $this->isWaitingForLogonReply($recipient)) {
             $this->blockedBeforeSend = true;

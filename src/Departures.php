@@ -151,7 +151,7 @@ final class Departures
                 continue;
             }
             $matched = $matchedBookings[$callsign] ?? null;
-            if ($matched === null && isset($previousLegs[$callsign])) {
+            if ($this->hoppie->awaitingContact($callsign) || ($matched === null && isset($previousLegs[$callsign]))) {
                 continue;
             }
             $newBooking = $matched['new_booking'] ?? null;
