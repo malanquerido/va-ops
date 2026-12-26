@@ -73,7 +73,11 @@ function opsAsset(string $url): string
     [$path, $query] = array_pad(explode('?', $parts[0], 2), 2, '');
     $parameters = array_filter(explode('&', $query), static fn (string $parameter): bool =>
         $parameter !== '' && rawurldecode(explode('=', $parameter, 2)[0]) !== 'v');
-    if (($version = opsVersion()) !== '') {
+    $modified = $path === basename($path) && (str_ends_with($path, '.css') || str_ends_with($path, '.js'))
+        ? @filemtime(__DIR__ . '/' . $path)
+        : false;
+    $version = $modified === false ? opsVersion() : (string) $modified;
+    if ($version !== '') {
         $parameters[] = 'v=' . rawurlencode($version);
     }
     return $path . ($parameters === [] ? '' : '?' . implode('&', $parameters))
@@ -333,16 +337,22 @@ function runOps(): never
     $hoppie = $showTelex ? Hoppie::configured($config, $http, $stations, $cache) : [];
     $activeFlights = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds(), new DeliveryState($directory));
     $snapshotForOps = static fn (): ?array => $activeFlights->snapshot(enabledNetworks: $enabledNetworks, includeBookings: true);
-    if ($method === 'GET' && $action === 'flight-info') {
+    if ($method === 'GET' && in_array($action, ['flight-info', 'flight-weather'], true)) {
         $key = ActiveFlights::lookupKey(field($_GET, 'aircraft'));
-        $callsign = ActiveFlights::callsign($key);
         $snapshot = $snapshotForOps();
         if (isset($_GET['flight_message'])) {
             $message = $showTelex ? $log->flightMessage((int) field($_GET, 'flight_message')) : null;
-            if (!$message || (messageFlight($message, $snapshot)['key'] ?? null) !== $key) {
+            $key = $message ? (messageFlight($message, $snapshot)['key'] ?? null) : null;
+            if ($key === null) {
                 page(404, 'This message no longer matches an active flight.');
             }
+        } elseif (isset($_GET['flight_id'])) {
+            $key = FlightRegistry::activeKey($snapshot, (int) field($_GET, 'flight_id'));
+            if ($key === null) {
+                page(404, 'This flight is no longer listed.');
+            }
         }
+        $callsign = ActiveFlights::callsign($key);
         $flight = $snapshot['flights'][$key] ?? null;
         $station = Config::stationForCallsign($callsign, $routes);
         if ($flight === null && $key === $callsign && $station !== null && (hoppieOnline($hoppie)[$callsign] ?? null) === $station) {
@@ -352,6 +362,19 @@ function runOps(): never
             page(404, 'This flight is no longer listed.');
         }
         $sources = $snapshot['sources'] ?? [];
+        if ($action === 'flight-weather') {
+            $model = Flight::fresh($flight, $sources);
+            $icao = field($_GET, 'station');
+            if (!Vatsim::weatherStation($icao) || !in_array($icao, [$model->departure, $model->arrival], true)) {
+                page(404, 'Weather is unavailable for this flight.');
+            }
+            $weather = new Vatsim($http, $cache, enabled: $enabledNetworks['vatsim']);
+            try {
+                respond(['report' => $weather->briefingMetar($icao)]);
+            } catch (ApiFailure) {
+                respond(['report' => null]);
+            }
+        }
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
         $recipient = RecipientResolver::address($key, $flight);
         $station = Config::stationForCallsign($recipient, $routes);

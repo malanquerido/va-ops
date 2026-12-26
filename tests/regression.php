@@ -101,6 +101,7 @@ function exercise(string $directory): void
     $workerState = new WorkerState($directory);
     $cache = new Cache($directory);
     fclose($lock);
+    exerciseBriefingWeather($cache);
     exerciseRouting($directory);
     exerciseCronHealth($directory, $workerState);
     exerciseDeploymentMaintenance($directory);
@@ -191,6 +192,16 @@ function exercise(string $directory): void
         && FlightRegistry::resolve($snapshot, 'EXV123', Hoppie::VATSIM) === 1
         && messageFlight(['operational_flight_id' => 2] + $message, $snapshot)['key'] === 'EXV123:ivao',
         'Only associate a unique recipient on the correct network and preserve the network suffix.');
+    $snapshot['flights']['EXV456'] = $snapshot['flights']['EXV123'];
+    expect(FlightRegistry::activeKey($snapshot, 1) === null, 'Never choose between duplicate flight identities.');
+    unset($snapshot['flights']['EXV123']);
+    expect(FlightRegistry::activeKey($snapshot, 1) === 'EXV456'
+        && messageFlight(['operational_flight_id' => 1] + $message, $snapshot)['key'] === 'EXV456',
+        'Follow a changed flight key from the list and the ACARS archive.');
+    $snapshot['flights']['EXV456']['vatsim']['provisional'] = true;
+    expect(FlightRegistry::activeKey($snapshot, 1) === 'EXV456'
+        && messageFlight(['operational_flight_id' => 1] + $message, $snapshot) === null,
+        'Keep a scheduled briefing accessible without linking messages to provisional matches.');
     exerciseOperationalFlights($directory);
     exerciseHoppiePresenceCache($cache);
     exerciseHoppieSubnetworkThrottle($cache);
@@ -239,6 +250,7 @@ function exercise(string $directory): void
     $arrivals = new Arrivals(
         $vamsys, new Vatsim($http, $cache), $hoppie, $settings, $delivery, Config::load($directory, useEnvironment: false), ['EXV' => 'EXV'], null, $report
     );
+    resetWeatherFixture($cache, 'EGLL');
     $arrivals->run([]);
     expect($http->calls === [], 'Skip arrival work when all Hoppie station polls failed.');
     $arrivals->run(['EXV']);
@@ -527,6 +539,64 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     expect($both[21]['ready'] && !isset($both[21]['recipient']), 'Both reachable means ATC wins.');
 }
 
+function resetWeatherFixture(Cache $cache, string ...$stations): void
+{
+    foreach ($stations as $station) {
+        $cache->expire('wx:metar:' . $station);
+        $cache->expire('wx:metar:' . $station . ':retry');
+    }
+}
+
+function exerciseBriefingWeather(Cache $cache): void
+{
+    $key = 'wx:metar:LOWW';
+    $raw = 'LOWW 151420Z 28005KT CAVOK 11/05 Q1018';
+    $new = 'LOWW 151450Z 28010KT CAVOK 12/05 Q1018';
+    $http = new FakeHttp(['VATSIM METAR' => [$raw, $new, new ApiFailure('Outage', 503), 'LOWW 151520Z NIL']]);
+    $worker = new Vatsim($http, $cache);
+    $web = new Vatsim($http, $cache);
+    expect($worker->metar('LOWW') === $raw && $web->briefingMetar('LOWW')['text'] === $raw
+        && count($http->calls) === 1, 'Reuse a report across TELEX and FLT INFO.');
+    $cache->expire($key . ':retry');
+    $cache->store($key, ['text' => $raw, 'received' => time() - 290], 1800);
+    expect($web->briefingMetar('LOWW')['text'] === $raw, 'Reuse a METAR for five minutes.');
+    $cache->store($key, ['text' => $raw, 'received' => time() - 300], 1800);
+    expect($web->briefingMetar('LOWW')['text'] === $new && $worker->metar('LOWW') === $new
+        && count($http->calls) === 2, 'The next request at five minutes refreshes the report once.');
+    $cache->store($key, ['text' => $new, 'received' => time() - 1500], 300);
+    $cache->expire($key . ':retry');
+    $cached = $web->briefingMetar('LOWW');
+    expect($cached['fallback'] && $cached['text'] === $new && $worker->metar('LOWW') === $new
+        && $cache->cached($key)['received'] === $cached['received'] && count($http->calls) === 3,
+        'A failed refresh starts a cooldown without extending the report lifetime.');
+    $cache->store($key, ['text' => $new, 'received' => time() - 1800], 300);
+    $cache->expire($key . ':retry');
+    foreach ([$web, $worker] as $client) {
+        try {
+            $client->metar('LOWW');
+            throw new RuntimeException('An expired fallback must be unavailable.');
+        } catch (ApiFailure) {
+            expect(count($http->calls) === 4, 'Reject NIL at 30 minutes and throttle subsequent requests.');
+        }
+    }
+    $http = new FakeHttp(['VATSIM METAR' => [new ApiFailure('Offline', 503), $raw]]);
+    resetWeatherFixture($cache, 'LOWW');
+    for ($attempt = 0; $attempt < 2; ++$attempt) {
+        try {
+            (new Vatsim($http, $cache))->briefingMetar('LOWW');
+            throw new RuntimeException('A failed first attempt has no fallback.');
+        } catch (ApiFailure) {
+            expect(count($http->calls) === 1, 'The first failed request also reserves five minutes.');
+        }
+    }
+    $cache->expire($key . ':retry');
+    expect((new Vatsim($http, $cache))->metar('LOWW') === $raw, 'Retry on demand once the cooldown expires.');
+    $info = renderFlightInfo('EXV11', ['vamsys' => ['departure' => '', 'arrival' => 'ZZZZ']], ['vamsys' => true], null, null, time(), false);
+    expect(substr_count($info, '>WX UNAVAIL</p>') === 2 && !str_contains($info, 'data-metar='),
+        'Empty and ZZZZ stations never trigger a request.');
+}
+
+
 function exerciseFlightModel(): void
 {
     $leg = ['callsign' => 'EXV10', 'session' => '101', 'network' => 'VATSIM', 'aircraft' => 'A320',
@@ -537,10 +607,20 @@ function exerciseFlightModel(): void
     $board = ['flights' => ['EXV11' => $row], 'sources' => ['vamsys' => true, 'vatsim' => false], 'updated' => time()];
     $list = activeFlightRows($board, 'status', 'asc')[0];
     $public = PublicFlights::response($board, ['EXV' => 'EXV'], false)['flights'][0];
+    $row['vamsys']['connections'] = ['options' => []];
     $info = renderFlightInfo('EXV11', $row, $board['sources'], null, null, time(), false);
+    expect(str_contains($info, 'data-metar="EGLL"') && str_contains($info, 'data-metar="EDDF"')
+        && strpos($info, 'WX origin') < strpos($info, 'WX destination')
+        && strpos($info, 'WX destination') < strpos($info, '<h3>Flight plan</h3>'),
+        'Render weather placeholders for the current route in origin-first order.');
     expect($list['origin'] === 'EGLL' && $list['destination'] === 'EDDF' && $list['designator'] === 'A320'
         && $public['arrival'] === $list['destination'] && $public['phase'] === $list['actual']
         && str_contains($info, 'EDDF') && !str_contains($info, 'EDDM'), 'All views ignore stale ATC data.');
+    $row['vatsim']['remarks'] = 'TEST';
+    $info = renderFlightInfo('EXV11', $row, ['vamsys' => true, 'vatsim' => true], null, null, time(), false);
+    expect(strpos($info, '<h3>Remarks</h3>') !== false
+        && strpos($info, '<h3>Remarks</h3>') < strpos($info, '<h3>Connecting flights</h3>'),
+        'Show connections below the flight plan remarks.');
     $leg['original_arrival'] = 'EDDM';
     $leg['distance'] = 85;
     $leg['crew'] = ['session' => '102', 'callsign' => 'EXV12'];
@@ -1041,6 +1121,7 @@ function exerciseScheduledMatching(Cache $cache): void
 
 function exercisePendingAutomatic(string $directory, Settings $settings, Cache $cache, \Closure $report): void
 {
+    resetWeatherFixture($cache, 'EGLL');
     $log = new OpsLog($directory);
     $station = 'EXV';
     $callsign = 'EXVPEND';
@@ -1140,6 +1221,7 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
 
 function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \Closure $report): void
 {
+    resetWeatherFixture($cache, 'EDDF', 'EDDH');
     $controller = static fn (string $callsign, string $text): array => ['callsign' => $callsign, 'atis' => ['lines' => [$text]]];
     $http = new FakeHttp([
         'IVAO feed' => [['clients' => ['pilots' => [], 'atcs' => [
@@ -3071,6 +3153,7 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
 
 function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report): void
 {
+    resetWeatherFixture($cache, 'EGLL', 'EDDH');
     $cache->expire('vatsim');
     $now = time();
     $http = new FakeHttp([

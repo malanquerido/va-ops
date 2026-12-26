@@ -389,7 +389,19 @@ select option { font-weight: 400; }
 }
 .ops-dialog::backdrop { background: rgb(5 12 16 / 78%); }
 .ops-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.flight-info {
+    /* Keep mobile browsers from enlarging only the full-width text blocks. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+.flight-info :is(dd:not(.flight-text), .flight-value, .flight-info-route strong,
+    .flight-info-plan p:not(.muted), .flight-weather p) {
+    font-size: 1rem;
+    font-family: ui-monospace, Consolas, monospace;
+}
+.flight-info dt { overflow-wrap: anywhere; }
 .flight-info > header { flex-wrap: wrap; }
+#flight-info-title:focus { outline: none; }
 .flight-info > header .flight-actions { margin-inline-start: auto; }
 .flight-info-route {
     display: grid;
@@ -406,7 +418,7 @@ select option { font-weight: 400; }
 .crew-links { line-height: 1.55; overflow-wrap: anywhere; }
 .flight-info-destination { text-align: end; }
 .flight-info-route small { display: block; color: #a9cbce; }
-.flight-info-route strong { font: 600 1.65rem/1.2 ui-monospace, Consolas, monospace; }
+.flight-info-route strong { font-weight: 600; line-height: 1.2; }
 .flight-info-route > span { color: #85dec6; font-size: 1.4rem; }
 .flight-route-progress {
     grid-column: 1 / -1;
@@ -423,6 +435,7 @@ select option { font-weight: 400; }
 .flight-route-progress::-webkit-progress-value { background: var(--status-success); }
 .flight-route-progress::-moz-progress-bar { background: var(--status-success); }
 .flight-route-unavailable { grid-column: 1 / -1; text-align: center; }
+.flight-info-status .message-delivery { font-size: .9rem; }
 .flight-info-status { display: flex; flex-wrap: wrap; gap: .4rem; }
 .flight-info-grid {
     display: grid;
@@ -451,7 +464,20 @@ a.flight-connection.button { text-decoration: none; }
 .flight-info-radio p, .flight-info-empty p { margin: 0; }
 .radio-available { color: var(--status-success); margin-inline-start: .35rem; }
 .flight-info-plan, .flight-info-empty { margin-top: .65rem; }
-.flight-info-plan p { margin: 0; font: .9rem/1.55 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.flight-info-plan p, .flight-weather p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.flight-weather { margin-top: .65rem; }
+.flight-weather small { display: block; color: var(--status-pending); font-size: .8rem; line-height: 1.5; }
+.flight-weather [aria-busy] {
+    min-height: 4.65em;
+    background: linear-gradient(100deg, #293e47 35%, #4c6873 50%, #293e47 65%) 100% 0 / 300% 100%;
+    mask: linear-gradient(black 0 0) 0 .3em / 95% .85em no-repeat,
+          linear-gradient(black 0 0) 0 1.85em / 86% .85em no-repeat,
+          linear-gradient(black 0 0) 0 3.4em / 56% .85em no-repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .flight-weather [aria-busy] { animation: weather-loading 1.5s linear infinite; }
+}
+@keyframes weather-loading { to { background-position: 0 0; } }
 .flight-info-updated { margin: .65rem 0 0; font-size: .8rem; }
 .composer form { display: grid; gap: .6rem; }
 .composer form p { margin: 0; }
@@ -782,7 +808,6 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     background: var(--status-success-background);
     border-color: var(--status-success);
     color: var(--status-success);
-    box-shadow: inset 0 -3px var(--status-success);
 }
 .flight-views a[aria-current] svg { color: inherit; }
 @media (max-width: 56rem) {

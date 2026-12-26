@@ -727,8 +727,10 @@ function renderActiveFlights(
         foreach (flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
             renderFlightNetwork(...$network);
         }
+        $flightId = FlightRegistry::briefingId($snapshot['networkRows'][$flightKey] ?? $flight, $snapshot['sources']);
         echo '</div></td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
-            '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '">FLT INFO</button>';
+            '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '"',
+            $flightId === null ? '' : ' data-flight-id="' . $flightId . '"', '>FLT INFO</button>';
         if (!$showTelex) {
             echo '</div></td></tr>';
             continue;
@@ -902,16 +904,12 @@ function messageFlight(array $message, ?array $snapshot): ?array
     if (!$id) {
         return null;
     }
-    $matches = [];
-    foreach ($snapshot['flights'] ?? [] as $key => $candidate) {
-        if (FlightRegistry::rowId($candidate, $snapshot['sources']) === $id) {
-            $matches[$key] = array_intersect_key($candidate, array_filter($snapshot['sources']));
-        }
-    }
-    if (count($matches) !== 1) {
+    $key = FlightRegistry::activeKey($snapshot, $id, forMessage: true);
+    if ($key === null) {
         return null;
     }
-    return ['key' => (string) array_key_first($matches), 'tooltip' => messageFlightTooltip(reset($matches))];
+    $fresh = array_intersect_key($snapshot['flights'][$key], array_filter($snapshot['sources']));
+    return ['key' => $key, 'tooltip' => messageFlightTooltip($fresh)];
 }
 
 function messageFlightTooltip(array $flight): ?string

@@ -94,14 +94,14 @@ function renderFlightInfo(
     ob_start();
     echo '<dialog class="ops-dialog flight-info" aria-labelledby="flight-info-title" data-flight-callsign="', escape($flightKey ?? $callsign), '">',
         '<div class="action-notice-region" role="log" aria-label="Notifications" data-action-notice></div>',
-        '<header><h2 id="flight-info-title">FLT INFO · ', escape($callsign), '</h2><div class="flight-actions">';
+        '<header><h2 id="flight-info-title" tabindex="-1" autofocus>FLT INFO · ', escape($callsign), '</h2><div class="flight-actions">';
     if ($canTelex) {
         composerLink(['aircraft' => $flightKey ?? $callsign], 'TELEX');
     } elseif ($telexDisabledReason !== null) {
         echo '<button type="button" disabled title="', escape($telexDisabledReason), '" data-disabled-reason="',
             escape($telexDisabledReason), '">TELEX</button>';
     }
-    echo '<form method="dialog"><button autofocus>Close</button></form></div></header>',
+    echo '<form method="dialog"><button>Close</button></form></div></header>',
         '<div class="flight-info-route"><div><small>Origin</small><strong>', escape($departure), '</strong></div>',
         '<span aria-hidden="true">→</span><div class="flight-info-destination"><small>Destination</small><strong>',
         flightDestination($vamsys, $arrival, true), '</strong></div>';
@@ -129,6 +129,17 @@ function renderFlightInfo(
     }
     if ($fresh === []) {
         echo '<span class="message-delivery" data-state="pending">Live flight details unavailable</span>';
+    }
+    echo '</div><div class="flight-info-grid flight-weather">';
+    foreach (['WX origin' => $departure, 'WX destination' => $arrival] as $heading => $icao) {
+        echo '<div class="flight-info-card"><h3>', $heading, '</h3>';
+        if (Vatsim::weatherStation($icao)) {
+            echo '<p data-metar="', escape($icao), '" aria-live="polite" aria-busy="true" aria-label="METAR ',
+                escape($icao), '"></p>';
+        } else {
+            echo '<p>WX UNAVAIL</p>';
+        }
+        echo '</div>';
     }
     echo '</div><div class="flight-info-grid">';
     if (isset($vamsys['crew'])) {
@@ -188,22 +199,6 @@ function renderFlightInfo(
     renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute, $showHoppie);
     renderFlightRadio($callsign, $vatsim['frequencies'] ?? [], isset($fresh['sayintentions']));
     echo '</div></div>';
-    if (isset($vamsys['connections'])) {
-        $conx = $vamsys['connections'];
-        if (!$conx['options']) {
-            echo '<div class="flight-info-card flight-info-empty"><h3>Connecting flights</h3><p class="muted">No flights found within 3 hours.</p>';
-        } else {
-            echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
-                '<p class="muted"><span title="Estimated in-block time">EIBT</span> ', gmdate('Hi', $conx['eta']),
-                'Z · Off-block times in UTC · Tight below ', (int) $conx['minimum'], ' min',
-                $conx['partial'] ? ' · Partial data' : '', '</p>';
-        }
-        foreach ($conx['options'] as $out) {
-            echo '<p>', gmdate('Hi', $out['at']), 'Z · ', escape($out['callsign']), ' → ', escape($out['to']), ' · ',
-                (int) $out['minutes'], ' min', !empty($out['timetable']) ? ' · Timetable' : '', $out['tight'] ? ' <strong class="tight-conx">Tight</strong>' : '', '</p>';
-        }
-        echo '</div>';
-    }
     $flightPlanText = ['Route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
     foreach ($flightPlanText as $heading => $value) {
         $text = is_string($value) ? trim($value) : '';
@@ -212,7 +207,23 @@ function renderFlightInfo(
                 escape(substr($text, 0, 1024)), '</p></div>';
         }
     }
-    echo '<p class="muted flight-info-updated">Flight data updated ', escape(gmdate('H:i', $updated)), ' UTC</p></dialog>';
+    if (isset($vamsys['connections'])) {
+        $conx = $vamsys['connections'];
+        if (!$conx['options']) {
+            echo '<div class="flight-info-card flight-info-empty"><h3>Connecting flights</h3><p class="muted">No flights found within 3 hours.</p>';
+        } else {
+            echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
+                '<p class="muted"><span title="Estimated in-block time">EIBT</span> <span class="flight-value">', gmdate('Hi', $conx['eta']),
+                'Z</span> · Off-block times in UTC · Tight below ', (int) $conx['minimum'], ' min',
+                $conx['partial'] ? ' · Partial data' : '', '</p>';
+        }
+        foreach ($conx['options'] as $out) {
+            echo '<p>', gmdate('Hi', $out['at']), 'Z · ', escape($out['callsign']), ' → ', escape($out['to']), ' · ',
+                (int) $out['minutes'], ' min', !empty($out['timetable']) ? ' · Timetable' : '', $out['tight'] ? ' <strong class="tight-conx">Tight</strong>' : '', '</p>';
+        }
+        echo '</div>';
+    }
+    echo '<p class="muted flight-info-updated">Flight data updated <span class="flight-value">', escape(gmdate('H:i', $updated)), ' UTC</span></p></dialog>';
     return ob_get_clean();
 }
 
@@ -299,7 +310,8 @@ function renderFlightInfoFields(string $heading, array $fields): void
             default => null,
         } : null;
         echo '<dt>', $hint === null ? escape($label) : '<span title="' . escape($hint) . '">' . escape($label) . '</span>',
-            '</dt><dd>', escape($value), '</dd>';
+            '</dt>', in_array($label, ['PIC', 'Estimate source', 'Estimate basis'], true) ? '<dd class="flight-text">' : '<dd>',
+            escape($value), '</dd>';
     }
     echo '</dl></div>';
 }

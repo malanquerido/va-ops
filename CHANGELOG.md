@@ -4,6 +4,7 @@
 
 ### New
 
+- Show origin and destination METARs in FLT INFO without waiting for weather requests. Limit METAR requests to one per airport every five minutes across OPS and TELEX. Mark cached fallback reports and expire them after 30 minutes.
 - Keep ACARS conversations and FLT INFO links with the confirmed flight across callsign changes, shared cockpits and diversions. Reusing the callsign starts a separate conversation for the next flight.
 - Open FLT INFO from matched ACARS callsigns, show the last successful refresh in UTC and display when pending or expired messages changed.
 - Allow five closely related aircraft pairs on SayIntentions while keeping the booked aircraft type.
@@ -25,6 +26,8 @@
 
 ### Changed
 
+- Refresh cached OPS stylesheets and scripts independently using their file modification times.
+- Use monospaced FLT INFO data and uniform flight filter borders. Focus the briefing title when opening and follow the selected flight through list refreshes.
 - Show a compact automatic route in the TELEX composer. Keep replies on their original network and stop delivery if the route changes.
 - Limit post-landing holds to 24 hours, delivery state to 48 hours, cron events to 30 days and message history to 365 days.
 - Apply individually confirmed vIFF times to forecasts for up to 15 minutes. Retire off-block targets at pushback and CTOT at takeoff. Expire inactive sessions after 30 minutes.

@@ -404,6 +404,7 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     const notice = noticeHarness();
     const dialog = {
         dataset: { flightCallsign: 'DLH123' },
+        querySelectorAll: () => [],
         open: false,
         addEventListener(event, listener) { if (event === 'close') close = listener; },
         showModal() { modalOpened = this.open = true; },
@@ -424,7 +425,7 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
             querySelectorAll: () => [], addEventListener(event, listener) { if (event === 'click') click = listener; },
         },
         window: { location: new URL('https://ops.example.com/?station=DLHOPS'), addEventListener() {} },
-        URL,
+        URL, AbortController, setTimeout, clearTimeout,
         fetch: async (url, options) => {
             request = { url, options };
             if (url.searchParams.get('action') === 'composer') {
@@ -440,7 +441,17 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
         dataset: { flightInfo: 'DLH123' }, isConnected: true,
         setAttribute() {}, removeAttribute() {}, focus() { focusRestored = true; },
     };
+    const originalFetch = globals.fetch;
+    let finish;
+    globals.fetch = () => new Promise(resolve => { finish = resolve; });
+    const slow = globals.openFlightInfo({ ...button, dataset: { flightInfo: 'DLH999' } });
+    globals.fetch = originalFetch;
+    button.dataset.flightId = '42';
     await globals.openFlightInfo(button);
+    finish({ ok: true, json: async () => ({ flightInfo: 'obsolete' }) });
+    await slow;
+    assert.equal(host.innerHTML, '<dialog>Flight briefing</dialog>');
+    assert.equal(request.url.searchParams.get('flight_id'), '42');
     assert.equal(request.url.searchParams.get('action'), 'flight-info');
     assert.equal(request.url.searchParams.get('aircraft'), 'DLH123');
     assert.equal(request.options.headers.Accept, 'application/json');

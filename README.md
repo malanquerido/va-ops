@@ -193,7 +193,7 @@ See [SQLite upgrades and recovery](docs/database-upgrades.md) for version checks
 
 Maintainers publish releases through **Actions → Publish Release**. The workflow verifies the tagged archive, attaches `va-ops.zip` and uses the matching changelog section as release notes. See [Contributing](CONTRIBUTING.md#releases) for versioning and tagging.
 
-The OPS footer and its asset URLs use the shipped `VERSION` file. If you deploy asset changes between tagged releases under the same version, use a hard reload or purge the cached assets. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.0.0`, to refresh a previously cached script.
+OPS uses each local stylesheet and script’s modification time as its URL version. Deploy changed files with updated timestamps so browsers refresh them even within the same release. The footer, other assets and the fallback for unavailable timestamps use the shipped `VERSION` file. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.0.0`, to refresh a previously cached script.
 
 ## Configuration reference
 

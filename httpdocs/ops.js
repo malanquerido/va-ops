@@ -428,17 +428,60 @@ function initComposer(dialog) {
     dialog.showModal();
 }
 
+function loadFlightWeather(dialog, briefingUrl) {
+    const fields = dialog.querySelectorAll('[data-metar]');
+    if (!fields.length) return;
+    const controller = new AbortController();
+    dialog.addEventListener('close', () => controller.abort(), { once: true });
+    const requests = new Map();
+    for (const field of fields) {
+        const station = field.dataset.metar;
+        if (!requests.has(station)) {
+            const url = new URL(briefingUrl);
+            url.searchParams.set('action', 'flight-weather');
+            url.searchParams.set('station', station);
+            requests.set(station, jsonRequest(url, { signal: controller.signal }).catch(() => null));
+        }
+        requests.get(station).then(data => {
+            if (controller.signal.aborted || !dialog.open) return;
+            const report = data?.report;
+            const unavailable = `${station} WX UNAVAIL - RETRY IN 5 MIN`;
+            field.textContent = report?.text || unavailable;
+            if (report?.fallback) {
+                const note = document.createElement('small');
+                note.textContent = 'Cached · ' + new Date(report.received * 1000).toISOString().slice(11, 16) + ' UTC';
+                field.append(note);
+                const expiry = setTimeout(() => {
+                    field.textContent = unavailable;
+                }, report.remaining * 1000);
+                controller.signal.addEventListener('abort', () => clearTimeout(expiry), { once: true });
+            }
+            field.removeAttribute('aria-busy');
+        });
+    }
+}
+
 async function openFlightInfo(button) {
-    if (!composerHost || composerRequest || composerHost.querySelector('dialog[open]')) return;
-    composerRequest = button;
+    if (!composerHost || composerHost.querySelector('dialog[open]')) return;
+    if (composerRequest && !composerRequest.controller) return;
+    // A slow briefing must not swallow a later selection or replace its response.
+    composerRequest?.controller.abort();
+    const controller = new AbortController();
+    const request = { button, controller };
+    composerRequest = request;
+    const timeout = setTimeout(() => controller.abort(), 15000);
     button.setAttribute('aria-busy', 'true');
     const report = beginActionFeedback(pageActionNotice);
     const url = new URL(window.location.href);
     url.searchParams.set('action', 'flight-info');
     url.searchParams.set('aircraft', button.dataset.flightInfo);
+    url.searchParams.delete('flight_message');
+    url.searchParams.delete('flight_id');
     if (button.dataset.flightMessage) url.searchParams.set('flight_message', button.dataset.flightMessage);
+    else if (button.dataset.flightId) url.searchParams.set('flight_id', button.dataset.flightId);
     try {
-        const data = await jsonRequest(url);
+        const data = await jsonRequest(url, { signal: controller.signal });
+        if (composerRequest !== request) return;
         if (typeof data?.flightInfo !== 'string') throw new Error('Flight info is unavailable.');
         composerHost.innerHTML = data.flightInfo;
         const dialog = composerHost.querySelector('dialog');
@@ -453,11 +496,15 @@ async function openFlightInfo(button) {
             trigger?.focus({ preventScroll: true });
         });
         dialog.showModal();
+        loadFlightWeather(dialog, url);
     } catch (error) {
-        report('error', error instanceof TypeError ? 'Could not load flight info.' : error.message);
+        if (composerRequest !== request) return;
+        report('error', controller.signal.aborted ? 'Flight info timed out. Please try again.'
+            : error instanceof TypeError ? 'Could not load flight info.' : error.message);
     } finally {
-        button.removeAttribute('aria-busy');
-        composerRequest = undefined;
+        clearTimeout(timeout);
+        if (composerRequest === request) composerRequest = undefined;
+        if (composerRequest?.button !== button) button.removeAttribute('aria-busy');
     }
 }
 
@@ -615,11 +662,13 @@ async function pollMessages(refresh = false) {
             dataHealthWarning.hidden = !data.dataOutdated;
         }
         const messages = board?.querySelector('[data-messages]');
-        if (activeFlightsPanel && typeof data.activeFlights === 'string' && flightView === flightListingRevision
+        // Replacing a button between pointer-down and click cancels the tap.
+        const pressingFlight = document.querySelector('[data-flight-info]:active');
+        if (!pressingFlight && activeFlightsPanel && typeof data.activeFlights === 'string' && flightView === flightListingRevision
             && !flightListingRequest && !activeFlightsPanel.contains(document.activeElement)) {
             activeFlightsPanel.innerHTML = data.activeFlights;
         }
-        if (messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
+        if (!pressingFlight && messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
             updateMessageListing(data);
         } else if (messages && !data.listing) {
             showAcarsUpdate(data);

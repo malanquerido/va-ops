@@ -166,6 +166,32 @@ final class FlightRegistry
         return count($ids) === 1 ? array_key_first($ids) : null;
     }
 
+    /** A provisional preview still belongs to the booking, but cannot own ACARS messages. */
+    public static function briefingId(array $row, array $sources): ?int
+    {
+        if (!empty($sources['vamsys']) && isset($row['vamsys']['ops_id'])) {
+            return $row['vamsys']['ops_id'];
+        }
+        return self::rowId($row, $sources);
+    }
+
+    /** A scheduled booking may acquire a different list key before the next refresh. */
+    public static function activeKey(?array $snapshot, int $id, bool $forMessage = false): ?string
+    {
+        $match = null;
+        foreach ($snapshot['flights'] ?? [] as $key => $row) {
+            $candidate = $forMessage ? self::rowId($row, $snapshot['sources']) : self::briefingId($row, $snapshot['sources']);
+            if ($candidate !== $id) {
+                continue;
+            }
+            if ($match !== null) {
+                return null;
+            }
+            $match = (string) $key;
+        }
+        return $match;
+    }
+
     public static function draftMatches(string $submitted, int $history, int $current): bool
     {
         return $submitted === (string) $history && $history === $current;
