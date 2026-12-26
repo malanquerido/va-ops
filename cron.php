@@ -170,6 +170,10 @@ runCli(static function (): int {
                 etaBufferMinutes: $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120));
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
+            if (!empty($boardSnapshot['sources']['vatsim'])) {
+                $sessions = array_column(array_column($boardFlights, 'vatsim'), 'viff_session');
+                $delivery->touchViffSessions(array_filter($sessions), time());
+            }
         }
         $departureFlightMap = Flight::operationalMap(is_array($flightMap) ? $flightMap : [], $boardFlights);
         $trackerAliases = FlightMatching::dispatchBookings($departureFlightMap, $matches['sayintentions'] ?? []);
@@ -177,7 +181,7 @@ runCli(static function (): int {
             $client = $hoppie[$network];
             $opsWorker = new OpsWorker($log, $client, $vatsim, $routes, $report);
             $tracks = $vamsys === null ? $opsWorker->standaloneTracks($cache, $airports, $ivao) : $boardFlights;
-            $opsWorker->syncContacts($tracks, $batches);
+            $opsWorker->syncContacts($tracks, $batches, $cache);
             $availableStations = array_keys($batches);
             if ($availableStations === []) {
                 continue;
@@ -202,7 +206,8 @@ runCli(static function (): int {
             if ($network === Hoppie::VATSIM && $viff !== null) {
                 (new ViffUpdates($viff, $vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log))
                     ->run($availableStations, $departureFlightMap, departureNotices: $departureNotices,
-                        matchedBookings: $matchedBookings, previousLegs: $previousLegs);
+                        matchedBookings: $matchedBookings, previousLegs: $previousLegs,
+                        boardRefreshed: !empty($boardSnapshot['sources']['vatsim']));
             }
         }
         foreach (array_filter(['OurAirports catalogue' => $airports, 'UKCP stand catalog' => $ukcp]) as $service => $catalogue) {

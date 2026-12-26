@@ -21,6 +21,8 @@
 
 ### Changed
 
+- Limit post-landing holds to 24 hours, delivery state to 48 hours, cron events to 30 days and message history to 365 days.
+- Apply individually confirmed vIFF times to forecasts for up to 15 minutes. Retire off-block targets at pushback and CTOT at takeoff. Expire inactive sessions after 30 minutes.
 - Show delays beside flight times, shorten the forecast basis, simplify empty connections and rename Filed route to Route.
 - Confirm exact parked matches within 10 metres on the selected ATC network. Recheck ambiguous and planless tracks. Allow late SayIntentions matches after two compatible observations.
 - Recheck arrival advice and connections after a confirmed change of destination. Keep completed legs linked while the original network session and flight plan remain.

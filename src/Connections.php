@@ -48,13 +48,14 @@ final class Connections
                     $booked[$leg['departure']][$leg['callsign']][] = $off;
                 }
                 if (empty($leg['departure']) || empty($leg['arrival']) || !empty($leg['landed']) || !empty($leg['airborne'])
-                    || !empty($leg['atd']) || !empty($live['sample']['airborne']) || !empty($flight['sayintentions']['sample']['airborne'])
+                    || !empty($leg['atd']) || !empty($live['sample']['off_blocks']) || FlightPhase::offBlocks($live['sample']['phase'] ?? null)
+                    || !empty($live['sample']['airborne']) || !empty($flight['sayintentions']['sample']['airborne'])
                     || !in_array(strtolower($leg['phase'] ?? ''), ['scheduled', 'preflight', 'parked', 'on ground', 'boarding'], true)) {
                     continue;
                 }
                 $target = $live['tobt'] ?? $live['eobt'] ?? null;
                 if (isset($flight['vatsim']['viff_session']) && $this->delivery !== null) {
-                    $times = $this->delivery->viffTimings($flight['vatsim']['viff_session']);
+                    $times = $this->delivery->viffTimings($flight['vatsim']['viff_session'], $now, $flight);
                     if ($times['airborne']) {
                         continue;
                     }

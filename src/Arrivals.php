@@ -92,14 +92,18 @@ final class Arrivals
             $live = $match === null ? $callsign : ActiveFlights::callsign($match['key']);
             $callsign = $match['recipient'] ?? $live;
             $station = Config::stationForCallsign($callsign, $this->routes);
-            if ($station === null || !in_array($station, $availableStations, true) || $this->hoppie->awaitingContact($callsign)) {
-                continue;
-            }
             $track = $boardFlights[$live]['vatsim'] ?? [];
             $origin = icaoCode($flight['departureAirport']['icao'] ?? null);
             $watch = $monitor && ($track['arrival'] ?? null) === $icao && !empty($track['session'])
                 && ($origin === null || $origin === ($track['departure'] ?? null))
                 ? "ukcp-watch:{$id}:{$live}:{$icao}:" . $track['session'] : null;
+            if ($watch !== null && (isset($track['sample']['landing_at']) || self::reportedLanded($flight))
+                && $this->cache->has($watch)) {
+                $this->cache->expire($watch);
+            }
+            if ($station === null || !in_array($station, $availableStations, true) || $this->hoppie->awaitingContact($callsign)) {
+                continue;
+            }
             $key = ($network === Hoppie::IVAO ? 'arrival:ivao:' : 'arrival:') . $id;
             $context = $this->cache?->cached('destination:' . $key);
             if ($context && $context['airport'] !== $icao) {

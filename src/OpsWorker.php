@@ -44,8 +44,9 @@ final class OpsWorker
         return $tracks;
     }
 
-    public function syncContacts(array $flights, array $batches): void
+    public function syncContacts(array $flights, array $batches, ?Cache $cache = null, ?int $now = null): void
     {
+        $now ??= time();
         $network = $this->hoppie->network();
         $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
         $landings = [];
@@ -74,7 +75,38 @@ final class OpsWorker
             }
             if (!empty($live['session'])) {
                 $landings[$callsign]['track'] = $live['session'] . ':' . ($live['arrival'] ?? '');
+                if (isset($sample['landing_at'])) {
+                    $landings[$callsign]['landed_at'] = min($now, $sample['landing_at']);
+                }
             }
+        }
+        // A feed can keep showing the same landing after the contact row has expired.
+        // Remember only fingerprints of currently reported legs, never Hoppie status.
+        $key = 'landing-observations:' . $network;
+        $snapshot = $landings ? ($cache?->cached($key) ?? []) : [];
+        $prior = $snapshot['legs'] ?? [];
+        $seen = [];
+        foreach ($landings as $call => $leg) {
+            $track = isset($leg['track']) ? hash('sha256', $call . ':track:' . $leg['track']) : null;
+            $booking = isset($leg['booking']) ? hash('sha256', $call . ':booking:' . $leg['booking']) : null;
+            $first = $prior[$booking] ?? $prior[$track]['at'] ?? $leg['landed_at'] ?? $now;
+            if ($booking !== null) {
+                if (isset($prior[$track]['booking']) && $prior[$track]['booking'] !== $booking) {
+                    $first = $prior[$booking] ?? $now;
+                }
+                $seen[$booking] = $first;
+            }
+            if ($track !== null) {
+                $seen[$track] = ['at' => $first, 'booking' => $booking ?? $prior[$track]['booking'] ?? null];
+            }
+            if ($first <= $now - 86400) {
+                unset($landings[$call]);
+            } else {
+                $landings[$call]['landed_at'] = $first;
+            }
+        }
+        if ($seen && ($seen !== $prior || ($snapshot['refresh'] ?? 0) <= $now)) {
+            $cache?->store($key, ['legs' => $seen, 'refresh' => $now + 900], 1800);
         }
         $contacts = [];
         foreach ($batches as $messages) {
@@ -85,7 +117,7 @@ final class OpsWorker
                 }
             }
         }
-        $this->hoppie->useContacts($this->log, $this->log->updateContacts($network, $landings, array_keys($contacts)));
+        $this->hoppie->useContacts($this->log, $this->log->updateContacts($network, $landings, array_keys($contacts), $now));
     }
 
     /** Resolve once per worker run, using the same batch presence data as OPS. */

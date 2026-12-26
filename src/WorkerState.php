@@ -28,11 +28,10 @@ final class WorkerState
         return $query->execute();
     }
 
-    public function historyPrunedOn(string $day): bool
+    public function pruned(string $task, string $period): bool
     {
-        $query = $this->db->prepare("SELECT 1 FROM maintenance WHERE task = 'history' AND completed_on = :day");
-        $query->bindValue(':day', $day, SQLITE3_TEXT);
-        return $query->execute()->fetchArray(SQLITE3_NUM) !== false;
+        return $this->query('SELECT 1 FROM maintenance WHERE task = ? AND completed_on = ?', [$task, $period])
+            ->fetchArray(SQLITE3_NUM) !== false;
     }
 
     /** @return array{event: string, started_at: int}|null */
@@ -83,26 +82,27 @@ final class WorkerState
         $this->query('DELETE FROM cron_events WHERE stamp < ?', [$cutoff]);
     }
 
-    public function markHistoryPruned(string $day): void
+    public function markPruned(string $task, string $period): void
     {
-        $query = $this->db->prepare("INSERT OR REPLACE INTO maintenance VALUES ('history', :day)");
-        $query->bindValue(':day', $day, SQLITE3_TEXT);
-        $query->execute();
+        $this->query('INSERT OR REPLACE INTO maintenance VALUES (?, ?)', [$task, $period]);
     }
 
 }
 
 function pruneHistory(WorkerState $worker, DeliveryState $delivery, OpsLog $ops, DateTimeImmutable $now): void
 {
-    $day = $now->format("Y-m-d");
-    if ($worker->historyPrunedOn($day)) {
-        return;
+    $hour = $now->format('Y-m-d H');
+    if (!$worker->pruned('operational', $hour)) {
+        $ops->pruneContacts($now->getTimestamp());
+        $delivery->pruneOperational($now);
+        $worker->markPruned('operational', $hour);
     }
-    $cutoff = $now->modify("-1 year");
-    $delivery->pruneArrivals($cutoff);
-    $worker->pruneCronEvents($cutoff->getTimestamp());
-    $ops->pruneHistory($cutoff->getTimestamp());
-    $worker->markHistoryPruned($day);
+    $day = $now->format('Y-m-d');
+    if (!$worker->pruned('history', $day)) {
+        $worker->pruneCronEvents($now->modify('-30 days')->getTimestamp());
+        $ops->pruneHistory($now->modify('-365 days')->getTimestamp());
+        $worker->markPruned('history', $day);
+    }
 }
 
 function openDatabase(string $directory, string $filename, bool $migrating = false): SQLite3

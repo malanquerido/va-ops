@@ -47,6 +47,17 @@ final class FlightPhase
         };
     }
 
+    public static function taxiOut(?string $phase): bool
+    {
+        return in_array(self::rank($phase), [2, 3], true);
+    }
+
+    public static function offBlocks(?string $phase): bool
+    {
+        $rank = self::rank($phase);
+        return $rank >= 2 && $rank !== PHP_INT_MAX;
+    }
+
     public static function utcTime(mixed $value): ?string
     {
         if (is_string($value) && preg_match('/^([01][0-9]|2[0-3]):?([0-5][0-9])Z?$/D', $value, $match)) {
@@ -179,6 +190,7 @@ final class FlightPhase
         $cruise = $groundAtOrigin ? 0 : FlightForecast::cruiseCount($phase, $previous, $stamp);
         return ['phase' => $phase, 'identity' => $identity, 'stamp' => $stamp, 'altitude' => (float) $altitude,
             'cruise_count' => $cruise,
+            'off_blocks' => !empty($previous['off_blocks']) || $speed > 2,
             'airborne' => $wasAirborne || $airborne, 'stopped' => $groundAtDestination && $wasAirborne && $speed <= 2,
             'ground_at_origin' => $groundAtOrigin, 'ground_at_destination' => $groundAtDestination,
             'takeoff_at' => $takeoffAt, 'landing_at' => $landingAt,

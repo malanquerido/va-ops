@@ -32,6 +32,7 @@ final class ViffUpdates
         array $departureNotices = [],
         array $matchedBookings = [],
         array $previousLegs = [],
+        bool $boardRefreshed = false,
     ): void {
         if ($availableStations === [] || !$this->settings->telexEnabled('viff') || !$this->viff->available()) {
             return;
@@ -68,16 +69,23 @@ final class ViffUpdates
                 continue;
             }
             $key = 'viff:' . $session;
-            $previous = $this->delivery->viffTimings($session);
-            if (!empty($booking['progress']['atd']) || $previous['airborne'] || $speed >= self::TAKEOFF_SPEED) {
-                if (!$previous['airborne'] && empty($booking['progress']['atd'])) {
+            $previous = $this->delivery->viffBaseline($session, $now);
+            $phase = FlightPhase::vamsys($booking);
+            $taxi = FlightPhase::taxiOut($phase);
+            if ((!empty($booking['progress']['atd']) && !$taxi) || $previous['airborne'] || $speed >= self::TAKEOFF_SPEED) {
+                if (!$previous['airborne']) {
                     $this->delivery->saveViffTimings($session, array_replace($previous, ['airborne' => 1]), $now);
+                } elseif (!$boardRefreshed) {
+                    $this->delivery->touchViffSessions([$session], $now);
                 }
                 $pending = $this->ops?->deferredAutomatic($key);
                 if (($pending['status'] ?? null) === 'pending') {
                     $this->ops->setStatus($pending['id'], 'expired', 'The aircraft had already departed before SLOTINFO could be sent.');
                 }
                 continue;
+            }
+            if (!$boardRefreshed && ($previous['confirmed'] !== [] || isset($previous['sid']) || isset($previous['runway']))) {
+                $this->delivery->touchViffSessions([$session], $now);
             }
             if ($speed > self::MAX_TAXI_SPEED) {
                 continue;
@@ -118,12 +126,15 @@ final class ViffUpdates
             }
             $current = array_replace($previous, $observed);
             if ($previous === $current) {
+                if (isset($observed['tobt']) || isset($observed['tsat']) || isset($observed['ctot'])) {
+                    $this->delivery->saveViffTimings($session, $current, $now, $observed);
+                }
                 continue;
             }
             $changed = array_filter($current, static fn (mixed $value, string $key): bool =>
                 $value !== null && $value !== $previous[$key], ARRAY_FILTER_USE_BOTH);
             if ($current['airborne'] || array_intersect_key($changed, ['tsat' => true, 'ctot' => true, 'sid' => true]) === []) {
-                $this->delivery->saveViffTimings($session, $current, $now);
+                $this->delivery->saveViffTimings($session, $current, $now, $observed);
                 continue;
             }
             $lines = ['VIFF DEP UPDATE'];
@@ -132,14 +143,14 @@ final class ViffUpdates
                 if ($type === 'tsat' && $current['is_cdm'] === false) {
                     $lines[] = 'ACDM NO MEASURE';
                 } elseif (isset($changed[$type]) || ($current[$type] !== null
-                    && ($type === 'tobt' || ($type === 'runway' && isset($changed['sid']))))) {
+                    && (($type === 'tobt' && isset($observed['tobt'])) || ($type === 'runway' && isset($changed['sid']))))) {
                     $suffix = in_array($type, ['runway', 'sid'], true) ? '' : 'Z';
                     $lines[] = str_pad($label, 4) . "  {$current[$type]}{$suffix}";
                     $onRejection[$type] = $previous[$type];
                 }
             }
             // Persist first so an uncertain delivery or a worker restart cannot repeat the same notice.
-            $this->delivery->saveViffTimings($session, $current, $now);
+            $this->delivery->saveViffTimings($session, $current, $now, $observed);
             array_push($lines, 'ADVS EOBT CHANGE VIA', 'https://vats.im/vdgs');
             $singleLine = !empty($options['single_line']);
             $body = implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines);
@@ -160,7 +171,7 @@ final class ViffUpdates
                     $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection());
                     continue;
                 }
-                $this->delivery->saveViffTimings($session, $onRejection, $now);
+                $this->delivery->saveViffTimings($session, $onRejection, $now, $observed);
                 ($this->report)('vIFF departure update: Hoppie rejected the TELEX.', null, 'Hoppie telex ' . $station);
             }
             $this->ops?->record($station, $callsign, 'automatic_out', $text, $sent ? 'sent' : 'rejected',

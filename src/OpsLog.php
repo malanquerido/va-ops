@@ -195,8 +195,9 @@ final class OpsLog
     }
 
     /** A landing can be visible through both telemetry and a later vAMSYS update. */
-    public function updateContacts(string $network, array $landings, array $contacts): array
+    public function updateContacts(string $network, array $landings, array $contacts, ?int $now = null): array
     {
+        $now ??= time();
         $newLandings = [];
         foreach ($landings as $aircraft => $leg) {
             $track = $leg['track'] ?? null;
@@ -221,8 +222,8 @@ final class OpsLog
                     AND COALESCE(d.network, 'hoppie') = ?", [$aircraft, $network]) as $pending) {
                     $this->setStatus($pending['id'], 'expired', 'The aircraft landed before delivery.');
                 }
-                $this->query('INSERT OR REPLACE INTO arrival_contacts (network, aircraft, track, booking, waiting)
-                    VALUES (?, ?, ?, ?, 1)', [$network, $aircraft, $track, $booking]);
+                $this->query('INSERT OR REPLACE INTO arrival_contacts (network, aircraft, track, booking, waiting, landed_at)
+                    VALUES (?, ?, ?, ?, 1, ?)', [$network, $aircraft, $track, $booking, $leg['landed_at'] ?? $now]);
                 $this->db->exec('COMMIT');
             } catch (\Throwable $error) {
                 $this->db->exec('ROLLBACK');
@@ -236,10 +237,10 @@ final class OpsLog
         return $newLandings;
     }
 
-    public function awaitingContact(string $network, string $callsign): bool
+    public function awaitingContact(string $network, string $callsign, ?int $now = null): bool
     {
-        $row = $this->query('SELECT waiting FROM arrival_contacts WHERE network = ? AND aircraft = ?',
-            [$network, $callsign])->fetchArray(SQLITE3_NUM);
+        $row = $this->query('SELECT waiting FROM arrival_contacts WHERE network = ? AND aircraft = ? AND landed_at > ?',
+            [$network, $callsign, ($now ?? time()) - 86400])->fetchArray(SQLITE3_NUM);
         return !empty($row[0]);
     }
 
@@ -342,6 +343,11 @@ final class OpsLog
     {
         $this->query('DELETE FROM messages WHERE id = ?', [$id]);
         return $this->db->changes() === 1;
+    }
+
+    public function pruneContacts(int $now): void
+    {
+        $this->query('DELETE FROM arrival_contacts WHERE landed_at <= ?', [$now - 86400]);
     }
 
     public function pruneHistory(int $cutoff): void

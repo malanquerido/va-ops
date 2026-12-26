@@ -292,7 +292,7 @@ final class Departures
     private function rememberViffClearance(?string $session, array $clearance, int $now): void
     {
         if ($session !== null && $clearance !== []) {
-            $this->delivery->saveViffTimings($session, array_replace($this->delivery->viffTimings($session), $clearance), $now);
+            $this->delivery->saveViffTimings($session, array_replace($this->delivery->viffBaseline($session, $now), $clearance), $now, $clearance);
         }
     }
 

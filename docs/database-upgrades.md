@@ -38,14 +38,18 @@ After creating a complete pre-migration snapshot, the worker or CLI keeps the ne
 
 ## Live data retention
 
-The regular worker runs history cleanup once per UTC day. Backups keep their original contents independently of live cleanup.
+The worker checks expiry on operational reads, removes expired operational records hourly and prunes history once per UTC day. Backups keep their original contents independently of live cleanup.
 
 | Database | Retention |
 |---|---|
 | Settings | Preferences, templates and fleet configuration persist until changed or removed. |
-| ACARS | Messages, submissions and related records expire after one year. Arrival, departure and vIFF delivery state use one year since the last update. The latest landing contact state persists per network and callsign to enforce the contact requirement across worker restarts. |
-| Worker | Cron events expire after one year. Outage state clears on recovery. The last cleanup day is overwritten. |
+| ACARS | Messages and related records have a 365-day cutoff. Arrival and departure delivery records have a 48-hour cutoff since the last update. A landing blocks automatic delivery per network and callsign for at most 24 hours. An observed TELEX or PDC ends the hold earlier. |
+| Worker | Cron events have a 30-day cutoff. Outage state clears on recovery. The last cleanup day is overwritten. |
 | Cache | Each regular run removes expired entries. The flight board lasts twice the configured live data age. Confirmed matches support reconnection for 24 hours. Some snapshots such as airports, fleet and UKCP stands remain until replaced. |
+
+ACARS schema 3 assigns existing landing holds without a timestamp one final 24-hour window starting at migration. The worker caches fingerprints of continuously reported landings to avoid treating them as new events after cleanup.
+
+vIFF timings are scoped to callsign, CID, logon, departure, destination and a recognized next booking where available. Each TOBT, TSAT and CTOT requires confirmation within 15 minutes. A partial response refreshes only the fields supplied. After pushback only CTOT can constrain the forecast. After takeoff no slot time is used. Network presence retains the notification baseline independently of forecast validity. After 30 minutes without the session, the baseline is ignored and removed on the next hourly pass. Pre-upgrade timings need fresh confirmation.
 
 SQLite can reuse freed pages without immediately reducing file size.
 

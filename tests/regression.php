@@ -1753,7 +1753,10 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     $liveSources = ['vatsim' => true, 'vamsys' => true, 'sayintentions' => true];
     expect(ActiveFlights::timing($flights['EXV123'], $liveSources)['value'] === '2350Z',
         'Use the filed EOBT when vIFF has no known TOBT for this flight.');
-    $session = Viff::flightSession(['callsign' => 'EXV123', 'cid' => 1234567, 'departure' => 'EDDF', 'logon_time' => $logon]);
+    $session = Viff::flightSession(['callsign' => 'EXV123', 'cid' => 1234567, 'departure' => 'EDDF', 'arrival' => 'EGLL', 'logon_time' => $logon]);
+    $different = Viff::flightSession(['callsign' => 'EXV123', 'cid' => 1234567, 'departure' => 'EDDF', 'arrival' => 'EDDM', 'logon_time' => $logon]);
+    expect($session !== $different && FlightMatching::legSession($session, '654') !== FlightMatching::legSession($session, '655'),
+        'A changed destination or next booking isolates the previous clearance.');
     $delivery->saveViffTimings($session, ['tobt' => '0005', 'ctot' => null, 'airborne' => 0], $now);
     $updated = $board->snapshot();
     expect(ActiveFlights::timing($updated['flights']['EXV123'], $updated['sources'])
@@ -1762,6 +1765,24 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     $delivery->saveViffTimings($session, ['tobt' => '0005', 'tsat' => '0010', 'ctot' => null, 'airborne' => 0], $now);
     expect(ActiveFlights::timing($board->snapshot()['flights']['EXV123'], $liveSources)['label'] === 'TSAT',
         'Read the TSAT from the same vIFF session as TOBT.');
+    $delivery->saveViffTimings('test-slot', ['tobt' => '0900', 'tsat' => '0905', 'ctot' => '0920', 'airborne' => 0], $now);
+    $taxi = $delivery->viffTimings('test-slot', $now, ['vamsys' => ['phase' => 'Pushback']]);
+    expect($taxi['tobt'] === null && $taxi['tsat'] === null && $taxi['ctot'] === '0920'
+        && $delivery->viffTimings('test-slot', $now, ['vatsim' => ['sample' => ['airborne' => true]]])['ctot'] === null,
+        'Keep only CTOT after pushback and no slots after takeoff.');
+    $old = $delivery->viffBaseline('test-slot', $now + 600);
+    $delivery->saveViffTimings('test-slot', $old, $now + 600, ['ctot' => '0920']);
+    $forecast = $delivery->viffTimings('test-slot', $now + 900);
+    expect($forecast['ctot'] === '0920' && $forecast['tobt'] === null && $forecast['tsat'] === null
+        && $delivery->viffTimings('test-slot', $now + 1500)['ctot'] === null,
+        'Only explicitly confirmed fields remain current, including unchanged CTOT.');
+    $delivery->saveViffTimings('test-slot', array_replace($old, ['airborne' => 1]), $now + 1500);
+    $delivery->touchViffSessions(['test-slot'], $now + 2900);
+    $delivery->touchViffSessions(['test-slot'], $now + 4700);
+    expect($delivery->viffBaseline('test-slot', $now + 4699)['airborne'] === 1
+        && $delivery->viffBaseline('test-slot', $now + 4699)['ctot'] === null
+        && $delivery->viffBaseline('test-slot', $now + 4700)['airborne'] === 0,
+        'Keep only the departure guard during the flight and never revive it after a 30-minute gap.');
     expect(array_keys($flights) === ['EXV123', 'EXV124', 'EXV125', 'EXV126'], 'Merge only matching company callsigns.');
     expect(isset($flights['EXV123']['vamsys'], $flights['EXV123']['vatsim'], $flights['EXV123']['sayintentions']),
         'A flight can be active on all services.');
@@ -2295,6 +2316,14 @@ function exerciseTurnaround(string $directory, Settings $settings, Cache $cache)
     expect($client->awaitingContact('EXV709'), 'A new booking can land with the same callsign.');
     $worker->syncContacts([], ['EXV' => [['type' => 'pdc', 'text' => 'REQUEST', 'from' => 'EXV709']]]);
     expect(!$client->awaitingContact('EXV709'), 'A directly observed PDC is new contact.');
+    $now = time();
+    $worker->syncContacts(['EXV711' => $flight['EXV709']], [], $cache, $now - 86400);
+    $log->pruneContacts($now);
+    $worker->syncContacts(['EXV711' => $flight['EXV709']], [], $cache, $now);
+    expect(!$client->awaitingContact('EXV711'), 'Continuous landing reports must not reopen an expired hold.');
+    $flight['EXV709']['vamsys']['session'] = '92176';
+    $worker->syncContacts(['EXV711' => $flight['EXV709']], [], $cache, $now);
+    expect($client->awaitingContact('EXV711'), 'A different booking can still create a new hold after expiry.');
     $offline = new FakeHttp(['Hoppie poll' => ['ok {EXV710 telex {DLY 12 ATC}}'], 'Hoppie ping' => ['ok {EXV}']]);
     (new Requests(new Hoppie($offline, 'offline-test', ['EXV']), $vatsim, ['EXV'], $report, $settings, $cache, $log))->poll('EXV');
     expect(count($offline->calls) === 2 && !in_array('EXV710', array_column($log->pendingAutomaticReplies('EXV'), 'aircraft'), true),
@@ -2370,8 +2399,8 @@ function exerciseStandUpdates(string $directory, Settings $settings, Cache $cach
     $first = $run($one);
     expect(str_contains($first['packet'], 'EXPECT 501') && str_contains($first['html'], '501 (UKCP AUTO)'),
         'Report a late assignment in the cockpit and flight details.');
-    expect(!$run($one)['ping'] && !$run($two, distance: 3)['ping'] && !$run($two, landed: true)['ping'],
-        'Skip reachability checks for unchanged stands, short final and landed flights.');
+    expect(!$run($one)['ping'] && !$run($two, distance: 3)['ping'],
+        'Skip reachability checks for unchanged stands and short final.');
     $change = $run($two);
     expect(str_contains($change['packet'], "PREVIOUS 501\nEXPECT 502") && str_contains($change['html'], '502 (UKCP USER)'),
         'Report changes with the previous stand and display the new source.');
@@ -2386,6 +2415,8 @@ function exerciseStandUpdates(string $directory, Settings $settings, Cache $cach
     $settings->setTelexEnabled('stand_updates', true);
     expect($run($one, new ApiFailure('Uncertain delivery'))['errors'] !== [] && !$run($one)['ping'],
         'Do not repeat a stand update after unknown acceptance.');
+    expect($cache->has($key) && !$run($two, landed: true)['ping'] && !$cache->has($key) && !$run($two)['ping'],
+        'Landing ends the stand watch even if later samples omit ATA.');
     $settings->setTelexEnabled('stand_updates', false);
     foreach (['ukcp-stands', 'ukcp-stands-daily-refresh', 'airport-catalogue', 'vatsim', 'ops-active-flights', 'ops-flight-matching'] as $name) {
         $cache->expire($name);
@@ -2548,29 +2579,48 @@ function exerciseFleet(string $directory, Settings $settings, DeliveryState $del
 function exerciseRetention(string $directory, DeliveryState $delivery, WorkerState $workerState): void
 {
     $now = new \DateTimeImmutable('2026-07-12 12:00:00', new \DateTimeZone('UTC'));
-    $cutoff = $now->modify('-1 year');
+    $cutoff = $now->modify('-365 days');
     $ops = new OpsLog($directory);
     $ops->record('EXV', 'EXV123', 'manual_in', 'old', 'received');
     $ops->record('EXV', 'EXV123', 'manual_in', 'at cutoff', 'received');
+    $stamp = $now->getTimestamp();
+    $ops->updateContacts(Hoppie::VATSIM, ['EXV93' => ['track' => 'same']], [], $stamp - 86400);
+    $ops->updateContacts(Hoppie::VATSIM, ['EXV93' => ['track' => 'same', 'booking' => '93']], [], $stamp - 60);
+    expect($ops->awaitingContact(Hoppie::VATSIM, 'EXV93', $stamp - 1)
+        && !$ops->awaitingContact(Hoppie::VATSIM, 'EXV93', $stamp), 'Late booking confirmation cannot extend a landing hold.');
+    $delivery->observeDeparture('expired', 'EXV94', 'EDDF', $stamp - 172801);
+    $delivery->observeDeparture('recent', 'EXV95', 'EDDF', $stamp - 172799);
+    $delivery->saveViffTimings('expired', ['tobt' => null, 'ctot' => null, 'airborne' => 1], $stamp - 1800);
+    $events = new \SQLite3($directory . '/worker.sqlite3');
+    $events->exec("INSERT INTO cron_events VALUES ('old-test', " . ($stamp - 30 * 86400 - 1)
+        . ", 'failure'), ('new-test', " . ($stamp - 30 * 86400) . ", 'failure')");
     $dispatch = new \SQLite3($directory . '/acars.sqlite3');
-    $dispatch->exec("INSERT INTO arrivals VALUES ('91', 'sent', '2025-07-12 11:59:59'),
-        ('92', 'sent', '2025-07-12 12:00:00')");
+    $dispatch->exec("INSERT INTO arrivals VALUES ('91', 'sent', '2026-07-10 11:59:59'),
+        ('92', 'sent', '2026-07-10 12:00:00')");
     $history = new \SQLite3($directory . '/acars.sqlite3');
     $history->exec("UPDATE messages SET stamp = " . ($cutoff->getTimestamp() - 1) . " WHERE body = 'old'");
     $history->exec("UPDATE messages SET stamp = " . $cutoff->getTimestamp() . " WHERE body = 'at cutoff'");
 
     pruneHistory($workerState, $delivery, $ops, $now);
+    expect(!$dispatch->querySingle("SELECT count(*) FROM arrival_contacts WHERE aircraft='EXV93'")
+        && !$dispatch->querySingle("SELECT count(*) FROM viff_timings WHERE session='expired'")
+        && !$dispatch->querySingle("SELECT count(*) FROM departure_info WHERE session='expired'")
+        && $dispatch->querySingle("SELECT count(*) FROM departure_info WHERE session='recent'") === 1,
+        'Hourly cleanup removes old landing, session and delivery state.');
+    expect($events->querySingle("SELECT service FROM cron_events WHERE service LIKE '%-test'") === 'new-test',
+        'Cron event history is limited to 30 days.');
+    $events->close();
     expect($delivery->arrivalStatus('91') === null && $delivery->arrivalStatus('92') === 'sent',
-        'Delete only arrival records strictly older than one year.');
+        'Delete only arrival records strictly older than 48 hours.');
     $bodies = array_column($ops->latest(['callsign' => 'EXV123']), 'body');
     expect(!in_array('old', $bodies, true) && in_array('at cutoff', $bodies, true),
         'Prune historical messages even when Ops is disabled.');
 
     $later = $now->modify('+2 minutes');
     pruneHistory($workerState, $delivery, $ops, $later);
-    expect($delivery->arrivalStatus('92') === 'sent', 'Skip repeated cleanup during the same UTC day.');
-    pruneHistory($workerState, $delivery, $ops, $now->modify('+1 day'));
-    expect($delivery->arrivalStatus('92') === null, 'Resume cleanup the next UTC day.');
+    expect($delivery->arrivalStatus('92') === 'sent', 'Skip repeated operational cleanup during the same UTC hour.');
+    pruneHistory($workerState, $delivery, $ops, $now->modify('+1 hour'));
+    expect($delivery->arrivalStatus('92') === null, 'Resume operational cleanup the next UTC hour.');
 
     $dispatch->close();
     $history->close();

@@ -64,7 +64,7 @@ final class ActiveFlights
             foreach ($snapshot['flights'] as &$flight) {
                 $session = $flight['vatsim']['viff_session'] ?? null;
                 if ($session !== null) {
-                    $times = $this->delivery->viffTimings($session);
+                    $times = $this->delivery->viffTimings($session, $now, $flight);
                     if (!$times['airborne']) {
                         foreach (['tobt', 'tsat', 'ctot'] as $name) {
                             if (isset($times[$name]) && ($name !== 'tsat' || $times['is_cdm'] !== false)) {
@@ -218,7 +218,7 @@ final class ActiveFlights
                 $landed = $ata !== null || in_array($phaseKey, ['landed', 'taxiing to gate', 'arrived', 'on blocks'], true);
                 $airborne = in_array($phaseKey, ['airborne', 'departing', 'takeoff', 'taking off', 'take off', 'climb', 'climbing',
                     'cruise', 'cruising', 'descending', 'arriving', 'approach', 'landing'], true)
-                    || (!empty($progress['atd']) && !in_array($phaseKey, ['preflight', 'pushing', 'pushing back', 'taxiing', 'taxiing to runway'], true));
+                    || (!empty($progress['atd']) && $phaseKey !== 'preflight' && !FlightPhase::taxiOut($phase));
                 $departure = icaoCode($flight['departureAirport']['icao'] ?? null);
                 $arrival = icaoCode($flight['arrivalAirport']['icao'] ?? null);
                 $prior = $priorBySource['vamsys'][$callsign] ?? [];
