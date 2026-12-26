@@ -267,7 +267,7 @@ final class FlightMatching
             foreach ([...$atc, 'sayintentions'] as $source) {
                 $networkKey = $source === 'ivao' ? $callsign . ':ivao' : $callsign;
                 $track = $tracks[$source][$networkKey] ?? null;
-                if (self::canPreviewScheduled($booking, $track, $now)
+                if (self::canPreviewScheduled($booking, $track, $now, $source)
                     && (!isset($previousLegs[$source][$callsign]) || !empty($track['at_origin']))) {
                     $candidates[$source] = $networkKey;
                 }
@@ -402,11 +402,28 @@ final class FlightMatching
         return $result;
     }
 
-    public static function canPreviewScheduled(array $booking, ?array $track, int $now): bool
+    public static function canPreviewScheduled(array $booking, ?array $track, int $now, string $source): bool
     {
-        return $track !== null && $track['on_ground'] && self::fresh($track, $now)
-            && $booking['departure'] !== null && $track['departure'] === $booking['departure']
-            && $booking['arrival'] !== null && $track['arrival'] === $booking['arrival'];
+        if (!$track || !self::fresh($track, $now) || !isset($booking['departure'], $booking['arrival'])
+            || $track['departure'] !== $booking['departure']) {
+            return false;
+        }
+        if ($source !== 'sayintentions') {
+            return $track['on_ground'] && $track['arrival'] === $booking['arrival'];
+        }
+
+        // SI can come online before its flight plan and ground telemetry are complete.
+        $type = strtoupper(trim((string) ($booking['aircraft'] ?? '')));
+        if ($type === '' || $type !== strtoupper(trim((string) ($track['aircraft'] ?? '')))
+            || (self::registration($booking) && self::registration($track)
+                && self::registration($booking) !== self::registration($track))
+            || !empty($track['sample']['airborne']) || isset($track['sample']['landing_at'])) {
+            return false;
+        }
+        if ($track['arrival'] !== null) {
+            return $track['on_ground'] && $track['arrival'] === $booking['arrival'];
+        }
+        return $track['on_ground'] || (!empty($booking['booking_only']) && !empty($track['ground_unknown']));
     }
 
     public static function retainUnverified(array $matches, int $now): array

@@ -84,6 +84,7 @@ final class BookingBoard
                 $details = [
                     'callsign' => $callsign, 'departure' => icaoCode($departure['icao'] ?? null),
                     'arrival' => icaoCode($arrival['icao'] ?? null), 'aircraft' => $fleet['code'] ?? null,
+                    'registration' => $booking['registration'] ?? null,
                     'name' => $pilot['name'] ?? '', 'username' => $pilot['username'] ?? '',
                     'eobt' => $eobt, 'scheduled_off_blocks_at' => $scheduledAt,
                     'sta' => FlightPhase::utcTime($booking['arrival_time'] ?? null),

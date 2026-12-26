@@ -573,7 +573,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 .flight-network:is([data-state="offline"], [data-state="unknown"]) { color: #a9bdc5; }
 .flight-network-pair { color: #a9bdc5; }
 .flight-network[data-state="online"] .flight-network-pair .is-active { color: #fff; }
-.flight-network[data-state="online"] svg.missing-plan { color: #ffda65; fill: #493b19; }
+.flight-network[data-state="online"] svg:is(.missing-plan, .provisional-match) { color: #ffda65; fill: #493b19; }
 @media (hover: none) {
     :is(span, small, progress)[title] { cursor: pointer; }
 }

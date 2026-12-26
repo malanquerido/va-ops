@@ -361,13 +361,22 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
             $networks[$key]['noPlan'] = true;
             $networks[$key]['tooltip'] ??= $label . ': Online' . $planHint;
         }
+        if ($status === 'Online' && !empty($flight[$key]['provisional'])) {
+            $reason = $key === 'sayintentions' && !isset($flight[$key]['arrival'])
+                ? 'SI has not reported a destination. Showing the booked destination.'
+                : 'Waiting for flight confirmation.';
+            $networks[$key]['provisional'] = true;
+            $networks[$key]['tooltip'] = ($networks[$key]['tooltip'] ?? $label . ': Online')
+                . ' – Provisional match. ' . $reason;
+        }
     }
     return $networks;
 }
 
-function renderFlightNetwork(string $label, string $status, ?string $tooltip = null, ?string $active = null, bool $noPlan = false): void
+function renderFlightNetwork(string $label, string $status, ?string $tooltip = null, ?string $active = null, bool $noPlan = false, bool $provisional = false): void
 {
-    $icon = match ($noPlan ? 'No plan' : $status) {
+    $question = $noPlan || $provisional;
+    $icon = match ($question ? 'Unconfirmed' : $status) {
         'Online' => '<path d="m4.7 8 2.2 2.2 4.4-4.4"/>',
         'Offline' => '<path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8"/>',
         default => '<path d="M6.3 6.3a1.7 1.7 0 1 1 2.6 1.4c-.6.4-.9.7-.9 1.4m0 1.9v.1"/>',
@@ -379,8 +388,8 @@ function renderFlightNetwork(string $label, string $status, ?string $tooltip = n
     } else {
         echo escape($label);
     }
-    echo '<svg', $noPlan ? ' class="missing-plan"' : '', ' viewBox="0 0 16 16" role="img" aria-label="',
-        escape($noPlan ? ($tooltip ?? $status) : $status),
+    echo '<svg', $noPlan ? ' class="missing-plan"' : ($provisional ? ' class="provisional-match"' : ''), ' viewBox="0 0 16 16" role="img" aria-label="',
+        escape($question ? ($tooltip ?? $status) : $status),
         '" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">',
         '<circle cx="8" cy="8" r="7"/>', $icon, '</svg></span>';
 }
@@ -715,7 +724,7 @@ function renderActiveFlights(
         echo '<td data-label="Networks"><div class="flight-networks">';
         $networkRow = isset($flight['vamsys']) ? ($snapshot['networkRows'][$flightKey] ?? $flight) : $flight;
         foreach (flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
-            renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null, $network['noPlan'] ?? false);
+            renderFlightNetwork(...$network);
         }
         echo '</div></td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
             '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '">FLT INFO</button>';

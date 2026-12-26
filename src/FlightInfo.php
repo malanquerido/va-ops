@@ -191,7 +191,7 @@ function renderFlightInfo(
     if (isset($vamsys['connections'])) {
         $conx = $vamsys['connections'];
         if (!$conx['options']) {
-            echo '<div class="flight-info-card flight-info-empty"><p class="muted">No flights found within 3 hours.</p>';
+            echo '<div class="flight-info-card flight-info-empty"><h3>Connecting flights</h3><p class="muted">No flights found within 3 hours.</p>';
         } else {
             echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
                 '<p class="muted"><span title="Estimated in-block time">EIBT</span> ', gmdate('Hi', $conx['eta']),
@@ -246,7 +246,7 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
             echo ' type="button" disabled title="', escape($reason), '" data-disabled-reason="', escape($reason), '"';
         }
         echo '>';
-        renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null, $network['noPlan'] ?? false);
+        renderFlightNetwork(...$network);
         echo '</', $tag, '>';
     }
     echo '</div></div>';

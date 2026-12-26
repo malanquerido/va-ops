@@ -859,6 +859,32 @@ function exerciseScheduledMatching(Cache $cache): void
             expect(substr_count($panel, '<tr') === 2 && str_contains($panel, '>Scheduled</td>'),
                 "$source: a Hoppie login does not relist a planless flight next to its scheduled booking.");
         }
+        if ($source === 'sayintentions') {
+            $partial = ['departure' => 'EDDH', 'arrival' => null];
+            expect($publish([], $now - 3, $partial) === [], 'An incomplete SI preview never produces a dispatch match.');
+            $preview = $board->snapshot(now: $now - 3, includeBookings: true);
+            expect(array_keys($preview['flights']) === [$key] && isset($preview['flights'][$key][$source])
+                && $preview['flights'][$key]['vamsys']['arrival'] === 'EDDF'
+                && $preview['flights'][$key]['vamsys']['phase'] === 'Scheduled'
+                && $preview['flights'][$key]['vamsys']['no_live_telex']
+                && !isset($board->snapshot(now: $now - 3)['flights'][$callsign]['vamsys']),
+                'Show one scheduled row with the booked destination while SI has none.');
+            $panel = activeFlightsPanel($preview, $routes, [], Config::load(__DIR__, useEnvironment: false), true);
+            $info = renderFlightInfo($key, $preview['flights'][$key], $preview['sources'], null, null, $now, false);
+            foreach ([$panel, $info] as $html) {
+                expect(str_contains($html, 'class="provisional-match"')
+                    && str_contains($html, 'Provisional match. SI has not reported a destination.'),
+                    'Explain provisional SI links in the list and flight info.');
+            }
+            $leg = $preview['flights'][$key]['vamsys'];
+            $track = $partial + ['stamp' => $now, 'session' => 'sample', 'aircraft' => 'A319', 'on_ground' => false, 'ground_unknown' => true];
+            expect(FlightMatching::canPreviewScheduled($leg, $track, $now, $source)
+                && !FlightMatching::canPreviewScheduled($leg, ['aircraft' => 'A320'] + $track, $now, $source)
+                && !FlightMatching::canPreviewScheduled($leg, ['sample' => ['airborne' => true]] + $track, $now, $source)
+                && !FlightMatching::canPreviewScheduled($leg, ['on_ground' => true] + $track, $now, 'vatsim')
+                && !FlightMatching::canPreviewScheduled($leg, ['on_ground' => true] + $track, $now, 'ivao'),
+                'Missing ground data is allowed only for compatible scheduled SI previews.');
+        }
         $publish([], $now, ['departure' => 'EDDH', 'arrival' => 'EGLL']);
         expect(count(ActiveFlights::forFlightList($board->snapshot(now: $now, includeBookings: true))['flights']) === 2,
             "$source: a filed flight with a different destination stays separate.");
@@ -917,7 +943,8 @@ function exerciseScheduledMatching(Cache $cache): void
         $matches = $publish([$live], $now + 85, $itinerary);
         $snap = $board->snapshot(now: $now + 85, includeBookings: true);
         expect(!empty($matches[$source][$id]['ready']) && count($snap['flights']) === 1
-            && empty(reset($snap['flights'])['vamsys']['no_live_telex']), "$source: confirm a fresh match when Pegasus positions agree.");
+            && empty(reset($snap['flights'])['vamsys']['no_live_telex'])
+            && empty(reset($snap['flights'])[$source]['provisional']), "$source: confirm a fresh match when Pegasus positions agree.");
 
         $cache->expire('ops-flight-matching');
         $cache->expire('ops-booking-progress');
@@ -2182,7 +2209,7 @@ function exerciseTimetable(Cache $cache): void
     expect(str_contains($html, 'Timetable') && str_contains($html, 'EXV107'), 'Identify unbooked services in FLT INFO.');
     $rows['EXV100']['vamsys']['connections']['options'] = [];
     $html = renderFlightInfo('EXV100', $rows['EXV100'], ['vamsys' => true], null, null, $now, false);
-    expect(str_contains($html, '<p class="muted">No flights found within 3 hours.</p>')
+    expect(str_contains($html, '<h3>Connecting flights</h3><p class="muted">No flights found within 3 hours.</p>')
         && !str_contains($html, 'Possible connections') && !str_contains($html, 'Tight below'), 'Compact empty connection block.');
     $offline = new FakeHttp(['vAMSYS timetable airports' => [new ApiFailure('fixture down')]]);
     $api = new Vamsys($offline, $cache, 'routes-test', 'test', '');

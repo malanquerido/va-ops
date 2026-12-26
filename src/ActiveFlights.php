@@ -91,9 +91,12 @@ final class ActiveFlights
                         continue;
                     }
                     if (isset($snapshot['bookings'][$key])) {
+                        if ($snapshot['bookings'][$key]['vamsys']['phase'] === 'Scheduled') {
+                            $track['provisional'] = true;
+                        }
                         $snapshot['bookings'][$key][$source] = $track;
                     } elseif (isset($snapshot['flights'][$key]['vamsys'])) {
-                        $snapshot['flights'][$key][$source] = $track;
+                        $snapshot['flights'][$key][$source] = ['provisional' => true] + $track;
                         $snapshot['flights'][$key]['vamsys']['no_live_telex'] = true;
                     } else {
                         continue;
@@ -114,6 +117,10 @@ final class ActiveFlights
                     continue;
                 }
                 $online = $booking['vatsim'] ?? $booking['ivao'] ?? $booking['sayintentions'] ?? null;
+                if (isset($booking['sayintentions']) && !isset($booking['vatsim']) && !isset($booking['ivao'])
+                    && !isset($booking['sayintentions']['arrival'])) {
+                    continue;
+                }
                 if ($online !== null) {
                     $snapshot['bookings'][$key]['vamsys']['phase'] = match ($online['sample']['phase'] ?? null) {
                         null, 'On ground' => 'Preflight',
@@ -402,6 +409,9 @@ final class ActiveFlights
                             $tracks['sayintentions'][$callsign] = $rows[$callsign]['sayintentions'] + [
                                 'on_ground' => is_numeric($height) && $height >= 0 && $height <= 50
                                     && is_numeric($speed) && $speed >= 0 && $speed < 45,
+                                'ground_unknown' => (!is_numeric($height) || !is_numeric($speed))
+                                    && (!is_numeric($height) || ($height >= 0 && $height <= 50))
+                                    && (!is_numeric($speed) || ($speed >= 0 && $speed < 45)),
                                 'parked' => is_numeric($speed) && (float) $speed === 0.0
                                     && is_numeric($height) && $height >= 0 && $height <= 50,
                                 'position' => [$flight['lat'] ?? null, $flight['lon'] ?? null],
@@ -500,7 +510,7 @@ final class ActiveFlights
             foreach ($booking['scheduled_checks'] as $source => $session) {
                 $networkKey = $source === 'ivao' ? $callsign . ':ivao' : $callsign;
                 $track = $tracks[$source][$networkKey] ?? null;
-                if (($track['session'] ?? null) === $session && FlightMatching::canPreviewScheduled($booking, $track, $now)) {
+                if (($track['session'] ?? null) === $session && FlightMatching::canPreviewScheduled($booking, $track, $now, $source)) {
                     $pendingLinks[$callsign][$source] = $callsign . ':' . $source;
                 }
             }
@@ -613,6 +623,7 @@ final class ActiveFlights
                 unset($feeds[$source][$key]);
                 $b['network'] = strtoupper($source);
                 if (!$m['ready']) {
+                    $row[$source]['provisional'] = true;
                     $b['no_live_telex'] = true;
                 }
                 if (!empty($m['next_leg']) && $source === 'vatsim') {
