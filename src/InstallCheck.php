@@ -38,7 +38,7 @@ function deploymentFingerprint(string $root): array
         throw new RuntimeException('Deployment maintenance marker changed during the smoke test.');
     }
     $files = [$root . '/.maintenance', $root . '/.env', $root . '/VERSION', $root . '/cli.php', $root . '/cron.php'];
-    foreach (['src/*.php', 'httpdocs/*.php', 'httpdocs/*.js', 'httpdocs/*.css', 'httpdocs/widgets/*.js', 'tests/*.php'] as $pattern) {
+    foreach (['migrations/*/*.php', 'src/*.php', 'httpdocs/*.php', 'httpdocs/*.js', 'httpdocs/*.css', 'httpdocs/widgets/*.js', 'tests/*.php'] as $pattern) {
         array_push($files, ...(glob($root . '/' . $pattern) ?: []));
     }
     $contents = [];

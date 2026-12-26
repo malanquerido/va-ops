@@ -17,16 +17,6 @@ final class WorkerState
     public function __construct(string $directory)
     {
         $this->db = openDatabase($directory, "worker.sqlite3");
-        $this->db->exec('CREATE TABLE IF NOT EXISTS maintenance (
-            task TEXT PRIMARY KEY, completed_on TEXT NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS cron_outages (
-            service TEXT PRIMARY KEY, started_at INTEGER NOT NULL, last_notified_at INTEGER NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS cron_events (
-            service TEXT NOT NULL, stamp INTEGER NOT NULL, event TEXT NOT NULL
-        )');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS cron_events_stamp ON cron_events (stamp)');
     }
 
     private function query(string $sql, array $parameters): \SQLite3Result
@@ -115,12 +105,15 @@ function pruneHistory(WorkerState $worker, DeliveryState $delivery, OpsLog $ops,
     $worker->markHistoryPruned($day);
 }
 
-function openDatabase(string $directory, string $filename): SQLite3
+function openDatabase(string $directory, string $filename, bool $migrating = false): SQLite3
 {
     ensureStateDirectory($directory);
-    $db = new SQLite3($directory . "/" . $filename);
+    $db = new SQLite3($directory . "/" . $filename, SQLITE3_OPEN_READWRITE | ($migrating ? SQLITE3_OPEN_CREATE : 0));
     $db->enableExceptions(true);
     $db->busyTimeout(5000);
+    if (!$migrating) {
+        Schema::requireCurrent($db, basename($filename, '.sqlite3'));
+    }
     $db->exec("PRAGMA secure_delete = ON");
     $db->exec("PRAGMA foreign_keys = ON");
     return $db;

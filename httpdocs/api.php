@@ -47,7 +47,7 @@ try {
         publicApiResponse(404, ['message' => 'Resource not found.']);
         return;
     }
-    $available = !$config->manualMaintenance() && !is_file($root . '/.maintenance');
+    $available = !is_file($config->databaseDirectory() . '/migration.pending') && !$config->manualMaintenance() && !is_file($root . '/.maintenance');
     $directory = $config->databaseDirectory();
     require_once $root . '/src/Runtime.php';
     loadRuntime('public-' . $resource);

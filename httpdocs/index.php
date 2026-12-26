@@ -892,6 +892,7 @@ try {
     }
     require_once dirname(__DIR__) . '/src/Runtime.php';
     loadRuntime('ops');
+    $schemaLock = Schema::lock(opsConfig()->databaseDirectory(), false);
     runOps();
 } catch (Throwable $error) {
     $reference = bin2hex(random_bytes(6));

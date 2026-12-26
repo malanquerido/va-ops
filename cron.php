@@ -25,7 +25,13 @@ runCli(static function (): int {
     }
     if (is_file(__DIR__ . '/.maintenance')) {
         try {
-            return checkPendingDeployment(__DIR__, static fn (): int => checkInstallation($config, smoke: true));
+            return checkPendingDeployment(__DIR__, static function () use ($directory, $config): int {
+                requireExtension('sqlite3');
+                $runner = new MigrationRunner($directory);
+                $runner->verifyFiles();
+                $runner->migrate(automatic: true);
+                return checkInstallation($config, smoke: true);
+            });
         } finally {
             fclose($lock);
         }
@@ -34,6 +40,7 @@ runCli(static function (): int {
     try {
         requireExtension('curl');
         requireExtension('sqlite3');
+        (new MigrationRunner($directory))->migrate(automatic: true);
         $routes = $config->routes();
         $stations = array_values(array_unique($routes));
         $worker = new WorkerState($directory);

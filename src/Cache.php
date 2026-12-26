@@ -16,12 +16,10 @@ final class Cache
             $this->db = new SQLite3($directory . '/cache.sqlite3', SQLITE3_OPEN_READONLY);
             $this->db->enableExceptions(true);
             $this->db->busyTimeout(100);
+            Schema::requireCurrent($this->db, 'cache');
             return;
         }
         $this->db = openDatabase($directory, 'cache.sqlite3');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS cache (
-            name TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL
-        )');
     }
 
     public function pruneExpired(?int $now = null): void

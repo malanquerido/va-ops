@@ -14,21 +14,6 @@ final class DeliveryState
     public function __construct(string $directory)
     {
         $this->db = openDatabase($directory, "acars.sqlite3");
-        $this->db->exec('CREATE TABLE IF NOT EXISTS arrivals (
-            booking_id TEXT PRIMARY KEY, status TEXT NOT NULL, updated_at TEXT NOT NULL
-        )');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS arrivals_updated_at ON arrivals (updated_at)');
-        $this->db->exec("CREATE TABLE IF NOT EXISTS departure_info (
-            session TEXT PRIMARY KEY, callsign TEXT NOT NULL, airport TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'waiting', first_seen INTEGER NOT NULL, updated_at INTEGER NOT NULL
-        )");
-        $this->db->exec('CREATE INDEX IF NOT EXISTS departure_info_updated_at ON departure_info (updated_at)');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS departure_info_route ON departure_info (callsign, airport, updated_at)');
-        $this->db->exec("CREATE TABLE IF NOT EXISTS viff_timings (
-            session TEXT PRIMARY KEY, tobt TEXT, ctot TEXT, airborne INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-            departure_details TEXT NOT NULL DEFAULT '{}'
-        )");
-        $this->db->exec('CREATE INDEX IF NOT EXISTS viff_timings_updated_at ON viff_timings (updated_at)');
     }
 
     public function arrivalStatus(string $id, ?string $destination = null): ?string

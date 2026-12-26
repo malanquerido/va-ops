@@ -18,6 +18,7 @@ expect(flightInfoSchedule(['std' => '1200Z', 'atd' => '1220Z'], null)['label'] =
     'The OPS entry point loads the dependencies for the flight briefing.');
 loadRuntime('cli');
 loadRuntime('public-flights');
+require_once __DIR__ . '/migrations.php';
 
 // Rendering fixtures use the same primitives as the OPS entry point without running its request handler.
 function escape(mixed $value): string
@@ -74,12 +75,18 @@ function exercise(string $directory): void
 
     $lock = openWorkerLock($directory);
     expect(is_resource($lock) && openWorkerLock($directory) === null, 'Overlapping workers must be skipped.');
-    $previousSettings = openDatabase($directory, 'settings.sqlite3');
+    $previousSettings = openDatabase($directory, 'settings.sqlite3', migrating: true);
     $previousSettings->exec('CREATE TABLE message_view_preferences (
         actor TEXT PRIMARY KEY, page_size INTEGER NOT NULL CHECK (page_size IN (20, 50)), refresh_seconds INTEGER NOT NULL
     )');
     $previousSettings->exec("INSERT INTO message_view_preferences VALUES ('previous-dispatcher', 50, 180)");
     $previousSettings->close();
+    $legacyLog = openDatabase($directory, 'acars.sqlite3', migrating: true);
+    $legacyLog->exec('CREATE TABLE automatic_messages (
+        delivery_key TEXT PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE
+    )');
+    $legacyLog->close();
+    (new MigrationRunner($directory))->migrate();
     $settings = new Settings($directory);
     expect($settings->preferences('previous-dispatcher')['page_size'] === 50
         && $settings->preferences('previous-dispatcher')['refresh_seconds'] === 180,
@@ -90,11 +97,6 @@ function exercise(string $directory): void
     }
     expect($settings->telexText('dep_remark') === 'PLS TRACK FLT',
         'Use the new Departure Info remark when no custom remark has been saved.');
-    $legacyLog = openDatabase($directory, 'acars.sqlite3');
-    $legacyLog->exec('CREATE TABLE automatic_messages (
-        delivery_key TEXT PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE
-    )');
-    $legacyLog->close();
     $delivery = new DeliveryState($directory);
     $workerState = new WorkerState($directory);
     $cache = new Cache($directory);
@@ -311,6 +313,7 @@ function exercise(string $directory): void
     exerciseActiveFlights($cache, $delivery, $report);
     exerciseDepartureInfo($directory, $cache, $report);
     exerciseViffUpdates($directory, $cache, $report);
+    exerciseMigrations($directory);
     exerciseRuntimeStorage($directory . '/storage');
     exerciseCpdlcLogonNotice($settings, $cache, new OpsLog($directory), $report);
     exerciseFlightMatching();
@@ -1614,6 +1617,9 @@ function exerciseViffUpdates(string $directory, Cache $cache, \Closure $report):
 
 function exerciseRuntimeStorage(string $directory): void
 {
+    $lock = openWorkerLock($directory);
+    $runner = new MigrationRunner($directory);
+    $runner->migrate();
     $settings = new Settings($directory);
     $delivery = new DeliveryState($directory);
     $ops = new OpsLog($directory);
@@ -1629,6 +1635,7 @@ function exerciseRuntimeStorage(string $directory): void
     $cache->store('example', ['value' => true]);
     unset($cache);
     unlink($directory . '/cache.sqlite3');
+    $runner->migrate();
     $cache = new Cache($directory);
 
     expect($cache->cached('example') === null && $worker->hasCronOutage('VATSIM feed')
@@ -1640,6 +1647,9 @@ function exerciseRuntimeStorage(string $directory): void
     foreach (['settings.sqlite3', 'acars.sqlite3', 'worker.sqlite3', 'cache.sqlite3'] as $name) {
         unlink($directory . '/' . $name);
     }
+    fclose($lock);
+    unlink($directory . '/worker.lock');
+    unlink($directory . '/schema.lock');
     rmdir($directory);
 }
 
@@ -3002,7 +3012,16 @@ function runRegressionTests(): void
         exercise($directory);
         echo "Offline regression checks passed.\n";
     } finally {
-        foreach (['worker.lock', 'settings.sqlite3', 'acars.sqlite3', 'worker.sqlite3', 'cache.sqlite3', 'events.json', '.env'] as $name) {
+        foreach (glob($directory . '/backups/*') ?: [] as $backup) {
+            foreach (glob($backup . '/*') as $file) {
+                unlink($file);
+            }
+            rmdir($backup);
+        }
+        if (is_dir($directory . '/backups')) {
+            rmdir($directory . '/backups');
+        }
+        foreach (['schema.lock', 'migration.pending', 'worker.lock', 'settings.sqlite3', 'acars.sqlite3', 'worker.sqlite3', 'cache.sqlite3', 'events.json', '.env'] as $name) {
             if (is_file($directory . '/' . $name)) {
                 unlink($directory . '/' . $name);
             }

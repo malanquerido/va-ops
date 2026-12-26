@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VaAcars;
+
+use RuntimeException;
+use SQLite3;
+
+function expectMigrationFailure(callable $run, string $reason): void
+{
+    try {
+        $run();
+    } catch (RuntimeException $error) {
+        expect(str_contains($error->getMessage(), $reason), $error->getMessage());
+        return;
+    }
+    throw new RuntimeException("Expected migration failure containing $reason.");
+}
+
+function exerciseMigrations(string $root): void
+{
+    $directory = $root . '/migration-fixture';
+    $lock = openWorkerLock($directory);
+    $runner = new MigrationRunner($directory);
+    $backups = new DatabaseBackups($directory);
+    try {
+        $runner->check();
+        expect(!glob($directory . '/*.sqlite3'), 'A rehearsal must not create live databases.');
+        $runner->migrate();
+        expect($runner->versions() === Schema::TARGETS && !$backups->available(), 'Fresh install without backups.');
+        $settings = new Settings($directory);
+        $settings->setAutomaticAcars(false);
+        $settings->savePreferences('sample', true, true, '', '', 40, 120);
+        $settings->saveTemplate(0, 'Fixture', 'EXISTING TEMPLATE');
+        unset($settings);
+        $log = new OpsLog($directory);
+        $log->record('EXV', 'EXV123', 'manual_in', 'PRESERVE ME', 'received');
+        unset($log);
+        $db = openDatabase($directory, 'acars.sqlite3');
+        $db->exec('PRAGMA user_version = 1');
+        $db->close();
+        $path = $directory . '/settings.sqlite3';
+        $db = openDatabase($directory, 'settings.sqlite3');
+        $db->exec('PRAGMA user_version = 0');
+        $db->close();
+        $before = hash_file('sha256', $path);
+        $runner->check();
+        expect(hash_file('sha256', $path) === $before && !$backups->available(), 'Rehearsal left legacy data unchanged.');
+
+        $reader = Schema::lock($directory, false);
+        expectMigrationFailure($runner->migrate(...), 'lock unavailable');
+        fclose($reader);
+        $snapshot = $runner->migrate();
+        expect($backups->available()[$snapshot] === ['settings' => 0, 'acars' => 1], 'Only pending files are backed up.');
+        expect($runner->migrate() === null && count($backups->available()) === 1, 'Repeat runs do nothing.');
+        $settings = new Settings($directory);
+        expect(!$settings->aircraftPolicy()['active'] && count($settings->templates()) === 4
+            && $settings->preferences('sample')['page_size'] === 40
+            && (new OpsLog($directory))->latest()[0]['body'] === 'PRESERVE ME', 'Preserve data and seed templates once.');
+        $settings->setAutomaticAcars(true);
+        unset($settings);
+        expectMigrationFailure(fn () => $backups->restore('../invalid', 'settings'), 'Invalid backup');
+        $exclusive = Schema::lock($directory, true);
+        $safety = $backups->restore($snapshot, 'settings');
+        fclose($exclusive);
+        expect(isset($backups->available()[$safety]) && $runner->versions()['settings'] === 0, 'Restore with a safety copy.');
+        $runner->migrate();
+        expect(!(new Settings($directory))->aircraftPolicy()['active'], 'Restored settings survive re-migration.');
+
+        $db = openDatabase($directory, 'settings.sqlite3');
+        $db->exec('PRAGMA user_version = 9999');
+        $db->close();
+        expectMigrationFailure($runner->check(...), 'Downgrade refused');
+        expectMigrationFailure(fn () => new Settings($directory), 'Incompatible');
+        $db = openDatabase($directory, 'settings.sqlite3', migrating: true);
+        $db->exec('PRAGMA user_version = 0');
+        $db->close();
+
+        $scripts = $directory . '/steps';
+        mkdir("$scripts/settings", 0700, true);
+        $broken = new MigrationRunner($directory, $scripts);
+        file_put_contents("$scripts/settings/001_first.php", <<<'STEP'
+<?php
+return static function (SQLite3 $db): void {
+    $db->exec('CREATE TABLE rollback_fixture(id INTEGER)');
+};
+STEP);
+        expectMigrationFailure($broken->migrate(...), 'Missing or duplicate');
+        file_put_contents("$scripts/settings/002_failure.php", <<<'STEP'
+<?php
+return static function (SQLite3 $db): void {
+    if ($db->querySingle('PRAGMA user_version') === 1) {
+        throw new RuntimeException('Deliberate upgrade failure');
+    }
+};
+STEP);
+        copy("$scripts/settings/002_failure.php", "$scripts/settings/002_duplicate.php");
+        expectMigrationFailure($broken->migrate(...), 'Missing or duplicate');
+        unlink("$scripts/settings/002_duplicate.php");
+        expectMigrationFailure($broken->migrate(...), 'Deliberate upgrade failure');
+        $db = DatabaseBackups::read($path);
+        expect(!$db->querySingle("SELECT count(*) FROM sqlite_master WHERE name='rollback_fixture'")
+            && $db->querySingle('PRAGMA user_version') === 0, 'Rollback includes earlier steps and version markers.');
+        $db->close();
+        $count = count($backups->available());
+        expectMigrationFailure(fn () => $runner->migrate(automatic: true), 'earlier migration');
+        expectMigrationFailure(fn () => Schema::lock($directory, false), 'Incomplete');
+        expect(count($backups->available()) === $count, 'No backup loop after failure.');
+        $runner->migrate();
+        expect(!file_exists($directory . '/migration.pending'), 'A successful manual retry clears maintenance.');
+    } finally {
+        fclose($lock);
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($files as $item) {
+            $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+        }
+        rmdir($directory);
+    }
+}
