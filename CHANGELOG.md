@@ -14,6 +14,7 @@
 
 ### Changed
 
+- Display flight counts and filters in a responsive dashboard with highlighted alerts.
 - Expire pending automatic TELEX after landing and wait for fresh aircraft contact on the same Hoppie network.
 - Check UKCP for Arrival Info even when the destination has no arrival ATIS.
 - Hide scheduled bookings more than two hours after their off-block time. Grounded flights already matched to a live network remain visible as preflight or their reported phase.
@@ -31,6 +32,10 @@
 ### Removed
 
 - Remove the generic ATC reminder from SLOTINFO.
+
+### Fixed
+
+- Show connected VATSIM and IVAO flights without a flight plan as online with a No FPL badge in both Flights and FLT INFO.
 
 ## v1.0.1
 

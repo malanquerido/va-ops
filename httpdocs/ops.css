@@ -690,20 +690,72 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .telex-setting-row { grid-template-columns: minmax(0, 1fr); }
 }
 
-.flight-views { flex-direction: row; gap: .5rem; margin-bottom: 1rem; }
-.flight-views a {
-    flex: 1 1 8rem;
-    padding: .6rem .75rem;
-    border: 1px solid #39515c;
-    border-radius: .4rem;
-    text-decoration: none;
-    color: #d6e5ea;
-    white-space: nowrap;
+.no-fpl {
+    padding: .05rem .3rem;
+    border-radius: .25rem;
+    background: #4a391f;
+    color: var(--status-pending);
+    font-size: .73rem;
+    font-weight: 650;
 }
-.flight-views strong { margin-left: .4rem; font-variant-numeric: tabular-nums; }
-.flight-views a:hover, .flight-views a[aria-current] {
+.flight-views {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: .625rem;
+    margin-bottom: 1.25rem;
+}
+.flight-views a {
+    position: relative;
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: .25rem;
+    padding: .85rem 1rem;
+    background: #19292f;
+    border: 1px solid #354c55;
+    border-radius: .65rem;
+    text-decoration: none;
+    color: #bfced4;
+    font-size: .875rem;
+    font-weight: 550;
+    line-height: 1.25;
+}
+.flight-views strong {
+    color: #f0f7f8;
+    font-size: 1.75rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+.flight-views svg {
+    position: absolute;
+    top: 1rem;
+    right: .85rem;
+    width: 1.2rem;
+    height: 1.2rem;
+    color: #90b4c0;
+}
+.flight-views .needs-attention :is(strong, svg) { color: var(--status-pending); }
+.flight-views a:hover { background: #233942; }
+.flight-views a:focus-visible { outline: 2px solid var(--status-success); outline-offset: 2px; }
+.flight-views a[aria-current] {
     background: var(--status-success-background);
     border-color: var(--status-success);
     color: var(--status-success);
+    box-shadow: inset 0 -3px var(--status-success);
+}
+.flight-views a[aria-current] svg { color: inherit; }
+@media (max-width: 56rem) {
+    .flight-views { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+    .flight-views a { padding: .65rem; font-size: .8rem; }
+    .flight-views strong { font-size: 1.4rem; }
+    .flight-views svg { top: .8rem; right: .6rem; width: 1rem; height: 1rem; }
+    .flight-views a:last-child:nth-child(5) { grid-column: span 2; }
+}
+@media (min-width: 24rem) and (max-width: 27rem) {
+    .flight-views a { padding-inline: .45rem; font-size: .75rem; }
+}
+@media (width < 24rem) {
+    .flight-views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .watch-delay, .tight-conx { color: var(--status-pending); white-space: nowrap; }

@@ -1566,6 +1566,24 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     expect(array_column($connections, 'status', 'label') === ['vAMSYS' => 'Online', 'VATSIM' => 'Unknown', 'Hoppie' => 'Offline'],
         'Distinguish stale data and confirmed offline status, and omit unconfigured integrations.');
     $atcSources = ['vatsim' => true, 'ivao' => true, 'vamsys' => true];
+    foreach (['vatsim' => 'VATSIM', 'ivao' => 'IVAO'] as $source => $name) {
+        $track = ['callsign' => 'EXV521', 'has_flight_plan' => false, 'cid' => 123456];
+        $row = ['vamsys' => ['callsign' => 'EXV521', 'network' => $name], $source => $track];
+        $snapshot = ['updated' => $now, 'sources' => $atcSources, 'flights' => ['EXV521' => $row,
+            'EXV522' => [$source => ['callsign' => 'EXV522'] + $track]]];
+        $panel = activeFlightsPanel($snapshot, ['EXV' => 'EXV'], [], Config::load(__DIR__, useEnvironment: false), false);
+        $info = renderFlightInfo('EXV521', $row, $atcSources, null, null, $now, false);
+        foreach ([$panel, $info] as $html) {
+            expect(str_contains($html, "$name: Online – No FPL") && str_contains($html, 'class="no-fpl">No FPL')
+                && !str_contains($html, 'EXV522'), 'Show planless connectivity only for the existing flight.');
+        }
+        expect(str_contains($info, 'data-state="online" href="https://'), 'Keep the tracker link for a connected pilot.');
+        $snapshot['sources'][$source] = false;
+        $stale = activeFlightsPanel($snapshot, [], [], Config::load(__DIR__, useEnvironment: false), false);
+        expect(str_contains($stale, "$name: Unknown") && !str_contains($stale, 'No FPL'), 'A stale feed cannot confirm a planless login.');
+        $row[$source]['has_flight_plan'] = true;
+        expect(!isset(flightNetworks($row, $atcSources, null)[$source]['noPlan']), 'Remove the badge when the flight plan appears.');
+    }
     $ivaoBooking = ['vamsys' => ['network' => 'IVAO']];
     $ivaoLive = flightNetworks($ivaoBooking + ['ivao' => []], $atcSources, null);
     $ivaoOffline = flightNetworks($ivaoBooking, $atcSources, null);

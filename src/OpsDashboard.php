@@ -303,10 +303,13 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
         default => null,
     };
     $dual = $combineAtcNetworks && count($atcSources) === 2;
+    $noPlan = $atcNetwork !== null && !empty($sources[$atcNetwork])
+        && ($flight[$atcNetwork]['has_flight_plan'] ?? null) === false;
     $tooltip = [];
     if ($dual) {
         foreach ($atcSources as $source => $name) {
-            $tooltip[] = $name . ': ' . (!$sources[$source] ? 'Unknown' : (isset($flight[$source]) ? 'Online' : 'Offline'));
+            $state = !$sources[$source] ? 'Unknown' : (isset($flight[$source]) ? 'Online' : 'Offline');
+            $tooltip[] = $name . ': ' . $state . ($source === $atcNetwork && $noPlan ? ' – No FPL' : '');
         }
     }
     $networks = [];
@@ -349,11 +352,15 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
             $networks[$key] = ['label' => 'VATSIM/IVAO', 'status' => $status, 'tooltip' => implode(' · ', $tooltip),
                 'active' => $status === 'Online' ? $key : null];
         }
+        if ($key === $atcNetwork && $status === 'Online' && $noPlan) {
+            $networks[$key]['noPlan'] = true;
+            $networks[$key]['tooltip'] ??= $label . ': Online – No FPL';
+        }
     }
     return $networks;
 }
 
-function renderFlightNetwork(string $label, string $status, ?string $tooltip = null, ?string $active = null): void
+function renderFlightNetwork(string $label, string $status, ?string $tooltip = null, ?string $active = null, bool $noPlan = false): void
 {
     $icon = match ($status) {
         'Online' => '<path d="m4.7 8 2.2 2.2 4.4-4.4"/>',
@@ -366,6 +373,9 @@ function renderFlightNetwork(string $label, string $status, ?string $tooltip = n
             '<span', $active === 'ivao' ? ' class="is-active"' : '', '>IVAO</span></span>';
     } else {
         echo escape($label);
+    }
+    if ($noPlan) {
+        echo '<span class="no-fpl">No FPL</span>';
     }
     echo '<svg viewBox="0 0 16 16" role="img" aria-label="', escape($status),
         '" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">',
@@ -526,6 +536,8 @@ function activeFlightsPanel(
     ?OpsLog $log = null,
 ): string
 {
+    // Use the same track as FLT INFO for badges only. Keep the list and dispatch filters intact.
+    $networkRows = $snapshot['flights'] ?? [];
     $snapshot = ActiveFlights::forFlightList($snapshot);
     $flights = $snapshot['flights'] ?? [];
     $listedCallsigns = array_fill_keys(array_map(ActiveFlights::callsign(...), array_keys($flights)), true);
@@ -539,6 +551,7 @@ function activeFlightsPanel(
     if ($snapshot !== null || $flights !== []) {
         $snapshot ??= ['sources' => [], 'updated' => time()];
         $snapshot['flights'] = $flights;
+        $snapshot['networkRows'] = $networkRows;
     }
     ob_start();
     renderActiveFlights($snapshot, $routes, $hoppie, $config, $showTelex, $pageSize, $log);
@@ -589,14 +602,29 @@ function renderActiveFlights(
             $rows[] = $row;
         }
     }
+    $icons = [
+        'all' => 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+        'watch' => 'M2 12h5l3-9 4 18 3-9h5',
+        'scheduled' => 'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16M8 15h2m4 0h2',
+        'airborne' => 'M3 20h18M3 12l4 1 4-2-5-6 3-1 7 5 4-1q4 1 0 3L5 17z',
+        'tight' => 'M3 7h17l-4-4m4 4-4 4M21 17H4l4 4m-4-4 4-4',
+        'delays' => 'M5 19 19 5M6 5h13v13',
+    ];
+    if ($showTelex && $log !== null) {
+        $labels['delays'] = 'Open delays';
+        $counts['delays'] = $log->countMessages(['type' => 'delays']);
+    }
     echo '<nav class="flight-views" aria-label="Flight overview">';
     foreach ($labels as $key => $label) {
         $params = http_build_query([...$query, 'flight_view' => $key === 'all' ? null : $key]);
-        echo '<a href="./flights', $params === '' ? '' : '?' . escape($params), '#active-flights" data-flight-view="', $key, '"',
-            $key === $view ? ' aria-current="page"' : '', '>', $label, ' <strong>', $counts[$key], '</strong></a>';
-    }
-    if ($showTelex && $log !== null) {
-        echo '<a href="./acars?type=delays#messages-dashboard">Open delays <strong>', $log->countMessages(['type' => 'delays']), '</strong> ↗</a>';
+        $url = $key === 'delays' ? './acars?type=delays#messages-dashboard'
+            : './flights' . ($params === '' ? '' : '?' . $params) . '#active-flights';
+        $alert = $counts[$key] > 0 && in_array($key, ['watch', 'tight', 'delays'], true);
+        echo '<a href="', escape($url), '"', $key === 'delays' ? '' : ' data-flight-view="' . $key . '"',
+            $alert ? ' class="needs-attention"' : '', $key === $view ? ' aria-current="page"' : '', '>',
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"',
+            ' stroke-linejoin="round" aria-hidden="true"><path d="', $icons[$key], '"/></svg>',
+            $label, ' <strong>', $counts[$key], '</strong></a>';
     }
     echo '</nav>';
     if ($view === 'watch') {
@@ -662,8 +690,9 @@ function renderActiveFlights(
         }
         echo '</td>';
         echo '<td data-label="Networks"><div class="flight-networks">';
-        foreach (flightNetworks($flight, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
-            renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null);
+        $networkRow = isset($flight['vamsys']) ? ($snapshot['networkRows'][$flightKey] ?? $flight) : $flight;
+        foreach (flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
+            renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null, $network['noPlan'] ?? false);
         }
         echo '</div></td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
             '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '">FLT INFO</button>';

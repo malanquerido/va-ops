@@ -195,7 +195,7 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
             echo ' type="button" disabled title="', escape($reason), '" data-disabled-reason="', escape($reason), '"';
         }
         echo '>';
-        renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null);
+        renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null, $network['noPlan'] ?? false);
         echo '</', $tag, '>';
     }
     echo '</div></div>';
