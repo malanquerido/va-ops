@@ -64,31 +64,31 @@ parameters:
 			message: '#^Function VaAcars\\opsSayRecipient\(\) never returns array so it can be removed from the return type\.$#'
 			identifier: return.unusedType
 			count: 1
-			path: ../../src/OpsDashboard.php
+			path: ../../src/OpsNetworks.php
 
 		-
 			message: '#^Match expression does not handle remaining value\: string$#'
 			identifier: match.unhandled
 			count: 1
-			path: ../../src/OpsDashboard.php
+			path: ../../src/OpsFlightsView.php
 
 		-
 			message: '#^Result of && is always false\.$#'
 			identifier: booleanAnd.alwaysFalse
 			count: 3
-			path: ../../src/OpsDashboard.php
+			path: ../../src/OpsNetworks.php
 
 		-
 			message: '#^Strict comparison using \!\=\= between null and null will always evaluate to false\.$#'
 			identifier: notIdentical.alwaysFalse
 			count: 1
-			path: ../../src/OpsDashboard.php
+			path: ../../src/OpsNetworks.php
 
 		-
 			message: '#^Ternary operator condition is always false\.$#'
 			identifier: ternary.alwaysFalse
 			count: 1
-			path: ../../src/OpsDashboard.php
+			path: ../../src/OpsNetworks.php
 
 		-
 			message: '#^Match expression does not handle remaining value\: mixed$#'
