@@ -638,8 +638,13 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         $second = $pair(60, $seen);
         expect(!$seen[21]['ready'] && !$second[21]['ready'] && $pair(120, $second)[21]['ready']
             && !$pair(60, $seen, ['position' => [54, 10]]) && $pair(120, $second, ['registration' => 'D-OTHER'])[21]['ready']
-            && !$pair(60, $seen, ['arrival' => 'EDDM']) && !$pair(60, $seen, ['aircraft' => 'A333']),
+            && !$pair(60, $seen, ['aircraft' => 'A333']),
             "$type and $variant can join on SI in flight with three compatible observations.");
+        $diverting = $pair(60, $seen, ['arrival' => 'EDDM']);
+        $diverted = $pair(120, $diverting, ['arrival' => 'EDDM']);
+        expect(!$diverting[21]['ready'] && $diverting[21]['candidate'] === 'EDDM'
+            && $diverted[21]['ready'] && $diverted[21]['destination'] === 'EDDM',
+            'A new airborne destination needs two SI reports and does not reset flight confirmation.');
         expect(FlightMatching::canPreviewScheduled(['aircraft' => $variant] + $b,
             ['aircraft' => $type, 'on_ground' => true, 'registration' => 'D-OTHER'] + $t, $now, 'sayintentions')
             && (new Flight(['vamsys' => $leg, 'sayintentions' => ['aircraft' => $variant]]))->designator() === $type,
@@ -689,7 +694,7 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         foreach (['Pushing Back' => 100, 'Pushback' => 100, 'Taxiing to runway' => 250] as $phase => $limit) {
             $taxi = static fn (int $offset, array $old, int $metres) => FlightMatching::trackers(
                 [21 => ['phase' => $phase, 'parked' => false, 'airborne' => false] + $b],
-                ['sayintentions' => ['EXV21' => ['arrival' => $arrival, 'parked' => false, 'position' => [53 + $metres / 111195, 10],
+                ['sayintentions' => ['EXV21' => ['arrival' => $arrival, 'parked' => false, 'on_ground' => true, 'position' => [53 + $metres / 111195, 10],
                     'stamp' => $now + $offset, 'sample' => ['airborne' => false]] + $t]], [], $old, $now + $offset);
             $firstTaxi = $taxi(0, [], $limit - 1);
             expect(!$firstTaxi[21]['ready'] && !$taxi(59, $firstTaxi, $limit - 1)[21]['ready']
