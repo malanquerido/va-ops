@@ -16,6 +16,8 @@ node --test tests/ops-actions.test.js
 php cli.php check
 ```
 
+Run `bash tests/web.sh` to check response headers and rate limits. With Apache 2.4 and OpenSSL installed, run `bash tests/apache.sh` to check both document roots. These tests use temporary directories and loopback ports 18481–18484.
+
 The regression suites run offline. The configuration check reads your local `.env` and initializes SQLite. Run `php cli.php smoke` against a configured environment when you need to verify provider connectivity.
 
 ## Pull requests

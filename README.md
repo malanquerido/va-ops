@@ -32,7 +32,7 @@ location ~* ^/(?:\.env(?:\.|/|$)|(?:db|sessions|src|migrations|\.git)(?:/|$)) {
 }
 ```
 
-OPS and API HTTPS responses enable HSTS for one year on this host only. If a proxy terminates TLS, configure the trusted server to pass `HTTPS=on` to PHP for secure requests. Set the same policy on the HTTPS server for static files and server-generated errors.
+OPS and API HTTPS responses enable HSTS for one year on this host only. If a proxy terminates TLS, configure the trusted server to pass `HTTPS=on` to PHP for secure requests. Apache also covers static files with `mod_headers`. On nginx, set `add_header Strict-Transport-Security "max-age=31536000" always;` in the HTTPS server block and suppress duplicate upstream headers.
 
 OPS limits sign-in starts to 10 per client IP and 120 overall per minute. The public API allows 120 per IP and 1,200 overall per minute. Clients receiving HTTP 429 should wait for `Retry-After`. Behind a reverse proxy, configure the web server to set `REMOTE_ADDR` from trusted proxies only.
 
