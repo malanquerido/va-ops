@@ -58,6 +58,8 @@ OPS shows an airborne ATC destination change immediately. Arrival advice and con
 
 **Flights** shows company flights from vAMSYS, Hoppie and the enabled VATSIM, IVAO and SayIntentions feeds. Open **FLT INFO** for the route, timings and telemetry. **ACARS** shows the TELEX log and lets you reply or resend through Hoppie. In **Settings**, **Results per page** and **App refresh rate** apply to both views. Settings also covers alerts, pilot requests, automatic notifications, fleet eligibility and templates.
 
+**FLT INFO** loads origin and destination METARs after the briefing opens. OPS and TELEX share a five-minute refresh interval per airport. If a refresh fails, OPS marks the last successful report as cached and shows it for up to 30 minutes from retrieval.
+
 On mobile, select **Show unread** next to **Show filters**. On desktop, select the unread count above the ACARS filters to see all incoming manual messages you have not marked as read. The total includes other pages and messages outside the current filters. Resolving a delay and marking its message as read are separate actions. Select **Reset filters** on mobile or clear the desktop filters to leave the unread view.
 
 ![Example Air OPS dashboard showing active flights and the TELEX message log](docs/images/ops-dashboard.png)
@@ -83,7 +85,7 @@ The TELEX composer shows the delivery route below the editor. Replies stay on th
 
 Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie network to a vAMSYS flight with an estimated in-block time (EIBT). The reply lists up to five company departures from the destination in the next three hours after EIBT, subject to packet size. For example, `EXV305 EDDM 0015Z 25M!` means 25 minutes between EIBT and the onward TOBT, EOBT or scheduled off-block time. `!` indicates a gap below the company threshold. The threshold is advisory. These are possible itineraries only. Passenger bookings and confirmed connections are unavailable.
 
-On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. A yellow question mark means the VATSIM or IVAO connection is online but the feed has no flight plan. Hover for details or tap an unlinked indicator on a touchscreen. A grey question mark means the network status is unknown. OPS shows this on an existing vAMSYS row and in FLT INFO. Standalone connections without a flight plan stay hidden.
+On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. A yellow question mark indicates a provisional match or a VATSIM or IVAO connection without a flight plan. Hover for details or tap an unlinked indicator on a touchscreen. A grey question mark means the network status is unknown. OPS shows this on an existing vAMSYS row and in FLT INFO. Standalone connections without a flight plan stay hidden.
 
 **Forecasts** use gate times for the OPS ETA and EIBT. ARRINFO reports estimated landing (ELDT) as cockpit ETA. FLT INFO shows the source and method. Hover or tap a time abbreviation for its meaning. Observed take-off and landing times are approximate because network reports are periodic.
 
@@ -183,6 +185,8 @@ If your website uses a Content Security Policy, allow the OPS origin in its `scr
 
 OPS admins see a notice when the scheduled worker finds a newer GitHub release. **Later** and **×** hide that release for 24 hours for the current admin. **Update manually** opens the release page.
 
+**Upgrading to v1.0.2** requires no new `.env` entries. Omit `CONX_MIN_TRANSFER_MIN` to use 45 minutes or set it to an integer from 1 to 180. Shorter connections remain visible and are flagged as tight. An empty value is invalid. The existing `ARRIVAL_ETA_BUFFER_MIN` now represents taxi-in time.
+
 1. Create `.maintenance` on the server and back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3`. Use a consistent [SQLite backup](https://www.sqlite.org/backup.html), or let in-flight requests and worker runs finish before copying the files.
 2. Download `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive.
 3. Deploy the supplied `.maintenance` marker and leave `MAINTENANCE=0`. The next cron run backs up affected SQLite files, applies pending migrations from `migrations/`, performs smoke checks and removes the marker on success. If it stays in place, check cron output. After it clears, verify OPS sign-in.
@@ -231,7 +235,7 @@ OPS uses each local stylesheet and script’s modification time as its URL versi
 | `VAMSYS_PILOT_SCOPE` | For OPS | `"identity:basic pilot:read"` | Space-separated permissions requested at sign-in. These two scopes cover the current OPS login. |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Optional | `10000` | Initially trigger Arrival Info above this altitude in feet. Defaults to 10,000. |
 | `ARRIVAL_MAX_DISTANCE_NM` | Optional | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles. Defaults to 150. |
-| `ARRIVAL_ETA_BUFFER_MIN` | Optional | `8` | Estimated taxi-in minutes between landing and gate arrival. |
+| `ARRIVAL_ETA_BUFFER_MIN` | Optional | `8` | Estimated taxi-in minutes between landing and gate arrival (0–120). |
 | `CONX_MIN_TRANSFER_MIN` | Optional | `45` | Flag shorter connections as tight (1–180 minutes). |
 
 ## Diagnostics and tests
