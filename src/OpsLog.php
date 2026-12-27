@@ -52,7 +52,7 @@ final class OpsLog
                 }
             }
         }
-        foreach ($this->awaitingBoard[$network] ?? [] as $id => $call) {
+        foreach ($this->awaitingBoard[$network ?? ''] ?? [] as $id => $call) {
             $flight = FlightRegistry::resolve($board, $call, $network);
             if ($flight !== null) {
                 $this->registry()->rememberAddress($flight, $network, $call);
@@ -60,7 +60,7 @@ final class OpsLog
                     [$flight, $id]);
             }
         }
-        unset($this->awaitingBoard[$network]);
+        unset($this->awaitingBoard[$network ?? '']);
     }
 
     public static function delayMinutes(string $text): ?int

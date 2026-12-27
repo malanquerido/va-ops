@@ -36,6 +36,7 @@
 
 ### Fixed
 
+- Avoid PHP 8.5 warnings when processing landings or linking messages with incomplete flight data.
 - Keep valid Hoppie messages when another message in the same poll is malformed and can be safely isolated.
 - Flights, FLT INFO and the public feed use the same current flight data. Connected VATSIM and IVAO flights without a flight plan show a yellow question mark. Tap unlinked indicators to read their tooltips.
 - FLT INFO follows the selected flight through list refreshes. Offline network controls are disabled and uncertain network status is marked separately.

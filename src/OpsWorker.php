@@ -90,15 +90,17 @@ final class OpsWorker
         foreach ($landings as $call => $leg) {
             $track = isset($leg['track']) ? hash('sha256', $call . ':track:' . $leg['track']) : null;
             $booking = isset($leg['booking']) ? hash('sha256', $call . ':booking:' . $leg['booking']) : null;
-            $first = $prior[$booking] ?? $prior[$track]['at'] ?? $leg['landed_at'] ?? $now;
+            $priorBookingAt = $booking !== null ? ($prior[$booking] ?? null) : null;
+            $priorTrack = $track !== null ? ($prior[$track] ?? null) : null;
+            $first = $priorBookingAt ?? $priorTrack['at'] ?? $leg['landed_at'] ?? $now;
             if ($booking !== null) {
-                if (isset($prior[$track]['booking']) && $prior[$track]['booking'] !== $booking) {
-                    $first = $prior[$booking] ?? $now;
+                if (isset($priorTrack['booking']) && $priorTrack['booking'] !== $booking) {
+                    $first = $priorBookingAt ?? $now;
                 }
                 $seen[$booking] = $first;
             }
             if ($track !== null) {
-                $seen[$track] = ['at' => $first, 'booking' => $booking ?? $prior[$track]['booking'] ?? null];
+                $seen[$track] = ['at' => $first, 'booking' => $booking ?? $priorTrack['booking'] ?? null];
             }
             if ($first <= $now - 86400) {
                 unset($landings[$call]);
