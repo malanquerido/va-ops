@@ -39,8 +39,8 @@ final class PublicFlights
                 'arrival' => $model->arrival,
                 'aircraft' => $model->aircraft,
                 'phase' => $model->phase,
-                'departure_time' => self::time($times->departure, $vamsys['std'] ?? null, FlightForecast::offBlocksAt($flight) !== null),
-                'arrival_time' => self::time($times->arrival, $vamsys['sta'] ?? null),
+                'departure_time' => self::time($times->departure, $vamsys, FlightForecast::offBlocksAt($flight) !== null),
+                'arrival_time' => self::time($times->arrival, $vamsys),
                 'sources' => array_keys(array_intersect_key($fresh, $flight)),
                 'tracking_links' => [
                     'vamsys' => empty($vamsys['booking_only']) && is_string($booking)
@@ -78,20 +78,14 @@ final class PublicFlights
         ];
     }
 
-    private static function time(?array $clock, ?string $scheduled, bool $observed = false): ?array
+    private static function time(?array $clock, array $leg, bool $observed = false): ?array
     {
         if ($clock === null) {
             return null;
         }
-        $utc = $clock['value'];
-        $time = ['kind' => $clock['label'], 'utc' => $utc];
-        if ($observed) {
-            $time['observed'] = true;
-        }
-        $delay = FlightPhase::scheduleDifference($scheduled, $utc);
-        if ($delay !== null && $delay > 0) {
-            $time['delay_minutes'] = $delay;
-        }
-        return $time;
+        return array_filter([
+            'kind' => $clock['label'], 'utc' => $clock['value'],
+            'observed' => $observed ?: null, 'delay_minutes' => FlightForecast::positiveDelay($leg, $clock),
+        ], static fn ($value) => $value !== null);
     }
 }

@@ -61,10 +61,8 @@ function flightWatchDelay(array $leg, ?array $timing): ?int
     if (!in_array($label, ['ETD', 'ETA', 'OBT', 'TSAT', 'ATD', 'AOBT', 'CTOT'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])) {
         return null;
     }
-    $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
-    $minutes = $label === 'ETA' ? FlightPhase::scheduleDifference($scheduled, $timing['value'])
-        : FlightForecast::departureDelay($scheduled, $timing, $leg['taxi_out'] ?? null);
-    return $minutes > 15 ? $minutes : null;
+    $minutes = FlightForecast::delay($leg, $timing, bookingFallback: true);
+    return $minutes > FlightForecast::ON_TIME_MINUTES ? $minutes : null;
 }
 
 function activeFlightRows(array $snapshot, string $column, string $order): array
@@ -244,7 +242,7 @@ function renderActiveFlights(
     }
     echo '</nav>';
     if ($view === 'watch') {
-        echo '<p class="muted">Flights over 15 minutes behind schedule (arrival or departure) or with a tight onward connection.</p>';
+        echo '<p class="muted">Flights over ', FlightForecast::ON_TIME_MINUTES, ' minutes behind schedule (arrival or departure) or with a tight onward connection.</p>';
     }
     if (!$rows) {
         echo $view === 'all' ? '<p>No active company flights in the available sources.</p>' : '<p>No flights match this view.</p>';
@@ -298,12 +296,11 @@ function renderActiveFlights(
             '</td><td data-label="A/C">', escape($aircraft), '</td>';
         echo '<td data-label="Time">', $times ? '<span>' : '—';
         foreach ($times as $index => $time) {
-            $scheduled = $flight['vamsys'][$index === 0 ? 'std' : 'sta'] ?? null;
-            $delay = FlightPhase::scheduleDifference($scheduled, $time['value']);
+            $delay = FlightForecast::positiveDelay($flight['vamsys'] ?? [], $time);
             echo $index === array_key_first($times) ? '' : '<br>',
                 '<span class="message-token" title="', escape($time['description']), '"><small class="muted">',
                 escape($time['label']), '</small> ', escape($time['value']),
-                $delay > 0 ? ' <small class="watch-delay">(+' . $delay . ')</small>' : '', '</span>';
+                $delay !== null ? ' <small class="watch-delay">(+' . $delay . ')</small>' : '', '</span>';
         }
         echo $times ? '</span>' : '';
         echo '</td>';

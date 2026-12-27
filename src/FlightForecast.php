@@ -6,6 +6,8 @@ namespace VaAcars;
 
 final class FlightForecast
 {
+    public const ON_TIME_MINUTES = 15;
+
     /** Keep a confirmed cruise through step climbs, but restart an interrupted initial count. */
     public static function cruiseCount(?string $phase, array $prior, int $stamp): int
     {
@@ -30,35 +32,61 @@ final class FlightForecast
         return $network === null || $leg === null ? ($network ?? $leg) : min($network, $leg);
     }
 
+    public static function actualDeparture(array $flight): ?array
+    {
+        $off = self::offBlocksAt($flight);
+        if ($off !== null) {
+            return ['label' => 'AOBT', 'value' => gmdate('Hi\Z', $off)];
+        }
+        $atd = $flight['vamsys']['atd'] ?? null;
+        return $atd === null ? null : ['label' => 'ATD', 'value' => $atd];
+    }
+
+    public static function source(array $flight, ?string $label, bool $forForecast = false): string
+    {
+        $leg = $flight['vamsys'] ?? [];
+        $live = $flight['vatsim'] ?? $flight['ivao'] ?? [];
+        $network = isset($flight['vatsim']) ? 'VATSIM' : 'IVAO';
+        return match ($label) {
+            'CTOT', 'TSAT', 'TOBT' => 'vIFF',
+            'EOBT' => isset($live['eobt']) ? $network : 'vAMSYS',
+            'ATOT' => $leg['takeoff_source'] ?? $network,
+            // Forecasts prefer the saved attribution. The displayed observation prefers a matching live fix.
+            'AOBT' => ($forForecast && isset($leg['off_source'])) ? $leg['off_source']
+                : (isset($live['sample']['off_blocks_at']) && $live['sample']['off_blocks_at'] === self::offBlocksAt($flight)
+                    ? $network : ($leg['off_source'] ?? 'vAMSYS')),
+            default => 'vAMSYS',
+        };
+    }
+
+    private static function later(?string $base, ?string $constraint): bool
+    {
+        return $constraint !== null && ($base === null || FlightPhase::scheduleDifference($base, $constraint) > 0);
+    }
+
     /** @return array{label: string, value: string}|null */
     public static function departure(array $flight): ?array
     {
         $leg = $flight['vamsys'] ?? [];
         $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
         $sample = $network['sample'] ?? [];
-        $observed = self::offBlocksAt($flight);
-        $moving = $observed !== null || isset($leg['atd']) || !empty($sample['off_blocks'])
+        $actual = self::actualDeparture($flight);
+        $moving = $actual !== null || !empty($sample['off_blocks'])
             || FlightPhase::taxiOut($leg['phase'] ?? null) || FlightPhase::taxiOut($sample['phase'] ?? null);
         $taxiing = $moving && empty($leg['airborne']) && empty($sample['airborne']) && !isset($sample['takeoff_at']);
         if ($taxiing && isset($flight['vatsim']['ctot'])) {
             return ['label' => 'CTOT', 'value' => $network['ctot']];
         }
-        if (isset($leg['atd']) && $observed === null) {
-            return ['label' => 'ATD', 'value' => $leg['atd']];
-        }
-        if ($observed !== null) {
-            return ['label' => 'AOBT', 'value' => gmdate('Hi', $observed) . 'Z'];
-        }
         // A flight first seen airborne has no observed gate time. Do not revive the filed delay.
         if ($moving || !empty($leg['airborne']) || !empty($sample['airborne'])) {
-            return null;
+            return $actual;
         }
         $tobt = $flight['vatsim']['tobt'] ?? null;
         $tsat = $flight['vatsim']['tsat'] ?? null;
         $eobt = $network['eobt'] ?? $leg['eobt'] ?? null;
         $off = $tobt ?? $eobt ?? $leg['std'] ?? null;
         // Start-up approval can constrain readiness, but cannot make the aircraft ready earlier.
-        if ($tsat !== null && ($off === null || FlightPhase::scheduleDifference($off, $tsat) > 0)) {
+        if (self::later($off, $tsat)) {
             return ['label' => 'TSAT', 'value' => $tsat];
         }
         return $off === null ? null : ['label' => $tobt !== null ? 'TOBT' : ($eobt !== null ? 'EOBT' : 'STD'), 'value' => $off];
@@ -69,19 +97,36 @@ final class FlightForecast
         return $flight['vamsys']['taxi_out'] ?? $flight['vatsim']['taxi_out'] ?? $flight['ivao']['taxi_out'] ?? null;
     }
 
+    /** Gate clocks use the slot minus taxi-out. A slot never advances readiness. */
+    public static function gateDeparture(?string $ready, ?string $slot, ?int $out): ?string
+    {
+        $gate = $slot !== null && $out !== null ? self::shift($slot, -$out) : null;
+        return self::later($ready, $gate) ? $gate : $ready;
+    }
+
     public static function shift(string $clock, int $minutes): string
     {
         return gmdate('Hi', 3600 * (int) substr($clock, 0, 2) + 60 * ((int) substr($clock, 2, 2) + $minutes)) . 'Z';
     }
 
-    public static function departureDelay(?string $std, ?array $departure, ?int $taxiOut): ?int
+    public static function delay(array $leg, ?array $timing, bool $bookingFallback = false): ?int
     {
-        $runway = in_array($departure['label'] ?? '', ['CTOT', 'ATOT'], true);
-        if ($runway && ($std === null || $taxiOut === null)) {
-            return null;
+        $label = $timing['label'] ?? null;
+        $scheduled = $leg[in_array($label, ['ETA', 'ATA'], true) ? 'sta' : 'std']
+            ?? ($bookingFallback && !empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
+        if (in_array($label, ['CTOT', 'ATOT'], true)) {
+            if ($scheduled === null || !isset($leg['taxi_out'])) {
+                return null;
+            }
+            $scheduled = self::shift($scheduled, $leg['taxi_out']);
         }
-        $planned = $runway ? self::shift($std, $taxiOut) : $std;
-        return FlightPhase::scheduleDifference($planned, $departure['value'] ?? null);
+        return FlightPhase::scheduleDifference($scheduled, $timing['value'] ?? null);
+    }
+
+    public static function positiveDelay(array $leg, array $clock): ?int
+    {
+        $minutes = $clock['label'] === 'STA' ? null : self::delay($leg, $clock);
+        return $minutes > 0 ? $minutes : null;
     }
 
     public static function takeoff(array $flight): ?string
@@ -94,7 +139,7 @@ final class FlightForecast
         $taxiOut = self::taxiOut($flight);
         $target = $off === null || $taxiOut === null ? null : self::shift($off, $taxiOut);
         $slot = $flight['vatsim']['ctot'] ?? null;
-        return $slot !== null && ($target === null || FlightPhase::scheduleDifference($target, $slot) > 0) ? $slot : $target;
+        return self::later($target, $slot) ? $slot : $target;
     }
 
     /** value and at always refer to the gate. ARRINFO uses eldt instead. */
@@ -137,33 +182,26 @@ final class FlightForecast
                 'landing_calc' => "Reported gate ETA - $taxi min taxi-in", 'source' => 'vAMSYS'];
         }
         if ($sta !== null) {
-            $departure = self::departure($flight);
-            $std = $leg['std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
+            $leg['taxi_out'] = self::taxiOut($flight);
             $takeoff = $leg['takeoff_at'] ?? $sample['takeoff_at'] ?? null;
             if ($takeoff !== null) {
                 $departure = ['label' => 'ATOT', 'value' => gmdate('Hi', $takeoff) . 'Z'];
             } elseif (!$airborne && isset($network['ctot']) && self::takeoff($flight) === $network['ctot']) {
                 $departure = ['label' => 'CTOT', 'value' => $network['ctot']];
+            } else {
+                $departure = self::departure($flight);
             }
-            $delay = self::departureDelay($std, $departure, self::taxiOut($flight));
+            $delay = self::delay($leg, $departure, bookingFallback: true);
             $label = $delay === null ? null : $departure['label'];
-            $origin = match ($label) {
-                null, 'ATD', 'STD' => 'vAMSYS',
-                'ATOT' => $leg['takeoff_source'] ?? $source,
-                'AOBT' => $leg['off_source'] ?? (($sample['off_blocks_at'] ?? null) === self::offBlocksAt($flight) ? $source : 'vAMSYS'),
-                'EOBT' => isset($network['eobt']) ? $source : 'vAMSYS',
-                'CTOT', 'TSAT', 'TOBT' => 'vIFF',
-                default => $source,
-            };
             $minutes = $delay ?? 0;
             $gate = match ($label) {
                 null, 'STD' => 'STA',
-                'CTOT', 'ATOT' => "STA + $label - (STD + " . self::taxiOut($flight) . ' min taxi-out)',
+                'CTOT', 'ATOT' => "STA + $label - (STD + " . $leg['taxi_out'] . ' min taxi-out)',
                 default => "STA + $label - STD",
             };
             return ['value' => self::shift($sta, $minutes), 'eldt' => self::shift($sta, $minutes - $taxi),
                 'gate_calc' => $gate, 'landing_calc' => "$gate - $taxi min taxi-in",
-                'at' => isset($leg['sta_at']) ? $leg['sta_at'] + 60 * $minutes : null, 'source' => $origin];
+                'at' => isset($leg['sta_at']) ? $leg['sta_at'] + 60 * $minutes : null, 'source' => self::source($flight, $label, forForecast: true)];
         }
         if (isset($network['filed_eta']) && empty($leg['original_arrival'])) {
             // The feed supplies EOBT and airborne duration, so include taxi-out before take-off.

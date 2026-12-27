@@ -10,21 +10,17 @@ function flightInfoSchedule(array $vamsys, ?array $timing): ?array
     if (in_array($timing['label'] ?? '', ['ELDT', 'ALDT'], true)) {
         return null; // Runway times cannot be compared directly to a gate schedule.
     }
-    $arrival = in_array($timing['label'] ?? '', ['ETA', 'ATA'], true);
-    $scheduled = $vamsys[$arrival ? 'sta' : 'std'] ?? null;
-    $difference = $arrival ? FlightPhase::scheduleDifference($scheduled, $timing['value'])
-        : FlightForecast::departureDelay($scheduled, $timing ?? ['value' => $vamsys['atd'] ?? null],
-            $vamsys['taxi_out'] ?? null);
+    $difference = FlightForecast::delay($vamsys, $timing ?? ['value' => $vamsys['atd'] ?? null]);
     if ($difference === null) {
         return null;
     }
 
     $label = match (true) {
-        $difference > 15 => $difference . ' min late',
-        $difference < -15 => abs($difference) . ' min early',
+        $difference > FlightForecast::ON_TIME_MINUTES => $difference . ' min late',
+        $difference < -FlightForecast::ON_TIME_MINUTES => abs($difference) . ' min early',
         default => 'On time',
     };
-    return ['label' => $label, 'tone' => $difference > 15 ? 'pending' : 'success',
+    return ['label' => $label, 'tone' => $difference > FlightForecast::ON_TIME_MINUTES ? 'pending' : 'success',
         'basis' => match ($timing['label'] ?? '') {
             'ETA', 'ATA' => 'Compared with scheduled arrival (STA)',
             'CTOT' => 'Compared with planned take-off (STD plus taxi-out)',

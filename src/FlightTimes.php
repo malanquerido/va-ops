@@ -56,10 +56,10 @@ final class FlightTimes
         $sta = $leg['sta'] ?? null;
         $out = $leg['taxi_out'] ?? $live['taxi_out'] ?? null;
         $in = $leg['taxi_in'] ?? $live['taxi_in'] ?? $model->si['taxi_in'] ?? null;
-        $off = FlightForecast::offBlocksAt($model->row);
-        $atd = $off === null ? ($leg['atd'] ?? null) : gmdate('Hi\Z', $off);
-        $offSource = $off !== null && $off === ($sample['off_blocks_at'] ?? null) ? $network : ($leg['off_source'] ?? 'vAMSYS');
-        $offRule = $off === null ? null : 'First observed pushback or taxi';
+        $actual = FlightForecast::actualDeparture($model->row);
+        $atd = $actual['value'] ?? null;
+        $offSource = FlightForecast::source($model->row, 'AOBT');
+        $offRule = ($actual['label'] ?? null) === 'AOBT' ? 'First observed pushback or taxi' : null;
         $takeoff = $leg['takeoff_at'] ?? $sample['takeoff_at'] ?? null;
         $landing = $leg['landing_at'] ?? $sample['landing_at'] ?? $si['landing_at'] ?? null;
         $landingSource = $leg['landing_source'] ?? (isset($sample['landing_at']) ? $network : 'SI');
@@ -74,26 +74,14 @@ final class FlightTimes
         $departed = $landed || $this->airborne || $atd !== null || !empty($sample['off_blocks'])
             || !empty($si['off_blocks']) || FlightPhase::taxiOut($model->phase);
         $eobt = $live['eobt'] ?? $leg['eobt'] ?? null;
-        $eobtSource = isset($live['eobt']) ? $network : 'vAMSYS';
+        $eobtSource = FlightForecast::source($model->row, 'EOBT');
         $slot = $live['ctot'] ?? null;
         $base = !$departed || ($details && !$landed && !$this->airborne) ? FlightForecast::departure($model->row) : null;
         $basis = $base['label'] ?? 'STD';
-        $source = match ($basis) {
-            'CTOT', 'TOBT', 'TSAT' => 'vIFF',
-            'EOBT' => $eobtSource,
-            'AOBT' => $offSource,
-            default => 'vAMSYS',
-        };
-        $etd = $base['value'] ?? $std;
-        $rule = $basis;
-        if (!$departed && $slot !== null && $out !== null) {
-            $target = FlightForecast::shift($slot, -$out);
-            if ($etd === null || FlightPhase::scheduleDifference($etd, $target) > 0) {
-                $etd = $target;
-                $source = 'vIFF';
-                $rule = "CTOT - $out min taxi-out";
-            }
-        }
+        $ready = $base['value'] ?? $std;
+        $etd = $departed ? null : FlightForecast::gateDeparture($ready, $slot, $out);
+        $slotLimited = !$departed && $ready !== $etd;
+        $source = FlightForecast::source($model->row, $slotLimited ? 'CTOT' : $basis);
 
         $forecast = !$landed && ($details || $departed) ? FlightForecast::arrival($model->row) : null;
         $eta = $forecast['value'] ?? null;
@@ -108,7 +96,7 @@ final class FlightTimes
         $this->departure = match (true) {
             $scheduled => self::clock('STD', $std, 'vAMSYS'),
             $departed => self::clock('ATD', $atd, $offSource, $offRule),
-            default => self::clock('ETD', $etd, $source, $rule),
+            default => self::clock('ETD', $etd, $source, $slotLimited ? "CTOT - $out min taxi-out" : $basis),
         };
         $this->arrival = match (true) {
             !$departed => self::clock('STA', $sta, 'vAMSYS'),
@@ -132,7 +120,7 @@ final class FlightTimes
                 isset($forecast['at']) && $in !== null
                     ? intdiv($forecast['at'], 60) - $in - intdiv($now, 60)
                     : FlightPhase::scheduleDifference($clock, $forecast['eldt'] ?? null),
-                FlightPhase::scheduleDifference($sta, $eta)),
+                FlightForecast::delay($leg, $this->arrival)),
             default => self::countdown('departure', FlightPhase::scheduleDifference($clock, $slot ?? $etot)),
         };
         $inBlock = self::clock('EIBT', $eta, $etaSource, $etaRule);
@@ -146,7 +134,7 @@ final class FlightTimes
             'CTOT' => self::clock('CTOT', $ctot, 'vIFF'),
             'ETOT' => $etot !== $ctot ? self::clock('ETOT', $etot, $source, "$basis + $out min taxi-out") : null,
             'ATOT' => $takeoff === null ? null : self::clock('ATOT', gmdate('Hi\Z', $takeoff),
-                $leg['takeoff_source'] ?? $network, 'First airborne observation'),
+                FlightForecast::source($model->row, 'ATOT'), 'First airborne observation'),
             'ELDT' => self::clock('ELDT', $forecast['eldt'] ?? null, $etaSource, $forecast['landing_calc'] ?? null),
             'ALDT' => $landing === null ? null : self::clock('ALDT', gmdate('Hi\Z', $landing), $landingSource, 'First landing observation'),
             'STA' => self::clock('STA', $sta, 'vAMSYS'),
