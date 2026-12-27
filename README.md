@@ -27,7 +27,7 @@ Set the HTTPS document root to `httpdocs/`. Keep both Apache `.htaccess` files w
 For nginx, keep the same document root and place this rule before PHP and other regex locations in the server block. Apply it at any proxy that serves static files directly.
 
 ```nginx
-location ~* ^/(?:\.env(?:\.|/|$)|(?:db|sessions|src|migrations|\.git)(?:/|$)) {
+location ~* ^/(?:\.env(?:\.|/|$)|(?:db|sessions|src|tests|migrations|\.git)(?:/|$)) {
     return 404;
 }
 ```
