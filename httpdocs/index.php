@@ -310,7 +310,7 @@ function runOps(): never
     if (!$canReuseActor) {
         $_SESSION['verified_actor'] = ['actor' => $actor, 'until' => time() + OpsAccess::ACTOR_CACHE_SECONDS];
     }
-    $expires = OpsAccess::sessionExpiryAfterRequest($renewed['expires'], $method, $action);
+    $expires = OpsAccess::sessionExpiryAfterRequest($renewed, $method, $action);
     if ($expires > $renewed['expires']) {
         $_SESSION['access']['expires'] = $expires;
         writeOpsSessionCookie(session_id(), $expires);

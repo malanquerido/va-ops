@@ -55,14 +55,14 @@ final class OpsAccess
             'redirect_uri' => $this->redirectUri,
             'code' => $code,
             'code_verifier' => $verifier,
-        ], $now, $now + self::SESSION_LIFETIME);
+        ], $now, $now + self::SESSION_LIFETIME, $now + 7 * 86400);
     }
 
     public function maintainSession(array $session, ?int $now = null): ?array
     {
         $now ??= time();
         $expires = $session['expires'] ?? 0;
-        if ($expires <= $now) {
+        if ($expires <= $now || ($session['absolute_expiry'] ?? 0) <= $now) {
             return null;
         }
         $tokenExpires = $session['token_expires'] ?? $expires;
@@ -74,7 +74,7 @@ final class OpsAccess
             return $this->requestSession([
                 'grant_type' => 'refresh_token',
                 'refresh_token' => $refreshToken,
-            ], $now, $expires, $refreshToken);
+            ], $now, $expires, $session['absolute_expiry'], $refreshToken);
         } catch (ApiFailure $error) {
             if (in_array($error->status, [400, 401, 403], true)) {
                 return null;
@@ -86,16 +86,18 @@ final class OpsAccess
         }
     }
 
-    public static function sessionExpiryAfterRequest(int $expires, string $method, string $action, ?int $now = null): int
+    public static function sessionExpiryAfterRequest(array $session, string $method, string $action, ?int $now = null): int
     {
         $now ??= time();
+        $absolute = $session['absolute_expiry'] ?? 0;
+        $expires = min($session['expires'], $absolute);
         if ($expires <= $now || ($method === 'GET' && $action === 'message-updates')) {
             return $expires;
         }
-        return max($expires, $now + self::SESSION_IDLE_SECONDS);
+        return min($absolute, max($expires, $now + self::SESSION_IDLE_SECONDS));
     }
 
-    private function requestSession(array $grant, int $now, int $expires, ?string $previousRefreshToken = null): array
+    private function requestSession(array $grant, int $now, int $expires, int $absoluteExpiry, ?string $previousRefreshToken = null): array
     {
         $body = $this->http->request('vAMSYS Pilot OAuth', self::BASE_URL . '/oauth/token', form: [
             'client_id' => $this->config->get('VAMSYS_PILOT_CLIENT_ID'),
@@ -114,6 +116,7 @@ final class OpsAccess
             'refresh_token' => $refreshToken,
             'token_expires' => $now + $ttl,
             'expires' => $expires,
+            'absolute_expiry' => $absoluteExpiry,
         ];
     }
 

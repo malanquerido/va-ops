@@ -3002,10 +3002,10 @@ INI;
     expect($params['state'] === 'state-param' && $params['code_challenge_method'] === 'S256', 'Use state and PKCE.');
     $session = $access->exchange('fixture-code', str_repeat('a', 64));
     $nearExpiry = $session['expires'] - 300;
-    expect(OpsAccess::sessionExpiryAfterRequest($session['expires'], 'GET', 'message-updates', $nearExpiry) === $session['expires']
-        && OpsAccess::sessionExpiryAfterRequest($session['expires'], 'GET', 'flight-info', $nearExpiry) === $nearExpiry + 43200
-        && OpsAccess::sessionExpiryAfterRequest($session['expires'], 'GET', 'flight-info', $nearExpiry - 43200) === $session['expires']
-        && OpsAccess::sessionExpiryAfterRequest($session['expires'], 'POST', 'send', $session['expires']) === $session['expires'],
+    expect(OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'message-updates', $nearExpiry) === $session['expires']
+        && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry) === $nearExpiry + 43200
+        && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry - 43200) === $session['expires']
+        && OpsAccess::sessionExpiryAfterRequest($session, 'POST', 'send', $session['expires']) === $session['expires'],
         'Active requests extend the session without shortening the initial deadline or renewing idle or expired sessions.');
     expect($session['expires'] - $session['token_expires'] === OpsAccess::SESSION_LIFETIME - 3600,
         'Use the provider access-token lifetime independently of the 24-hour Ops deadline.');
@@ -3132,6 +3132,13 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
     expect($access->maintainSession($session, $session['token_expires'] - 61) === $session && count($http->calls) === 1,
         'Use the current access token while it is fresh.');
     $first = $access->maintainSession($session, $session['token_expires'] - 30);
+    $limit = $session['expires'] + 6 * 86400;
+    $active = array_replace($first, ['expires' => $limit - 1]);
+    expect($first['absolute_expiry'] === $limit
+        && OpsAccess::sessionExpiryAfterRequest($active, 'POST', 'send', $limit - 60) === $limit
+        && $access->maintainSession(array_replace($active, ['expires' => $limit + 60]), $limit) === null
+        && $access->maintainSession(['expires' => $limit], $limit - 60) === null
+        && count($http->calls) === 2, 'Require sign-in after seven days or when the original deadline is unknown.');
     expect($first['token'] === 'access-two' && $first['refresh_token'] === 'refresh-two' && $first['expires'] === $session['expires'],
         'Rotate the refresh token and retain the original session deadline.');
     expect($http->calls[1]['form'] === ['client_id' => 'pilot-client', 'grant_type' => 'refresh_token', 'refresh_token' => 'refresh-one'],
