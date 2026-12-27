@@ -94,16 +94,8 @@ final class FlightMatching
                     $source = $prior;
                 }
             }
-            if (!in_array($source, ['vatsim', 'ivao'], true)) {
-                if (in_array(false, array_intersect_key($sources, ['vatsim' => true, 'ivao' => true]), true)) {
-                    continue;
-                }
-                $available = array_keys($index);
-            } else {
-                $available = [$source];
-            }
             $hits = [];
-            foreach ($available as $source) {
+            foreach (MatchRules::networks($source, $sources) as $source) {
                 $old = self::prior($previous[$source][$id] ?? [], $b, $now);
                 $known = !empty($old['confirmed']);
                 $call = $b['callsign'];
@@ -222,7 +214,7 @@ final class FlightMatching
                 }
                 $m = ['key' => $key, 'session' => $t['session'], 'mode' => $mode, 'via' => $via, 'type' => $t['aircraft'], 'fixes' => $fixes,
                     'drift' => $ready ? MatchState::drift($old, $b, $t, $now) : [],
-                    'first' => $repeat ? $old['first'] : $now, 'first_stamp' => $repeat ? $old['first_stamp'] : $t['stamp'],
+                    'first' => $repeat ? $old['first'] : $now,
                     'confirmed' => $ready || !empty($matches[$source][$id]['confirmed']), 'ready' => $ready,
                     'provisional' => $mode === 'provisional', 'pilot_id' => $t['pilot_id'] ?? null,
                     'last_seen' => $ready ? min($now, $t['stamp']) : ($old['last_seen'] ?? null),
@@ -266,27 +258,23 @@ final class FlightMatching
                 || $booking['departure'] === null || $booking['arrival'] === null) {
                 continue;
             }
-            $atc = match ($booking['network']) {
-                'VATSIM' => ['vatsim'],
-                'IVAO' => ['ivao'],
-                default => ['vatsim', 'ivao'],
-            };
+            $atc = MatchRules::networks($booking['network'], $sources);
             $candidates = [];
-            foreach ([...$atc, 'sayintentions'] as $source) {
+            foreach (['vatsim', 'ivao', 'sayintentions'] as $source) {
                 $networkKey = $source === 'ivao' ? $callsign . ':ivao' : $callsign;
                 $track = $tracks[$source][$networkKey] ?? null;
-                if ($source !== 'sayintentions' && !in_array($booking['network'], ['VATSIM', 'IVAO'], true)
-                    && in_array(false, array_intersect_key($sources, ['vatsim' => true, 'ivao' => true]), true)) {
-                    continue;
-                }
                 if (self::canPreviewScheduled($booking, $track, $now, $source)
                     && (!isset($previousLegs[$source][$callsign]) || !empty($track['at_origin']))) {
                     $candidates[$source] = $networkKey;
                 }
             }
             if (isset($candidates['vatsim'], $candidates['ivao'])) {
-                unset($candidates['vatsim'], $candidates['ivao']);
+                unset($candidates['sayintentions']);
+                if (count($atc) !== 1) {
+                    continue;
+                }
             }
+            $candidates = array_intersect_key($candidates, array_flip([...$atc, 'sayintentions']));
             if ($candidates !== []) {
                 $links[$key] = $candidates;
             }

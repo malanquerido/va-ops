@@ -512,6 +512,11 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
             && isset(FlightMatching::correlate($unselected, [$source => [$key => $fix]], [], $now)[$source][21]),
             'An explicit network wins. Without one, require all enabled feeds and exactly one candidate.');
     }
+    $scheduled = ['phase' => 'Scheduled'] + $b;
+    $ground = ['on_ground' => true] + $t;
+    $feeds = ['vatsim' => ['EXV21' => $ground], 'ivao' => ['EXV21:ivao' => $ground], 'sayintentions' => ['EXV21' => $ground]];
+    expect(FlightMatching::scheduledLinks([21 => ['vamsys' => $scheduled]], $feeds, [], [], $now)
+        === [21 => ['vatsim' => 'EXV21']], 'The booking selects VATSIM but SI cannot choose between both networks.');
     $bothNetworks = FlightMatching::correlate([21 => $b], ['ivao' => ['EXV21:ivao' => $t], 'vatsim' => ['EXV21' => $t]], [], $now);
     expect(array_keys($bothNetworks) === ['vatsim'], 'Only the booked network can establish the first link.');
     $ambiguous = FlightMatching::correlate([21 => $b], ['vatsim' => ['EXV21' => $t, 'EXV22' => $t]], [], $now);
@@ -2396,6 +2401,12 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     expect(array_column($connections, 'status', 'label') === ['vAMSYS' => 'Online', 'VATSIM' => 'Unknown', 'Hoppie' => 'Offline'],
         'Distinguish stale data and confirmed offline status, and omit unconfigured integrations.');
     $atcSources = ['vatsim' => true, 'ivao' => true, 'vamsys' => true];
+    $warning = flightNetworks(['sayintentions' => ['position_warning' => true]], ['sayintentions' => true], null)['sayintentions'];
+    expect(!empty($warning['provisional']) && str_contains($warning['tooltip'], 'remains confirmed'),
+        'Explain that a position warning does not split a confirmed flight.');
+    $preview = flightNetworks(['vatsim' => ['provisional' => true, 'has_flight_plan' => false]], $atcSources, null)['vatsim'];
+    expect(!empty($preview['noPlan']) && str_contains($preview['tooltip'], 'waiting for flight plan'),
+        'Distinguish a possible planless match from confirmed connectivity.');
     foreach (['vatsim' => 'VATSIM', 'ivao' => 'IVAO'] as $source => $name) {
         $track = ['callsign' => 'EXV521', 'has_flight_plan' => false, 'cid' => 123456];
         $row = ['vamsys' => ['callsign' => 'EXV521', 'network' => $name], $source => $track];

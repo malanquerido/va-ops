@@ -2,61 +2,37 @@
 
 A booking ID identifies a leg. A network session identifies a connection. A Hoppie callsign identifies a recipient on one network. A display link alone grants no permission to send.
 
-## Initial association
+## First contact
 
-1. Keep VATSIM and IVAO separate. Prefer the booking's selected network.
-2. Lead with the confirmed ATC callsign. Use the booked alias only when it alone is reachable and unclaimed.
-3. Pair two live parked bookings after two observations within 11.2 m with identical route, type and nonempty registration. Keep scheduled bookings separate.
-4. At the stand, allow a different callsign or a different type, never both.
-5. Require the same origin and destination before departure. Once airborne, follow confirmed ATC changes. Treat ZZZZ as unknown.
-6. A stationary planless ATC namesake within 11.2 m is provisional.
-7. A valid plan may finish that association during taxi.
-8. The same applies in flight with continuity of pilot and session.
+OPS keeps VATSIM and IVAO separate. The network selected in vAMSYS determines which one can match. Without a selection, all enabled ATC feeds must be current and only one flight may qualify. SI stays separate if it could belong to either flight.
 
-## Continuity
+A yellow question mark identifies a possible match while OPS waits for more data. The list can show one card, but histories remain separate. A conflicting update cancels the preview. A scheduled booking can preview ground traffic before Pegasus starts, including SI with a matching callsign, origin and type but no destination.
 
-9. A known pilot can reconnect to the same leg without another position check.
-10. Follow that pilot across callsign changes. Protect the old alias against reuse.
-11. A different pilot ID requires a confirmed shared crew, same callsign, route and type within 10 NM.
-12. Recheck a changed SI flight ID using the ground or airborne rules below.
-13. A planless reconnect remains provisional.
-14. Expire confirmation after 24 hours without contact or at the end of the leg.
-15. Switching ATC networks requires 120 seconds of verified absence and two observations of the matching flight within 10 NM. An outage proves nothing.
-16. Start each new booking afresh. After landing wait for renewed inbound contact.
-17. Apply SI checks to standalone ATC flights too.
-18. Leave ambiguous candidates separate. While a unique pair waits for another position update, show one card with a yellow question mark. This display does not link histories or authorize TELEX.
-19. During pushback and taxi, match vAMSYS to the selected VATSIM or IVAO session while both are on the ground before take-off. Require identical callsign, origin, destination and aircraft type. Confirm after two consecutive unambiguous fixes within 100 m during reported pushback or 250 m during taxi at least 60 seconds apart. A taxi stop or return to the stand follows the same rule. A conflicting or ambiguous fix resets the check.
-20. Show both pilots without guessing CM1 or CM2.
+| Phase | Maximum lateral distance | Confirmation |
+|---|---|---|
+| Stand | 11.2 m, or 25 m for SI | One exact stationary match |
+| Reported pushback | 100 m | Two updates over at least 60 seconds |
+| Taxi before take-off, including stops | 250 m | Two updates over at least 60 seconds |
+| Both airborne | 10 NM | Three updates over at least 120 seconds |
 
-## First contact in flight
+- At the stand, either callsign or type may differ after two observations over at least 60 seconds. A planless ATC connection with the same callsign within 11.2 m is provisional. Filing a plan starts a fresh check.
+- SI airspeed can reflect wind. With nonzero airspeed OPS checks for positions within 3 m of the first fix over at least 60 seconds. A gap over 180 seconds restarts the check. Movement beyond 3 m counts even at zero airspeed.
+- Once either aircraft moves, both need the same callsign, origin and compatible type. OPS accepts A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. SI registration is optional. Ground destinations must agree when reported. SI may omit its destination.
+- In flight, altitude and destination may differ. A third source can match either confirmed source, but must stay within range of the same one throughout confirmation.
 
-Require three distinct observations over at least two minutes within 10 NM for both ATC and SI. Both sources must show the aircraft airborne. For ATC, require the selected network, identical callsign, origin, destination and type, and at most 1,000 ft vertical separation. A competing ATC callsign on the other network prevents confirmation. Confirmed reconnects and diversions retain their own rules.
+## Continuity and diversions
 
-## SI and destination changes
+A known ATC pilot can reconnect or change callsign on the same leg. A changed SI session requires a fresh check. Switching ATC networks requires 120 seconds of verified absence and two observations of the matching flight within 10 NM. Confirmation expires at the end of the leg or after 24 hours without contact.
 
-A unique scheduled booking may preview a fresh SI session with matching callsign, origin and type before SI reports its destination. Evidence of flight prevents this preview. Keep the booked destination and Scheduled phase until SI supplies a plan. Recheck on each refresh and separate conflicting plans. The preview does not authorize dispatch.
+Three airborne readings more than 10 NM apart over at least two minutes trigger a yellow position warning. The flight stays linked and delivery rules remain unchanged. A fresh fix within range clears the warning.
 
-SI reports airspeed, which can reflect wind at the stand. With nonzero airspeed, OPS looks for fixes within 3 m of the first ground position over at least 60 seconds in the same SI session. A gap over 180 seconds restarts this check. Movement beyond 3 m counts as leaving the stand even at zero airspeed.
+A concrete ATC destination takes priority. OPS displays changes immediately and waits for a second fresh report before updating arrival advice and connections. During an ATC outage OPS retains the last confirmed destination. With no ATC connection or a destination of `ZZZZ`, two fresh SI reports can confirm a diversion. Returning to the original destination restores schedule comparisons.
 
-For live flights, require a unique callsign or confirmed alias, matching origin and compatible type. Ignore SI registration. A missing destination is acceptable. A conflicting plan breaks the link. A confirmed session stays linked if its destination or position goes missing.
+## Shared cockpit and turnaround
 
-21. A parked SI aircraft at zero airspeed can match immediately within 25 m on first contact. On the ground after movement or a change of SI session, require two fresh observations at least 60 seconds apart. Allow 25 m if either feed still shows the aircraft at the stand, 100 m during reported pushback, 250 m during taxi and 10 NM if both show it airborne. Standalone VATSIM and IVAO tracks use the taxi limit when the feed cannot distinguish pushback from taxi. A taxi stop does not reset movement. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
-22. Accept an uncontested booked or confirmed ATC alias.
-23. Accept the original or confirmed diversion destination.
-24. Keep the last confirmed diversion during ZZZZ and suspend destination messages.
-25. Returning to the original restores schedule comparisons.
-26. Change arrival advice and stand context on confirmation. No separate diversion message.
-27. Show the first change immediately. Require a second fresh observation before dispatch.
-28. Compare against the last arrival sent, including returns to the original.
+Scheduled bookings stay separate. Two parked live bookings with identical route, type and nonempty registration can link after two observations within 11.2 m. OPS shows both pilots without assigning crew roles. A handover to another pilot ID requires a confirmed shared crew, the same callsign, route and type within 10 NM.
 
-## Delivery and turnaround
-
-29. When only a conflicting old alias is online for two minutes, suppress normal delivery and allow one neutral SYSINFO subject to contact and settings.
-30. Prefer ATC when both aliases are online.
-31. Keep Arrived while the same network session and plan remain.
-32. Show a new Preflight separately until the plan changes.
-33. Release the old leg on a new plan, including without a new booking.
-34. Before first movement, one unambiguous exact parked match suffices at 0 kt within 11.2 lateral metres. Require two observations for an alias or type discrepancy.
+After landing, the same session and flight plan remain Arrived. A new Preflight stays separate until the plan changes. A new plan releases the old leg even without a new booking. Automatic messages require renewed contact after landing.
 
 ## Using a confirmed match
 

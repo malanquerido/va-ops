@@ -140,8 +140,16 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
         if ($key === $atcNetwork && $status === 'Online' && $noPlan) {
             $networks[$key]['noPlan'] = true;
             $networks[$key]['tooltip'] ??= $label . ': Online' . $planHint;
+            if (!empty($flight[$key]['provisional'])) {
+                $networks[$key]['tooltip'] .= ' – Possible match – waiting for flight plan.';
+                continue;
+            }
         }
-        if ($status === 'Online' && !empty($flight[$key]['provisional'])) {
+        if ($status === 'Online' && !empty($flight[$key]['position_warning'])) {
+            $networks[$key]['provisional'] = true;
+            $networks[$key]['tooltip'] = ($networks[$key]['tooltip'] ?? $label . ': Online')
+                . ' – Positions differ by more than 10 NM. Flight match remains confirmed.';
+        } elseif ($status === 'Online' && !empty($flight[$key]['provisional'])) {
             $reason = $key === 'sayintentions' && !isset($flight[$key]['arrival'])
                 ? 'SI has not reported a destination. Showing the booked destination.'
                 : 'Waiting for flight confirmation.';

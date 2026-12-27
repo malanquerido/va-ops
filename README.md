@@ -66,16 +66,18 @@ For a host managed through a crontab, use the appropriate PHP binary and script 
 
 The worker filters live feeds by `CALLSIGN_PREFIXES`. VATSIM and IVAO stay separate. These limits apply to new live matches.
 
-| Phase | vAMSYS and selected ATC network | SayIntentions and a live flight |
+| Phase | vAMSYS and ATC | SayIntentions and a live flight |
 |---|---|---|
 | At the stand before movement | 11.2 m | 25 m |
 | Reported pushback | 100 m | 100 m |
 | Taxi before take-off, including stops | 250 m | 250 m |
-| Airborne | 10 NM and 1,000 ft vertically | 10 NM |
+| Airborne | 10 NM | 10 NM |
 
-A unique exact match at the stand can link immediately at zero speed. When SayIntentions reports airspeed at the gate, OPS checks for a stable position over at least 60 seconds. Wind alone does not count as movement. An ATC callsign or type discrepancy needs two observations. While OPS checks a unique candidate, the list shows one flight with a yellow question mark. This preview grants no messaging rights and disappears if the observations conflict. During pushback and taxi, OPS requires two compatible observations at least 60 seconds apart. A new airborne match requires three distinct observations over at least two minutes. For VATSIM and IVAO, callsign, origin, destination and aircraft type must all agree. SayIntentions can match without a destination. See [flight matching](docs/flight-matching.md) for shared cockpits, reconnects and turnarounds.
+An exact, unique match at the stand can link immediately. OPS checks for stable positions when wind affects SI airspeed. Pushback and taxi require two observations over at least one minute. Airborne matches require three over at least two minutes, with the same callsign, origin and compatible aircraft type. OPS uses lateral distance because altitude and destination can change during flight.
 
-OPS shows an airborne ATC destination change immediately. Arrival advice and connections wait for a second fresh observation. When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notice**.
+A yellow question mark can indicate a pending match, missing flight plan or position warning. Hover or tap for details. A preview alone cannot authorize TELEX. See [flight matching](docs/flight-matching.md) for network selection, diversions and reconnects.
+
+When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notice**.
 
 ## OPS web app
 

@@ -12,6 +12,21 @@ final class MatchRules
     public const AIR = 10 * 1852;
     private const VARIANTS = ['A19N' => 'A319', 'A20N' => 'A320', 'A21N' => 'A321', 'B38M' => 'B738', 'B39M' => 'B739'];
 
+    public static function networks(string $network, array $sources): array
+    {
+        $atc = ['vatsim', 'ivao'];
+        $selected = strtolower($network);
+        if (in_array($selected, $atc, true)) {
+            return [$selected];
+        }
+        foreach ($atc as $source) {
+            if (($sources[$source] ?? true) === false) {
+                return [];
+            }
+        }
+        return $atc;
+    }
+
     public static function compatible(array $a, array $b): bool
     {
         $x = strtoupper(trim((string) ($a['aircraft'] ?? '')));

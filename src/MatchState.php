@@ -23,7 +23,7 @@ final class MatchState
         $state['ready'] = match ($mode) {
             'provisional' => false,
             'check', 'taxi' => $state['hits'] >= 2 && $elapsed >= 60 && $stamp - $state['first_stamp'] >= 60,
-            'airborne' => $state['hits'] >= 3 && $elapsed >= 120,
+            'airborne' => $state['hits'] >= 3 && $elapsed >= 120 && $stamp - $state['first_stamp'] >= 120,
             default => true,
         };
         return $state;
