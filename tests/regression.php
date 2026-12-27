@@ -479,7 +479,32 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         ['departure' => 'EDDM'], ['arrival' => 'EDDM']] as $conflict) {
         expect(!$run($b, $conflict), 'Refuse ground conflicts and lateral separation over 11.2 metres.');
     }
-    expect(!$run($air, ['parked' => false]), 'Never start an ATC association airborne.');
+    expect(!$run($air, ['parked' => false]), 'First airborne contact requires airborne evidence on both feeds.');
+    foreach (['vatsim' => 'EXV21', 'ivao' => 'EXV21:ivao'] as $source => $key) {
+        $leg = ['network' => strtoupper($source), 'altitude' => 34000] + $air;
+        $fix = ['position' => [53 + 18520 / 111195, 10], 'altitude' => 35000,
+            'sample' => ['airborne' => true], 'parked' => false] + $t;
+        $observeAir = static fn (int $offset, array $old = [], array $changes = []) =>
+            FlightMatching::correlate([21 => $leg], [$source => [$key => $changes + ['stamp' => $now + $offset] + $fix]],
+                $old, $now + $offset);
+        $one = $observeAir(0);
+        $two = $observeAir(60, $one);
+        expect(!$one[$source][21]['ready'] && !$two[$source][21]['ready']
+            && !$observeAir(120, $one)[$source][21]['ready']
+            && !$observeAir(119, $two)[$source][21]['ready']
+            && !$observeAir(120, $two, ['stamp' => $now + 60])[$source][21]['ready']
+            && $observeAir(120, $two)[$source][21]['ready'],
+            "$source: require three distinct airborne fixes over two minutes at the inclusive limits.");
+        foreach (['altitude' => 35001, 'position' => [53.17, 10], 'aircraft' => 'A20N',
+            'arrival' => 'ZZZZ', 'departure' => 'EDDM', 'sample' => ['airborne' => true, 'landing_at' => $now]] as $field => $value) {
+            expect(!$observeAir(120, $two, [$field => $value]), "$source: reject airborne conflict in $field.");
+        }
+        expect(!$observeAir(120, $two, ['pilot_id' => '22'])[$source][21]['ready']
+            && !$observeAir(120, $two, ['session' => 'other'])[$source][21]['ready'],
+            "$source: restart the airborne check if the pilot or session changes.");
+        expect(!FlightMatching::correlate([21 => $leg], ['vatsim' => ['EXV21' => $fix], 'ivao' => ['EXV21:ivao' => $fix]], [], $now),
+            'Reject competing ATC tracks on initial airborne contact.');
+    }
     $bothNetworks = FlightMatching::correlate([21 => $b], ['ivao' => ['EXV21:ivao' => $t], 'vatsim' => ['EXV21' => $t]], [], $now);
     expect(array_keys($bothNetworks) === ['vatsim'], 'Only the booked network can establish the first link.');
     $ambiguous = FlightMatching::correlate([21 => $b], ['vatsim' => ['EXV21' => $t, 'EXV22' => $t]], [], $now);
@@ -567,26 +592,28 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     foreach (['A21N' => 'A321', 'A20N' => 'A320', 'A19N' => 'A319', 'B38M' => 'B738', 'B39M' => 'B739'] as $type => $variant) {
         $leg = ['aircraft' => $type] + $air;
         $pair = static fn (int $delta, array $old = [], array $changes = []) => FlightMatching::trackers([21 => $leg],
-            ['sayintentions' => ['EXV21' => $changes + ['stamp' => $now + $delta, 'aircraft' => $variant, 'parked' => false] + $t]],
+            ['sayintentions' => ['EXV21' => $changes + ['stamp' => $now + $delta, 'aircraft' => $variant, 'parked' => false,
+                'sample' => ['airborne' => true]] + $t]],
             [], $old, $now + $delta);
         $seen = $pair(0);
-        expect(!$seen[21]['ready'] && !$pair(59, $seen)[21]['ready'] && $pair(60, $seen)[21]['ready']
-            && !$pair(60, $seen, ['position' => [54, 10]]) && $pair(60, $seen, ['registration' => 'D-OTHER'])[21]['ready']
+        $second = $pair(60, $seen);
+        expect(!$seen[21]['ready'] && !$second[21]['ready'] && $pair(120, $second)[21]['ready']
+            && !$pair(60, $seen, ['position' => [54, 10]]) && $pair(120, $second, ['registration' => 'D-OTHER'])[21]['ready']
             && !$pair(60, $seen, ['arrival' => 'EDDM']) && !$pair(60, $seen, ['aircraft' => 'A333']),
-            "$type and $variant can join on SI only with two compatible observations.");
+            "$type and $variant can join on SI in flight with three compatible observations.");
         expect(FlightMatching::canPreviewScheduled(['aircraft' => $variant] + $b,
             ['aircraft' => $type, 'on_ground' => true, 'registration' => 'D-OTHER'] + $t, $now, 'sayintentions')
             && (new Flight(['vamsys' => $leg, 'sayintentions' => ['aircraft' => $variant]]))->designator() === $type,
             'Allow the reverse pair on SI previews and preserve the booked type.');
     }
     $tracker = static fn ($old, $delta, $fields = []) => FlightMatching::trackers([21 => $air],
-        ['sayintentions' => ['EXV21' => ['stamp' => $now + $delta, 'parked' => false] + $fields + $t]], [], $old, $now + $delta);
+        ['sayintentions' => ['EXV21' => ['stamp' => $now + $delta, 'parked' => false] + $fields + ['sample' => ['airborne' => true]] + $t]], [], $old, $now + $delta);
     $start = $tracker([], 0);
-    $joined = $tracker($start, 60);
+    $joined = $tracker($tracker($start, 60), 120);
     expect(!$start[21]['ready'] && !$tracker($start, 59)[21]['ready'] && $joined[21]['ready']
         && !$tracker($joined, 120, ['session' => 'new'])[21]['ready']
         && $tracker($joined, 120, ['registration' => 'D-OTHER'])[21]['ready']
-        && !$tracker($start, 60, ['position' => [54, 10]]), 'SI needs compatible observations at least a minute apart.');
+        && !$tracker($start, 60, ['position' => [54, 10]]), 'Require three compatible SI observations in flight.');
     $atc = ['vatsim' => ['EXV21' => $t], 'sayintentions' => ['EXV21' => $t]];
     expect(array_column(FlightMatching::trackers([], $atc, [], [], $now), 'ready') === [true]
         && !FlightMatching::trackers([], ['ivao' => ['EXV21:ivao' => $t]] + $atc, [], [], $now),
@@ -594,12 +621,13 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     $partial = ['arrival' => null, 'sample' => ['airborne' => true], 'registration' => null];
     $seen = $tracker([], 0, $partial);
     expect(empty($seen[21]['ready']) && !$tracker($seen, 59, $partial)[21]['ready']
-        && $tracker($seen, 60, $partial)[21]['ready'], 'Require two close observations for a moving planless tracker.');
+        && !$tracker($seen, 120, $partial)[21]['ready'], 'Two fixes cannot confirm an airborne planless tracker.');
     foreach (['departure' => 'EDDM', 'aircraft' => 'A333', 'position' => [53.17, 10],
         'session' => '', 'sample' => ['airborne' => false]] as $field => $value) {
         expect(!$tracker($seen, 60, [$field => $value] + $partial), "Reject conflicting or insufficient SI evidence: $field.");
     }
-    $confirmed = $tracker($seen, 60, $partial);
+    $confirmed = $tracker($tracker($seen, 60, $partial), 120, $partial);
+    expect($confirmed[21]['ready'], 'Three fixes can confirm an airborne planless tracker.');
     expect(!$tracker($confirmed, 120, ['session' => 'different'] + $partial)[21]['ready']
         && $tracker($confirmed, 120, ['registration' => 'D-OTHER'] + $partial)[21]['ready']
         && !$tracker($confirmed, 120, ['departure' => 'EDDM'] + $partial),
@@ -607,8 +635,9 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     foreach ([null, 'EDDF'] as $arrival) {
         $inFlight = ['arrival' => $arrival, 'sample' => ['airborne' => true]];
         $nearby = $tracker([], 0, ['position' => [53.16, 10]] + $inFlight);
-        expect(!$nearby[21]['ready'] && $tracker($nearby, 60, ['position' => [53.16, 10]] + $inFlight)[21]['ready']
-            && !$tracker($nearby, 60, ['position' => [53.17, 10]] + $inFlight), 'Require both airborne fixes within 10 NM.');
+        $second = $tracker($nearby, 60, ['position' => [53.16, 10]] + $inFlight);
+        expect(!$second[21]['ready'] && $tracker($second, 120, ['position' => [53.16, 10]] + $inFlight)[21]['ready']
+            && !$tracker($nearby, 60, ['position' => [53.17, 10]] + $inFlight), 'Require all three airborne fixes within 10 NM.');
         foreach (['Pushing Back' => 100, 'Pushback' => 100, 'Taxiing to runway' => 250] as $phase => $limit) {
             $taxi = static fn (int $offset, array $old, int $metres) => FlightMatching::trackers(
                 [21 => ['phase' => $phase, 'parked' => false, 'airborne' => false] + $b],

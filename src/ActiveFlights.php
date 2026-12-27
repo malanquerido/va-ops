@@ -522,7 +522,7 @@ final class ActiveFlights
             foreach ($matches as $source => $entries) {
                 $m = $entries[$id] ?? null;
                 if (isset($m['key']) && !$m['ready'] && empty($m['confirmed']) && empty($m['interrupted'])
-                    && ($source === 'sayintentions' || in_array($m['mode'] ?? '', ['taxi', 'check'], true))) {
+                    && ($source === 'sayintentions' || in_array($m['mode'] ?? '', ['taxi', 'check', 'airborne'], true))) {
                     $previews[$key]['vamsys'][$source] = self::callsign($m['key']);
                 }
             }

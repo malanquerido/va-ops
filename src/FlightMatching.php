@@ -130,6 +130,14 @@ final class FlightMatching
                         continue;
                     }
                     $mode = $planless ? 'provisional' : 'resume';
+                } elseif (!empty($b['airborne']) && empty($old['provisional'])) {
+                    // A first airborne link has no prior pilot identity to support exceptions.
+                    if (!$sameCall || !$sameType || isset($previousLegs[$source][$live])
+                        || isset($index[$source === 'ivao' ? 'vatsim' : 'ivao']['call'][$live])
+                        || !self::airbornePair($b, $t)) {
+                        continue;
+                    }
+                    $mode = 'airborne';
                 } else {
                     if (isset($previousLegs[$source][$live]) && empty($t['at_origin'])) {
                         continue;
@@ -195,11 +203,13 @@ final class FlightMatching
                     && empty($old['interrupted']) && ($old['mode'] ?? '') === $mode
                     && ($old['pilot_id'] ?? null) === ($t['pilot_id'] ?? null)
                     && ($old['type'] ?? null) === $t['aircraft'];
-                if ($mode === 'taxi' && ($old['destination'] ?? null) !== $b['arrival']) {
+                if (in_array($mode, ['taxi', 'airborne'], true) && ($old['destination'] ?? null) !== $b['arrival']) {
                     $repeat = false;
                     $old = [];
                 }
+                $air = $mode === 'airborne' ? self::airCheck($repeat ? $old : [], $t['stamp'], $now) : null;
                 $ready = match ($mode) {
+                    'airborne' => $air['ready'],
                     'provisional' => false,
                     'check' => $repeat && $now - $old['first'] >= 30 && $t['stamp'] > $old['first_stamp'],
                     'taxi' => $repeat && $now - $old['first'] >= 60 && $t['stamp'] - $old['first_stamp'] >= 60,
@@ -208,7 +218,7 @@ final class FlightMatching
                 if ($mode === 'switch') {
                     unset($matches[$source === 'ivao' ? 'vatsim' : 'ivao'][$id]);
                 }
-                $m = ['key' => $key, 'session' => $t['session'], 'mode' => $mode, 'type' => $t['aircraft'],
+                $m = ['key' => $key, 'session' => $t['session'], 'mode' => $mode, 'type' => $t['aircraft'], 'air_check' => $air,
                     'first' => $repeat ? $old['first'] : $now, 'first_stamp' => $repeat ? $old['first_stamp'] : $t['stamp'],
                     'confirmed' => $ready || !empty($matches[$source][$id]['confirmed']), 'ready' => $ready,
                     'provisional' => $mode === 'provisional', 'pilot_id' => $t['pilot_id'] ?? null,
@@ -222,7 +232,7 @@ final class FlightMatching
 
     private static function prior(array $old, array $booking, int $now): array
     {
-        $age = $now - ($old['last_seen'] ?? $old['first'] ?? 0);
+        $age = $now - ($old['last_seen'] ?? $old['air_check']['stamp'] ?? $old['first'] ?? 0);
         $ttl = !empty($old['confirmed']) ? self::RECONNECT_SECONDS : self::MAX_TRACK_AGE;
         return $age <= $ttl && ($old['departure'] ?? null) === $booking['departure'] ? $old : [];
     }
@@ -357,6 +367,31 @@ final class FlightMatching
         return $a !== '' && ($variants[$a] ?? $a) === ($variants[$b] ?? $b);
     }
 
+    private static function airbornePair(array $leg, array $track): bool
+    {
+        return empty($leg['landed']) && !empty($track['sample']['airborne']) && empty($track['on_ground'])
+            && empty($track['sample']['ground_at_destination']) && !isset($track['sample']['landing_at'])
+            && !in_array('ZZZZ', [$leg['departure'], $leg['arrival'], $leg['aircraft']], true)
+            && self::route($leg) !== null && self::route($leg) === self::route($track)
+            && is_numeric($leg['altitude'] ?? null) && is_numeric($track['altitude'] ?? null)
+            && abs($leg['altitude'] - $track['altitude']) <= 1000
+            && FlightPhase::withinMetres($leg['position'], $track['position'], self::RELINK_METRES);
+    }
+
+    /** Count distinct feed updates, even if the worker polls faster than the feed. */
+    private static function airCheck(array $old, int $stamp, int $now): array
+    {
+        $check = $old['air_check'] ?? null;
+        if (!$check || $stamp < $check['stamp'] || $stamp - $check['stamp'] > self::MAX_TRACK_AGE) {
+            return ['first' => $now, 'stamp' => $stamp, 'hits' => 1, 'ready' => false];
+        }
+        if ($stamp > $check['stamp']) {
+            $check['stamp'] = $stamp;
+            $check['ready'] = ++$check['hits'] >= 3 && $now - $check['first'] >= 120;
+        }
+        return $check;
+    }
+
     private static function departureGroundPair(array $leg, array $track): bool
     {
         return empty($leg['airborne']) && empty($leg['landed'])
@@ -443,12 +478,22 @@ final class FlightMatching
                     continue;
                 }
                 $first = $same && empty($old['interrupted']) ? $old['first'] : $now;
+                $air = null;
                 $ready = $resume || ($legParked && $siParked && !$old)
                     || (!$checkingStand && $now - $first >= 60 && $same && $t['stamp'] > $old['first_stamp']);
+                $airborne = $b['airborne'] ?? $b['sample']['airborne'] ?? false;
+                if (!$resume && ($airborne || !empty($t['sample']['airborne']))) {
+                    if (!$airborne || empty($t['sample']['airborne'])) {
+                        continue;
+                    }
+                    $repeat = $same && empty($old['interrupted']) && ($old['route'] ?? null) === self::route($b);
+                    $air = self::airCheck($repeat ? $old : [], $t['stamp'], $now);
+                    $ready = $air['ready'];
+                }
                 $options[$id][$key] = ['key' => $key, 'booked' => $b['callsign'], 'session' => $t['session'],
                     'first' => $first, 'first_stamp' => $first === $now ? $t['stamp'] : $old['first_stamp'],
                     'ready' => $ready, 'confirmed' => $ready, 'last_seen' => $now, 'departure' => $b['departure'],
-                    'standalone' => $b['standalone'] ?? null];
+                    'air_check' => $air, 'route' => self::route($b), 'standalone' => $b['standalone'] ?? null];
                 $claims[$key][] = $id;
             }
         }

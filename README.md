@@ -71,9 +71,9 @@ The worker filters live feeds by `CALLSIGN_PREFIXES`. VATSIM and IVAO stay separ
 | At the stand before movement | 11.2 m | 25 m |
 | Reported pushback | 100 m | 100 m |
 | Taxi before take-off, including stops | 250 m | 250 m |
-| Airborne | No new match | 10 NM |
+| Airborne | 10 NM and 1,000 ft vertically | 10 NM |
 
-A unique exact match at the stand can link immediately at zero speed. When SayIntentions reports airspeed at the gate, OPS checks for a stable position over at least 60 seconds. Wind alone does not count as movement. An ATC callsign or type discrepancy needs two observations. While OPS checks a unique candidate, the list shows one flight with a yellow question mark. This preview grants no messaging rights and disappears if the observations conflict. After movement begins, OPS requires two consecutive compatible observations at least 60 seconds apart. For VATSIM and IVAO, callsign, origin, destination and aircraft type must all agree. SayIntentions can match without a destination. See [flight matching](docs/flight-matching.md) for shared cockpits, reconnects and turnarounds.
+A unique exact match at the stand can link immediately at zero speed. When SayIntentions reports airspeed at the gate, OPS checks for a stable position over at least 60 seconds. Wind alone does not count as movement. An ATC callsign or type discrepancy needs two observations. While OPS checks a unique candidate, the list shows one flight with a yellow question mark. This preview grants no messaging rights and disappears if the observations conflict. During pushback and taxi, OPS requires two compatible observations at least 60 seconds apart. A new airborne match requires three distinct observations over at least two minutes. For VATSIM and IVAO, callsign, origin, destination and aircraft type must all agree. SayIntentions can match without a destination. See [flight matching](docs/flight-matching.md) for shared cockpits, reconnects and turnarounds.
 
 OPS shows an airborne ATC destination change immediately. Arrival advice and connections wait for a second fresh observation. When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notice**.
 

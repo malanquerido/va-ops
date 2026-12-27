@@ -7,7 +7,7 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 1. Keep VATSIM and IVAO separate. Prefer the booking's selected network.
 2. Lead with the confirmed ATC callsign. Use the booked alias only when it alone is reachable and unclaimed.
 3. Pair two live parked bookings after two observations within 11.2 m with identical route, type and nonempty registration. Keep scheduled bookings separate.
-4. Allow a different callsign or a different type, never both.
+4. At the stand, allow a different callsign or a different type, never both.
 5. Require the same origin and destination before departure. Once airborne, follow confirmed ATC changes. Treat ZZZZ as unknown.
 6. A stationary planless ATC namesake within 11.2 m is provisional.
 7. A valid plan may finish that association during taxi.
@@ -18,15 +18,19 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 9. A known pilot can reconnect to the same leg without another position check.
 10. Follow that pilot across callsign changes. Protect the old alias against reuse.
 11. A different pilot ID requires a confirmed shared crew, same callsign, route and type within 10 NM.
-12. Recheck a changed SI flight ID twice at least 60 seconds apart.
+12. Recheck a changed SI flight ID using the ground or airborne rules below.
 13. A planless reconnect remains provisional.
 14. Expire confirmation after 24 hours without contact or at the end of the leg.
 15. Switching ATC networks requires 120 seconds of verified absence and two observations of the matching flight within 10 NM. An outage proves nothing.
 16. Start each new booking afresh. After landing wait for renewed inbound contact.
 17. Apply SI checks to standalone ATC flights too.
 18. Leave ambiguous candidates separate. While a unique pair waits for another position update, show one card with a yellow question mark. This display does not link histories or authorize TELEX.
-19. After movement begins, match vAMSYS to the selected VATSIM or IVAO session only while both are on the ground before take-off. Require identical callsign, origin, destination and aircraft type. Confirm after two consecutive unambiguous fixes within 100 m during reported pushback or 250 m during taxi at least 60 seconds apart. A taxi stop or return to the stand follows the same rule. A conflicting or ambiguous fix resets the check.
+19. During pushback and taxi, match vAMSYS to the selected VATSIM or IVAO session while both are on the ground before take-off. Require identical callsign, origin, destination and aircraft type. Confirm after two consecutive unambiguous fixes within 100 m during reported pushback or 250 m during taxi at least 60 seconds apart. A taxi stop or return to the stand follows the same rule. A conflicting or ambiguous fix resets the check.
 20. Show both pilots without guessing CM1 or CM2.
+
+## First contact in flight
+
+Require three distinct observations over at least two minutes within 10 NM for both ATC and SI. Both sources must show the aircraft airborne. For ATC, require the selected network, identical callsign, origin, destination and type, and at most 1,000 ft vertical separation. A competing ATC callsign on the other network prevents confirmation. Confirmed reconnects and diversions retain their own rules.
 
 ## SI and destination changes
 
@@ -36,7 +40,7 @@ SI reports airspeed, which can reflect wind at the stand. With nonzero airspeed,
 
 For live flights, require a unique callsign or confirmed alias, matching origin and compatible type. Ignore SI registration. A missing destination is acceptable. A conflicting plan breaks the link. A confirmed session stays linked if its destination or position goes missing.
 
-21. A parked SI aircraft at zero airspeed can match immediately within 25 m on first contact. After movement or a change of SI session, require two fresh observations at least 60 seconds apart. Allow 25 m if either feed still shows the aircraft at the stand, 100 m during reported pushback, 250 m during taxi and 10 NM if both show it airborne. Standalone VATSIM and IVAO tracks use the taxi limit when the feed cannot distinguish pushback from taxi. A taxi stop does not reset movement. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
+21. A parked SI aircraft at zero airspeed can match immediately within 25 m on first contact. On the ground after movement or a change of SI session, require two fresh observations at least 60 seconds apart. Allow 25 m if either feed still shows the aircraft at the stand, 100 m during reported pushback, 250 m during taxi and 10 NM if both show it airborne. Standalone VATSIM and IVAO tracks use the taxi limit when the feed cannot distinguish pushback from taxi. A taxi stop does not reset movement. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
 22. Accept an uncontested booked or confirmed ATC alias.
 23. Accept the original or confirmed diversion destination.
 24. Keep the last confirmed diversion during ZZZZ and suspend destination messages.
