@@ -357,6 +357,8 @@ final class ActiveFlights
                         'pilot_id' => (is_int($pilotId) || is_string($pilotId)) && ctype_digit((string) $pilotId)
                             && (int) $pilotId > 0 ? (string) $pilotId : null,
                         'at_origin' => !empty($sample['ground_at_origin']),
+                        'departure_ground' => $source === 'vatsim' ? !empty($sample['ground_at_origin'])
+                            : $ground && (empty($sample['ground_at_destination']) || !empty($sample['ground_at_origin'])),
                         'on_ground' => $ground && is_numeric($pilot['groundspeed'] ?? null)
                             && $pilot['groundspeed'] >= 0 && $pilot['groundspeed'] < 45,
                         'parked' => $ground && is_numeric($pilot['groundspeed'] ?? null) && (float) $pilot['groundspeed'] === 0.0,

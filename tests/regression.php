@@ -473,8 +473,42 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     $ambiguous = FlightMatching::correlate([21 => $b], ['vatsim' => ['EXV21' => $t, 'EXV22' => $t]], [], $now);
     expect(!$ambiguous['vatsim'][21]['ready'], 'Never choose a candidate by nearest distance.');
     $taxi = ['parked' => false, 'on_ground' => true, 'groundspeed' => 6];
-    expect($run($taxi + $b, $taxi, $ambiguous, 60)['vatsim'][21]['ready']
-        && !$run($taxi + $b, $taxi, [], 60), 'Allow joint ground motion only after an ambiguous parked pair.');
+    $rolling = $taxi + $b;
+    $afterAmbiguity = $run($rolling, $taxi, $ambiguous, 60);
+    expect(!$afterAmbiguity['vatsim'][21]['ready'] && $run($rolling, $taxi, $afterAmbiguity, 120)['vatsim'][21]['ready'],
+        'An ambiguous parked observation cannot count as the first taxi fix.');
+    foreach (['vatsim' => 'EXV21', 'ivao' => 'EXV21:ivao'] as $source => $key) {
+        $observe = static function (int $offset, array $old = [], array $leg = [], array $track = []) use ($source, $key, $b, $t, $now, $taxi) {
+            $booking = $leg + ['network' => strtoupper($source), 'phase' => 'Taxiing to runway', 'parked' => false] + $b;
+            $fix = $track + ['stamp' => $now + $offset, 'position' => [53.000089, 10]] + $taxi + $t;
+            return FlightMatching::correlate([21 => $booking], [$source => [$key => $fix]], $old, $now + $offset);
+        };
+        $pending = $observe(0, [], ['phase' => 'Pushing Back']);
+        $stop = ['parked' => true, 'groundspeed' => 0, 'sample' => ['off_blocks' => true]];
+        expect(!$pending[$source][21]['ready'] && !$observe(59, $pending)[$source][21]['ready']
+            && !$observe(60, $pending, [], ['stamp' => $now])[$source][21]['ready']
+            && $observe(60, $pending)[$source][21]['ready']
+            && $observe(60, $pending, ['groundspeed' => 0], $stop)[$source][21]['ready'],
+            "$source: confirm two distinct close ground fixes after a minute, moving or stopped.");
+        $returned = ['parked' => true, 'phase' => 'Preflight', 'off_blocks_at' => $now - 120];
+        $held = $observe(0, [], $returned, $stop);
+        expect(!$held[$source][21]['ready'] && $observe(60, $held, $returned, $stop)[$source][21]['ready'],
+            "$source: returning to the stand cannot bypass the second fix.");
+        foreach ([['position' => [53.000091, 10]], ['arrival' => 'ZZZZ'], ['arrival' => 'EDDM'], ['departure' => 'EDDM'],
+            ['aircraft' => 'A20N'], ['on_ground' => false], ['sample' => ['airborne' => true]], ['sample' => ['landing_at' => $now]]] as $bad) {
+            $broken = $observe(60, $pending, [], $bad);
+            expect(!$broken && !$observe(120, $broken)[$source][21]['ready'], "$source: a conflict resets the taxi check.");
+        }
+        expect(!$observe(60, $pending, ['airborne' => true]) && !$observe(60, $pending, ['landed' => true])
+            && !$observe(60, $pending, ['callsign' => 'EXV22'])
+            && !$observe(60, $pending, [], ['session' => 'new'])[$source][21]['ready']
+            && !$observe(60, $pending, [], ['pilot_id' => '22'])[$source][21]['ready']
+            && !$observe(60, $pending, ['arrival' => 'EDDM'], ['arrival' => 'EDDM'])[$source][21]['ready'],
+            "$source: require the same pre-departure flight, pilot and session.");
+    }
+    $competing = FlightMatching::correlate([21 => $rolling, 22 => $rolling], ['vatsim' => ['EXV21' => $taxi + $t]], [], $now);
+    expect(array_column($competing['vatsim'], 'ready') === [false, false]
+        && !$run($rolling, $taxi, $competing, 60)['vatsim'][21]['ready'], 'Competing bookings restart the taxi check.');
     $type = $run($b, ['aircraft' => 'B738']);
     expect(!$type['vatsim'][21]['ready'] && $run($b, ['aircraft' => 'B738'], $type, 60)['vatsim'][21]['ready']
         && !$run($b, ['aircraft' => 'B738'], [], 0, 'EXV22'), 'Require two fixes for one discrepancy and reject two discrepancies.');
@@ -502,6 +536,9 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     expect(empty($switch($hold, 179, true)['ivao']) && empty($switch($switch($hold, 120, false), 180, true)['ivao'])
         && $switch($hold, 180, true)['ivao'][21]['ready'], 'Require 120 seconds of observed absence. An outage resets the clock.');
     $crew = [21 => $b, 22 => ['session' => '22', 'callsign' => 'EXV22', 'altitude' => 999] + $b];
+    $stoppedCrew = $crew;
+    $stoppedCrew[21]['off_blocks_at'] = $now - 60;
+    expect(!FlightMatching::crews($stoppedCrew, [], $now), 'Do not form a new shared cockpit at a taxi stop.');
     $initial = FlightMatching::crews($crew, [], $now);
     expect(count($crew) === 2, 'One observation cannot confirm a crew.');
     FlightMatching::crews($crew, $initial, $now + 60);
@@ -1113,7 +1150,8 @@ function exerciseScheduledMatching(Cache $cache): void
         $publish([], $now, ['departure' => 'EDDH', 'arrival' => 'EGLL']);
         expect(count(ActiveFlights::forFlightList($board->snapshot(now: $now, includeBookings: true))['flights']) === 2,
             "$source: a filed flight with a different destination stays separate.");
-        $publish([], $now + 5, $itinerary, false);
+        // The airborne namesake and subsequent parked pilot have different sessions.
+        $publish([], $now + 5, $itinerary, false, connection: 1);
         expect(count($board->snapshot(now: $now + 5, includeBookings: true)['flights']) === 2, "$source: an airborne track stays separate.");
         expect($publish([], $now + 10, $itinerary) === [], "$source: a scheduled preview does not produce a dispatch match.");
         $snap = $board->snapshot(now: $now + 10, includeBookings: true);
@@ -1238,6 +1276,23 @@ function exerciseScheduledMatching(Cache $cache): void
         $remaining = $board->snapshot(now: $now + 170, includeBookings: true)['flights'];
         expect(count($remaining) === 1 && isset($remaining[$callsign][$source]) && !isset($remaining[$callsign]['vamsys']),
             "$source: completing the booking leaves only the live network flight.");
+
+        if ($source !== 'sayintentions') {
+            $live['bookingId'] = $id + 10000;
+            $live['progress'] = ['currentPhase' => 'Taxiing to runway', 'groundSpeed' => 7] + $position;
+            $moving = ['groundspeed' => 7, 'groundSpeed' => 7] + $position;
+            $first = $publish([$live], $now + 180, $itinerary, true, $moving, 70);
+            $separate = $board->snapshot(now: $now + 180)['flights'];
+            expect(!$first[$source][$live['bookingId']]['ready'] && count($separate) === 2
+                && !empty($separate[$callsign]['vamsys']['no_live_telex']),
+                "$source: the first taxi fix must not enable TELEX or merge the cards.");
+            $live['progress']['groundSpeed'] = 0;
+            $second = $publish([$live], $now + 240, $itinerary, true, $position, 70);
+            $joined = $board->snapshot(now: $now + 240)['flights'];
+            expect($second[$source][$live['bookingId']]['ready'] && count($joined) === 1
+                && isset($joined[$callsign]['vamsys'], $joined[$callsign][$source]),
+                "$source: a second close fix at a stop confirms the taxiing flight.");
+        }
     }
 }
 

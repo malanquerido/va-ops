@@ -25,7 +25,7 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 16. Start each new booking afresh. After landing wait for renewed inbound contact.
 17. Apply SI checks to standalone ATC flights too.
 18. Leave ambiguous candidates separate.
-19. Allow a unique pair moving together after an ambiguous parked observation. A return to the stand allows another parked check.
+19. After movement begins, match vAMSYS to the selected VATSIM or IVAO session only while both are on the ground before take-off. Require identical callsign, origin, destination and aircraft type. Confirm after two consecutive unambiguous fixes within 10 lateral metres at least 60 seconds apart. A taxi stop or return to the stand follows the same rule. A conflicting or ambiguous fix resets the check.
 20. Show both pilots without guessing CM1 or CM2.
 
 ## SI and destination changes
@@ -50,7 +50,7 @@ For live flights, require a unique callsign or confirmed alias, matching origin 
 31. Keep Arrived while the same network session and plan remain.
 32. Show a new Preflight separately until the plan changes.
 33. Release the old leg on a new plan, including without a new booking.
-34. One unambiguous exact parked match suffices at 0 kt within 10 lateral metres. Require two observations for an alias or type discrepancy.
+34. Before first movement, one unambiguous exact parked match suffices at 0 kt within 10 lateral metres. Require two observations for an alias or type discrepancy.
 
 ## Using a confirmed match
 

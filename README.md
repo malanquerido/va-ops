@@ -64,7 +64,16 @@ For a host managed through a crontab, use the appropriate PHP binary and script 
 - **IVAO** is off by default. Set `IVAO_ENABLED=1` to include matching flights in Active Flights, FLT INFO, the live-flights widget and `FRIENDS` replies. Pilots can send `IVAO` for the IVAO company flight list when the command is enabled in OPS. Its public feed needs no key. TELEX still uses the configured Hoppie subnetwork. [IVAO Tracker API](https://api.ivao.aero/docs?api=tracker)
 - **SayIntentions.AI** currently adds live flights when configured. TELEX from the OPS web app via SayIntentions is planned. [SayIntentions Active Flights API](https://kb.sayintentions.ai/article/active-flights-api)
 
-The worker filters live feeds by `CALLSIGN_PREFIXES`. OPS checks parked aircraft within 10 metres on the selected ATC network. An exact, unique match needs one observation. A callsign or type discrepancy needs two. VATSIM and IVAO stay separate. SayIntentions can join a live flight immediately at the stand within 10 metres. After movement begins, a new link needs two compatible observations at least a minute apart within 100 metres during reported pushback, 300 metres during taxi or 10 NM in flight. These limits also apply when SI has no destination. See [flight matching](docs/flight-matching.md) for shared cockpits, reconnects and turnarounds.
+The worker filters live feeds by `CALLSIGN_PREFIXES`. VATSIM and IVAO stay separate. These limits apply to new live matches.
+
+| Phase | vAMSYS and selected ATC network | SayIntentions and a live flight |
+|---|---|---|
+| At the stand before movement | 10 m | 10 m |
+| Reported pushback | 10 m | 100 m |
+| Taxi before take-off, including stops | 10 m | 300 m |
+| Airborne | No new match | 10 NM |
+
+A unique exact match at the stand needs one observation. An ATC callsign or type discrepancy needs two. After movement begins, OPS requires two consecutive compatible observations at least 60 seconds apart. For VATSIM and IVAO, callsign, origin, destination and aircraft type must all agree. SayIntentions can match without a destination. See [flight matching](docs/flight-matching.md) for shared cockpits, reconnects and turnarounds.
 
 OPS shows an airborne ATC destination change immediately. Arrival advice and connections wait for a second fresh observation. When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notices**.
 

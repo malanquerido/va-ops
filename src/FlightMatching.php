@@ -40,7 +40,7 @@ final class FlightMatching
             $same = ($old['other'] ?? null) === $other && ($old['route'] ?? '') === self::route($a)
                 && ($old['reg'] ?? '') === self::registration($a);
             $confirmed = $same && $old['confirmed'];
-            if (!$confirmed && (!$a['parked'] || !$b['parked'] || !self::near($a['position'], $b['position']))) {
+            if (!$confirmed && (!self::atStand($a) || !self::atStand($b) || !self::near($a['position'], $b['position']))) {
                 continue;
             }
             $confirmed = $confirmed || ($same && $now > $old['stamp'] && $now - $old['stamp'] <= self::MAX_TRACK_AGE);
@@ -119,7 +119,6 @@ final class FlightMatching
                 $planless = empty($t['departure']) && empty($t['arrival']);
                 $sameRoute = !empty($b['departure']) && $b['departure'] === $t['departure']
                     && !empty($b['arrival']) && ($b['arrival'] === $t['arrival'] || $t['arrival'] === 'ZZZZ');
-                $parked = $b['parked'] && $t['parked'] && self::near($b['position'], $t['position']);
                 if ($known) {
                     $handover = isset($b['crew']) && $key === $old['key'] && $sameRoute && $sameType
                         && self::near($b['position'], $t['position'], self::RELINK_RADIUS);
@@ -134,14 +133,16 @@ final class FlightMatching
                         continue;
                     }
                     $provisional = $sameSession && $continuity && !empty($old['provisional']) && $sameCall;
-                    $moving = isset($old['parked_candidates'][$key]) && $old['parked_candidates'][$key] === $t['session']
-                        && $sameCall && $sameType && empty($b['airborne']) && !empty($t['on_ground'])
-                        && ($b['groundspeed'] ?? 0) > 0 && ($t['groundspeed'] ?? 0) > 0
-                        && self::near($b['position'], $t['position']);
-                    if (!$parked && !$provisional && !$moving) {
+                    $stand = self::atStand($b) && self::atStand($t) && ($old['mode'] ?? '') !== 'taxi';
+                    if (!$provisional && !self::near($b['position'], $t['position'])) {
                         continue;
                     }
-                    if ($planless && $sameCall) {
+                    if (!$provisional && !$stand) {
+                        if (!$sameCall || !$sameType || !self::departureGroundPair($b, $t)) {
+                            continue;
+                        }
+                        $mode = 'taxi';
+                    } elseif ($planless && $sameCall) {
                         $mode = 'provisional';
                     } elseif ($sameRoute && self::route($t) && self::route($b) && ($sameType || $sameCall)) {
                         $mode = $sameCall && $sameType ? 'exact' : 'check';
@@ -182,15 +183,8 @@ final class FlightMatching
                 $old = self::prior($previous[$source][$id] ?? [], $b, $now);
                 $base = ['booked' => $b['callsign'], 'departure' => $b['departure'], 'first' => $now];
                 if (count($choices) !== 1 || count($claims[$source][$key]) !== 1) {
-                    $sessions = [];
-                    foreach ($choices as $candidate => $reason) {
-                        if ($reason === 'exact' && $tracks[$source][$candidate]['parked']) {
-                            $sessions[$candidate] = $tracks[$source][$candidate]['session'];
-                        }
-                    }
                     $matches[$source][$id] ??= $base + ['key' => $b['callsign'], 'session' => '',
-                        'confirmed' => false, 'ready' => false, 'candidates' => array_keys($choices),
-                        'parked_candidates' => $sessions];
+                        'confirmed' => false, 'ready' => false, 'candidates' => array_keys($choices)];
                     continue;
                 }
                 $t = $tracks[$source][$key];
@@ -198,8 +192,16 @@ final class FlightMatching
                     && empty($old['interrupted']) && ($old['mode'] ?? '') === $mode
                     && ($old['pilot_id'] ?? null) === ($t['pilot_id'] ?? null)
                     && ($old['type'] ?? null) === $t['aircraft'];
-                $ready = $mode !== 'provisional' && ($mode !== 'check' || ($repeat
-                    && $now - $old['first'] >= 30 && $t['stamp'] > $old['first_stamp']));
+                if ($mode === 'taxi' && ($old['destination'] ?? null) !== $b['arrival']) {
+                    $repeat = false;
+                    $old = [];
+                }
+                $ready = match ($mode) {
+                    'provisional' => false,
+                    'check' => $repeat && $now - $old['first'] >= 30 && $t['stamp'] > $old['first_stamp'],
+                    'taxi' => $repeat && $now - $old['first'] >= 60 && $t['stamp'] - $old['first_stamp'] >= 60,
+                    default => true,
+                };
                 if ($mode === 'switch') {
                     unset($matches[$source === 'ivao' ? 'vatsim' : 'ivao'][$id]);
                 }
@@ -352,10 +354,22 @@ final class FlightMatching
         return $a !== '' && ($variants[$a] ?? $a) === ($variants[$b] ?? $b);
     }
 
-    /** A taxi stop must not count as a fresh stand observation. */
-    private static function trackerParked(array $row): bool
+    private static function departureGroundPair(array $leg, array $track): bool
     {
-        return $row['parked'] && empty($row['sample']['off_blocks']) && !isset($row['off_blocks_at']) && !isset($row['atd']);
+        return empty($leg['airborne']) && empty($leg['landed'])
+            && ($leg['parked'] || !empty($leg['on_ground']) || FlightPhase::taxiOut($leg['phase'] ?? null))
+            && ($track['departure_ground'] ?? $track['on_ground'] ?? $track['parked'])
+            && empty($track['sample']['airborne']) && !isset($track['sample']['landing_at'])
+            && $leg['arrival'] !== 'ZZZZ' && $leg['departure'] !== 'ZZZZ'
+            && self::route($leg) !== null && self::route($leg) === self::route($track);
+    }
+
+    /** A taxi stop must not count as a fresh stand observation. */
+    private static function atStand(array $row): bool
+    {
+        return $row['parked'] && empty($row['sample']['off_blocks']) && empty($row['sample']['airborne'])
+            && empty($row['airborne']) && empty($row['landed']) && !isset($row['sample']['landing_at'])
+            && !isset($row['off_blocks_at']) && !isset($row['atd']);
     }
 
     private static function trackerNear(array $leg, array $track, bool $atStand): bool
@@ -409,8 +423,8 @@ final class FlightMatching
                     && $old['departure'] === $b['departure']
                     && $now - $old['last_seen'] <= ($old['confirmed'] ? self::RECONNECT_SECONDS : self::MAX_TRACK_AGE);
                 $resume = $same && $old['confirmed'] && $old['last_seen'] >= $now - self::RECONNECT_SECONDS;
-                $legParked = self::trackerParked($b);
-                $siParked = self::trackerParked($t);
+                $legParked = self::atStand($b);
+                $siParked = self::atStand($t);
                 if (!$resume && $legParked && !$siParked && empty($t['sample']['airborne'])
                     && (isset($t['arrival']) || empty($t['ground_unknown']))) {
                     continue;
