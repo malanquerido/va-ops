@@ -12,9 +12,13 @@ final class BookingBoard
     private const PROGRESS_FIELDS = [
         'callsign' => true, 'departure' => true, 'arrival' => true, 'aircraft' => true, 'registration' => true,
         'name' => true, 'username' => true, 'std' => true, 'sta' => true, 'atd' => true, 'ata' => true,
+        'off_blocks_at' => true, 'off_source' => true, 'takeoff_at' => true, 'takeoff_source' => true,
+        'landing_at' => true, 'landing_source' => true, 'assigned_ctot' => true,
         'landed' => true, 'session' => true, 'network' => true, 'flight_id' => true,
     ];
     private int $remainingReferences = 4;
+    public ?int $checked = null;
+    public bool $partial = false;
 
     public function __construct(private Cache $cache, private Vamsys $vamsys)
     {
@@ -31,21 +35,26 @@ final class BookingBoard
                 continue;
             }
             $live[$id] = true;
+            if (isset($details['crew']['session'])) {
+                $live[$details['crew']['session']] = true;
+            }
             if (empty($details['landed']) && !empty($observations[$id]['flight']['landed'])) {
                 continue;
             }
             $observations[$id] = ['flight' => array_intersect_key($details, self::PROGRESS_FIELDS), 'seen' => $now];
         }
-        foreach ($networkLandings as $id => $stamp) {
-            if (isset($observations[$id]) && empty($observations[$id]['flight']['landed'])) {
+        foreach ($networkLandings as $id => $event) {
+            if (isset($observations[$id]['flight']) && empty($observations[$id]['flight']['landed'])) {
                 $observations[$id]['flight']['landed'] = true;
-                $observations[$id]['flight']['ata'] = gmdate('Hi', $stamp) . 'Z';
+                $observations[$id]['flight'] += $event;
                 $observations[$id]['seen'] = $now;
             }
         }
         $rows = [];
         $current = [];
         $snapshot = $this->vamsys->currentBookings($now, $report);
+        $this->checked = $snapshot['checked'] ?? null;
+        $this->partial = $snapshot === null || $snapshot['checked'] <= $now - 120;
         foreach ($snapshot['bookings'] ?? [] as $booking) {
             $id = $booking['id'] ?? null;
             $callsign = is_string($booking['callsign'] ?? null) ? strtoupper($booking['callsign']) : '';
@@ -65,21 +74,35 @@ final class BookingBoard
                 $arrival = $this->reference('airport', $booking['arrival_id'] ?? null, $report);
                 $fleet = $this->reference('fleet', $booking['fleet_id'] ?? null, $report);
                 $pilot = $this->reference('pilot', $booking['pilot_id'] ?? null, $report);
+                $offBlocks = $booking['departure_time'] ?? null;
+                $eobt = FlightPhase::utcTime($offBlocks);
+                $scheduledAt = FlightPhase::timestamp($offBlocks);
+                if ($scheduledAt === null && $eobt !== null) {
+                    // Anchor a UTC clock time once so expired bookings cannot reappear the next day.
+                    $reference = FlightPhase::timestamp($booking['created_at'] ?? null) ?? ($observations[$id]['seen'] ?? $now);
+                    $observations[$id] ??= ['seen' => $reference];
+                    $day = intdiv($reference, 86400) * 86400;
+                    $secondOfDay = (int) substr($eobt, 0, 2) * 3600 + (int) substr($eobt, 2, 2) * 60;
+                    $scheduledAt = $reference + (($day + $secondOfDay - $reference + 129600) % 86400) - 43200;
+                }
                 $details = [
                     'callsign' => $callsign, 'departure' => icaoCode($departure['icao'] ?? null),
                     'arrival' => icaoCode($arrival['icao'] ?? null), 'aircraft' => $fleet['code'] ?? null,
+                    'registration' => $booking['registration'] ?? null,
                     'name' => $pilot['name'] ?? '', 'username' => $pilot['username'] ?? '',
-                    'eobt' => FlightPhase::utcTime($booking['departure_time'] ?? null),
+                    'std' => $eobt, 'eobt' => $eobt, 'scheduled_off_blocks_at' => $scheduledAt,
                     'sta' => FlightPhase::utcTime($booking['arrival_time'] ?? null),
                     'network' => strtoupper((string) ($booking['network'] ?? '')), 'session' => (string) $id,
                 ];
+            }
+            if (empty($details['landed']) && !isset($details['departure'], $details['arrival'], $details['scheduled_off_blocks_at'])) {
+                $this->partial = true;
             }
             $details['phase'] = !empty($details['landed']) ? 'Arrived' : 'Scheduled';
             $rows[$callsign . ':booking-' . $id] = ['vamsys' => $details + [
                 'booking_only' => true, 'no_live_telex' => $details['phase'] === 'Scheduled',
             ]];
         }
-        // A completed booking can be dropped as soon as the bookings feed has caught up.
         $cutoff = $snapshot['checked'] ?? $now - 86400;
         $observations = array_filter($observations, static fn (array $observation, int|string $id): bool =>
             isset($current[$id]) || isset($live[$id]) || $observation['seen'] >= $cutoff, ARRAY_FILTER_USE_BOTH);
@@ -87,6 +110,7 @@ final class BookingBoard
         return $rows;
     }
 
+    /** @param 'pilot'|'airport'|'fleet' $kind */
     private function reference(string $kind, mixed $id, Closure $report): array
     {
         if (!validBookingId($id)) {

@@ -17,16 +17,6 @@ final class WorkerState
     public function __construct(string $directory)
     {
         $this->db = openDatabase($directory, "worker.sqlite3");
-        $this->db->exec('CREATE TABLE IF NOT EXISTS maintenance (
-            task TEXT PRIMARY KEY, completed_on TEXT NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS cron_outages (
-            service TEXT PRIMARY KEY, started_at INTEGER NOT NULL, last_notified_at INTEGER NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS cron_events (
-            service TEXT NOT NULL, stamp INTEGER NOT NULL, event TEXT NOT NULL
-        )');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS cron_events_stamp ON cron_events (stamp)');
     }
 
     private function query(string $sql, array $parameters): \SQLite3Result
@@ -38,11 +28,10 @@ final class WorkerState
         return $query->execute();
     }
 
-    public function historyPrunedOn(string $day): bool
+    public function pruned(string $task, string $period): bool
     {
-        $query = $this->db->prepare("SELECT 1 FROM maintenance WHERE task = 'history' AND completed_on = :day");
-        $query->bindValue(':day', $day, SQLITE3_TEXT);
-        return $query->execute()->fetchArray(SQLITE3_NUM) !== false;
+        return $this->query('SELECT 1 FROM maintenance WHERE task = ? AND completed_on = ?', [$task, $period])
+            ->fetchArray(SQLITE3_NUM) !== false;
     }
 
     /** @return array{event: string, started_at: int}|null */
@@ -93,34 +82,38 @@ final class WorkerState
         $this->query('DELETE FROM cron_events WHERE stamp < ?', [$cutoff]);
     }
 
-    public function markHistoryPruned(string $day): void
+    public function markPruned(string $task, string $period): void
     {
-        $query = $this->db->prepare("INSERT OR REPLACE INTO maintenance VALUES ('history', :day)");
-        $query->bindValue(':day', $day, SQLITE3_TEXT);
-        $query->execute();
+        $this->query('INSERT OR REPLACE INTO maintenance VALUES (?, ?)', [$task, $period]);
     }
 
 }
 
 function pruneHistory(WorkerState $worker, DeliveryState $delivery, OpsLog $ops, DateTimeImmutable $now): void
 {
-    $day = $now->format("Y-m-d");
-    if ($worker->historyPrunedOn($day)) {
-        return;
+    $hour = $now->format('Y-m-d H');
+    if (!$worker->pruned('operational', $hour)) {
+        $ops->pruneContacts($now->getTimestamp());
+        $delivery->pruneOperational($now);
+        $worker->markPruned('operational', $hour);
     }
-    $cutoff = $now->modify("-1 year");
-    $delivery->pruneArrivals($cutoff);
-    $worker->pruneCronEvents($cutoff->getTimestamp());
-    $ops->pruneHistory($cutoff->getTimestamp());
-    $worker->markHistoryPruned($day);
+    $day = $now->format('Y-m-d');
+    if (!$worker->pruned('history', $day)) {
+        $worker->pruneCronEvents($now->modify('-30 days')->getTimestamp());
+        $ops->pruneHistory($now->modify('-365 days')->getTimestamp());
+        $worker->markPruned('history', $day);
+    }
 }
 
-function openDatabase(string $directory, string $filename): SQLite3
+function openDatabase(string $directory, string $filename, bool $migrating = false): SQLite3
 {
     ensureStateDirectory($directory);
-    $db = new SQLite3($directory . "/" . $filename);
+    $db = new SQLite3($directory . "/" . $filename, SQLITE3_OPEN_READWRITE | ($migrating ? SQLITE3_OPEN_CREATE : 0));
     $db->enableExceptions(true);
     $db->busyTimeout(5000);
+    if (!$migrating) {
+        Schema::requireCurrent($db, basename($filename, '.sqlite3'));
+    }
     $db->exec("PRAGMA secure_delete = ON");
     $db->exec("PRAGMA foreign_keys = ON");
     return $db;

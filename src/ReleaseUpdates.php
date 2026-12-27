@@ -43,7 +43,7 @@ final class ReleaseUpdates
     public function available(string $installed, string $actor): ?string
     {
         $tag = $this->cache->cached(self::CACHE_KEY)['tag'] ?? '';
-        $current = self::version($installed);
+        $current = self::version($installed, allowAlpha: true);
         $latest = self::version($tag);
         if ($current === null || $latest === null || !version_compare($latest, $current, '>')) {
             return null;
@@ -68,10 +68,12 @@ final class ReleaseUpdates
         return 'ops-release-snooze:' . hash('sha256', $actor) . ':' . $tag;
     }
 
-    private static function version(mixed $tag): ?string
+    private static function version(mixed $tag, bool $allowAlpha = false): ?string
     {
-        // The project's numbered hotfixes sort after their base release.
-        return is_string($tag) && preg_match('/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[1-9][0-9]*)?$/D', $tag)
+        // Numbered hotfixes sort after their base release. Installed alpha builds sort before it.
+        $number = '(?:0|[1-9][0-9]*)';
+        $suffix = $allowAlpha ? '(?:-[1-9][0-9]*|a)?' : '(?:-[1-9][0-9]*)?';
+        return is_string($tag) && preg_match("/^v{$number}\.{$number}\.{$number}{$suffix}$/D", $tag)
             ? str_replace('-', '.', substr($tag, 1)) : null;
     }
 }

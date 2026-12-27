@@ -1,4 +1,4 @@
-// ACARS & OPS Flights Widget v1.0.1
+// ACARS & OPS Flights Widget v1.0.2
 (() => {
     'use strict';
 
@@ -48,7 +48,7 @@
             const line = document.createElement('div');
             line.textContent = time.kind + ' ' + time.utc;
             if (time.observed) {
-                line.title = time.kind === 'ATD' ? 'First observed airborne after departure' : 'First observed on the ground at the destination';
+                line.title = 'Gate departure estimated from the first observed movement';
             }
             if (Number.isInteger(time.delay_minutes) && time.delay_minutes > 0) {
                 const delay = document.createElement('small');

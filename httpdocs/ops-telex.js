@@ -26,8 +26,33 @@ function normalizeTelexField(editor, normalized = normalizeTelex(editor.value)) 
     );
 }
 
+function placeTelexCaret(editor, event) {
+    if (editor.disabled || event.button !== 0 || event.detail !== 1 || event.shiftKey) return;
+    if (event.target === editor) {
+        if (editor.selectionStart !== editor.selectionEnd) return;
+        const bounds = editor.getBoundingClientRect();
+        const lineHeight = parseFloat(getComputedStyle(editor).lineHeight);
+        const row = Math.floor((event.clientY - bounds.top) / lineHeight);
+        const line = wrapTelex(editor.value).split('\n')[row] ?? '';
+        if (event.clientX - bounds.left < line.length * bounds.width / 24) return;
+    }
+
+    const frame = event.currentTarget;
+    const bounds = frame.getBoundingClientRect();
+    // A click in a scrollbar gutter is for scrolling, not editing.
+    if (event.clientX >= bounds.left + frame.clientLeft + frame.clientWidth
+        || event.clientY >= bounds.top + frame.clientTop + frame.clientHeight) return;
+    editor.focus({ preventScroll: true });
+    const end = editor.value.length;
+    editor.setSelectionRange(end, end);
+    frame.scrollTop = frame.scrollHeight;
+}
+
 function initTelexEditor(editor, multiline = true) {
     normalizeTelexField(editor);
+    if (editor.dataset?.framed === 'true') {
+        editor.closest('.telex-frame').addEventListener('click', event => placeTelexCaret(editor, event));
+    }
     let previous = editor.value;
     const initial = multiline ? wrapTelex(previous) : previous;
     let previousLength = initial.length;

@@ -6,12 +6,13 @@ namespace VaAcars;
 
 use RuntimeException;
 
-function telexHeading(string $station, string $type = 'TELEX'): string
+function telexHeading(string $station, string $type = 'COMPANY MSG'): string
 {
-    return "{$type} FROM {$station}";
+    $heading = "{$type} FROM {$station}";
+    return $type === 'COMPANY MSG' && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
 }
 
-function frameTelex(string $station, string $body, string $type = 'TELEX', bool $singleLine = false): string
+function frameTelex(string $station, string $body, string $type = 'COMPANY MSG', bool $singleLine = false): string
 {
     return implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n\n", [telexHeading($station, $type), $body, 'END']);
 }
@@ -41,6 +42,33 @@ final class Hoppie
     private ?string $rejection = null;
     private bool $blockedBeforeSend = false;
     private array $presence = [];
+    private array $logonReplyDeadlines = [];
+    private array $awaitingContact = [];
+    private ?OpsLog $contacts = null;
+
+    public function useContacts(OpsLog $contacts, array $newLandings): void
+    {
+        $this->contacts = $contacts;
+        $this->awaitingContact = [];
+        foreach ($newLandings as $callsign) {
+            unset($this->logonReplyDeadlines[$callsign]);
+            if ($this->cache?->has($this->logonReplyKey($callsign))) {
+                $this->cache->expire($this->logonReplyKey($callsign));
+            }
+            foreach ($this->stations as $station) {
+                $key = $this->presenceKey($station, $callsign);
+                unset($this->presence[$key]);
+                if ($this->cache?->has($key)) {
+                    $this->cache->expire($key);
+                }
+            }
+        }
+    }
+
+    public function awaitingContact(string $callsign): bool
+    {
+        return $this->awaitingContact[$callsign] ??= $this->contacts?->awaitingContact($this->network, $callsign) ?? false;
+    }
 
     public function __construct(
         private Http $http,
@@ -100,30 +128,79 @@ final class Hoppie
         $pattern = '/\G\s*\{(?:\d+\s+)?([A-Za-z0-9_-]+)\s+([a-z]+)\s+(?<packet>\{(?:[^{}]++|(?&packet))*\})\s*\}/i';
         $messages = [];
         $offset = 2;
-        while (preg_match($pattern, $body, $match, 0, $offset) === 1) {
-            $offset += strlen($match[0]);
-            $messages[] = [
-                'from' => strtoupper($match[1]),
-                'type' => strtolower($match[2]),
-                'text' => substr($match['packet'], 1, -1),
-            ];
+        $skipped = 0;
+        $length = strlen($body);
+        while ($offset < $length) {
+            if (preg_match($pattern, $body, $match, 0, $offset) === 1) {
+                $offset += strlen($match[0]);
+                $messages[] = [
+                    'from' => strtoupper($match[1]),
+                    'type' => strtolower($match[2]),
+                    'text' => substr($match['packet'], 1, -1),
+                ];
+                continue;
+            }
+
+            // Only resume at a proven outer boundary. A payload can itself look like a command.
+            $next = self::afterMalformedFrame($body, $offset);
+            if ($next === null) {
+                break;
+            }
+            ++$skipped;
+            $offset = $next;
         }
-        if ($offset !== strlen($body)) {
+        if (!$messages) {
             throw new ApiFailure("Hoppie poll at {$station}: invalid message framing.", service: $this->service('poll') . ' ' . $station);
         }
+        if ($skipped || $offset < $length) {
+            error_log(sprintf('%s at %s: kept %d messages, skipped %d malformed frames%s.',
+                $this->service('poll'), $station, count($messages), $skipped,
+                $offset < $length ? ', discarded ambiguous remainder' : ''));
+        }
         return $messages;
+    }
+
+    private static function afterMalformedFrame(string $body, int $offset): ?int
+    {
+        $offset += strspn($body, " \t\n\r\v\f", $offset);
+        if (($body[$offset] ?? null) !== '{') {
+            return null;
+        }
+        $depth = 1;
+        $length = strlen($body);
+        while (++$offset < $length) {
+            if ($body[$offset] === '{') {
+                ++$depth;
+            } elseif ($body[$offset] === '}') {
+                --$depth;
+                if ($depth === 0) {
+                    return $offset + 1;
+                }
+            }
+        }
+        return null;
     }
 
     /**
      * False means that sending was blocked locally or rejected by Hoppie.
      * Transport or protocol failures leave acceptance unknown.
      */
-    public function send(string $station, string $recipient, string $text, bool $automatic = false): bool
+    public function send(string $station, string $recipient, string $text, bool $automatic = false, bool $logonReply = false): bool
     {
         $this->rejection = null;
         $this->blockedBeforeSend = false;
         if (!preg_match(self::STATION_PATTERN, $recipient) || trim($text) === '') {
             throw new RuntimeException('Invalid TELEX recipient or empty message.');
+        }
+        if ($automatic && $this->awaitingContact($recipient)) {
+            $this->blockedBeforeSend = true;
+            $this->rejection = 'Waiting for fresh aircraft contact after landing.';
+            return false;
+        }
+        if ($automatic && !$logonReply && $this->isWaitingForLogonReply($recipient)) {
+            $this->blockedBeforeSend = true;
+            $this->rejection = 'Waiting for OPS to acknowledge the ACARS logon.';
+            return false;
         }
         if (!$automatic && strlen($text) > self::TELEX_MAX_LENGTH) {
             $this->rejection = 'TELEX exceeds the ' . self::TELEX_MAX_LENGTH . '-character limit.';
@@ -156,6 +233,10 @@ final class Hoppie
             return false;
         }
         if ($body === 'ok') {
+            if ($logonReply) {
+                unset($this->logonReplyDeadlines[$recipient]);
+                $this->cache?->expire($this->logonReplyKey($recipient));
+            }
             return true;
         }
         if (preg_match('/^error(?:\s|$)/i', $body)) {
@@ -165,6 +246,26 @@ final class Hoppie
             return false;
         }
         throw new ApiFailure("Hoppie send from {$station}: unexpected acknowledgement.", service: $this->service('telex') . ' ' . $station);
+    }
+
+    public function waitForLogonReply(string $recipient, int $until): void
+    {
+        $seconds = $until - time();
+        if ($seconds > 0) {
+            $this->logonReplyDeadlines[$recipient] = $until;
+            $this->cache?->store($this->logonReplyKey($recipient), ['pending' => true], $seconds);
+        }
+    }
+
+    private function isWaitingForLogonReply(string $recipient): bool
+    {
+        return ($this->logonReplyDeadlines[$recipient] ?? 0) > time()
+            || ($this->cache?->has($this->logonReplyKey($recipient)) ?? false);
+    }
+
+    private function logonReplyKey(string $recipient): string
+    {
+        return 'hoppie-logon-reply:' . $this->network . ':' . $recipient;
     }
 
     public function rejection(): ?string
@@ -223,27 +324,6 @@ final class Hoppie
     public function unavailableReason(string $station, string $recipient, bool $receivedFromRecipient = false): ?string
     {
         return self::presenceMessage($this->presenceForSend($station, $recipient, $receivedFromRecipient), $station, $recipient);
-    }
-
-    public function matchedRecipientUnavailableReason(string $station, string $recipient, string $bookedStation, string $booked): ?string
-    {
-        $liveStatus = $this->cachedPresence($station, $recipient, self::SEND_PRESENCE_MAX_AGE);
-        $bookedStatus = $this->cachedPresence($bookedStation, $booked, self::SEND_PRESENCE_MAX_AGE);
-        if ($liveStatus === null || $bookedStatus === null) {
-            $statuses = $this->refreshPresence($station, [$recipient => $station, $booked => $bookedStation]);
-            $liveStatus = $statuses[$recipient];
-            $bookedStatus = $statuses[$booked];
-        }
-        if ($liveStatus === 'online' && $bookedStatus === 'online') {
-            return 'Both the live and booked callsigns are reachable on Hoppie.';
-        }
-        if ($bookedStatus === 'online') {
-            return 'Only the booked callsign is reachable on Hoppie.';
-        }
-        if ($bookedStatus !== 'offline') {
-            return 'Waiting to confirm that the booked callsign is offline on Hoppie.';
-        }
-        return self::presenceMessage($liveStatus, $station, $recipient);
     }
 
     private function presenceForSend(string $station, string $recipient, bool $receivedFromRecipient = false): ?string

@@ -13,9 +13,14 @@ jobs:
       matrix:
         php: ['8.2', '8.5']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Check action pins
+        run: |
+          if grep -Eh '^[[:space:]-]*uses:' .github/workflows/*.yml | grep -Ev '@[0-9a-f]{40}([[:space:]]|$)'; then
+            exit 1
+          fi
       - name: Reject tracked runtime files
         shell: bash
         run: |
@@ -23,12 +28,17 @@ jobs:
             echo 'Ignored runtime files are tracked. Keep local configuration, databases and caches out of the release.'
             exit 1
           fi
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: ${{ matrix.php }}
           extensions: curl, sqlite3
           coverage: none
-          tools: none
+          tools: ${{ matrix.php == '8.2' && 'phpstan:2.1.33' || 'none' }}
+      - name: Check PHP and JavaScript against the committed baselines
+        if: matrix.php == '8.2'
+        run: |
+          npm ci --prefix .github/quality --ignore-scripts --no-audit --no-fund
+          bash .github/quality/check.sh
       - name: Check syntax
         shell: bash
         run: |
@@ -37,7 +47,16 @@ jobs:
       - name: Run offline regression tests
         run: |
           php tests/regression.php
+          bash tests/web.sh
           node --test tests/ops-actions.test.js
+      - name: Check Apache document roots and HTTPS headers
+        if: matrix.php == '8.2'
+        run: |
+          if ! command -v apache2 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends apache2-bin
+          fi
+          bash tests/apache.sh
       - name: Check installation from the example configuration
         env:
           HOPPIE_LOGON_VATSIM: offline-fixture

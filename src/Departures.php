@@ -33,8 +33,10 @@ final class Departures
         array $matchedBookings = [],
         array $trackerAliases = [],
         array $previousLegs = [],
+        ?PegasusReminder $reminder = null,
     ): array {
-        if ($availableStations === [] || !$this->settings->departureInfoEnabled()) {
+        $depInfo = $this->settings->departureInfoEnabled();
+        if ($availableStations === [] || (!$depInfo && $reminder === null)) {
             return [];
         }
         $policy = $this->settings->aircraftPolicy();
@@ -67,7 +69,7 @@ final class Departures
                 $speed = $pilot['groundspeed'] ?? null;
                 if ($session !== '' && is_numeric($speed) && $speed >= 0 && is_bool($pilot['on_ground'] ?? null)) {
                     $candidates[$callsign] = [
-                        'session' => 'ivao:' . $session . ':' . $callsign,
+                        'session' => 'ivao:' . $session . ':' . $callsign, 'logon' => $session,
                         'airport' => $pilot['departure'], 'arrival' => $pilot['arrival'], 'source' => 'IVAO',
                         'aircraft' => $pilot['aircraft'], 'eobt' => $pilot['eobt'],
                         'moving' => $speed > 0 || !$pilot['on_ground'],
@@ -82,7 +84,7 @@ final class Departures
                 $candidates[$callsign] = [
                     'session' => 'vatsim:' . $callsign . ':' . (int) ($pilot['cid'] ?? 0) . ':' . $logon,
                     'airport' => icaoCode($pilot['departure']), 'arrival' => icaoCode($pilot['arrival']),
-                    'source' => 'VAT', 'aircraft' => $pilot['aircraft'] ?? '',
+                    'source' => 'VAT', 'logon' => $pilot['logon_time'], 'aircraft' => $pilot['aircraft'] ?? '',
                     'eobt' => $pilot['eobt'] ?? null, 'moving' => $speed > 0,
                     'position' => [$pilot['latitude'] ?? null, $pilot['longitude'] ?? null, $pilot['altitude'] ?? null],
                     'vatsim_pilot' => $pilot,
@@ -151,7 +153,7 @@ final class Departures
                 continue;
             }
             $matched = $matchedBookings[$callsign] ?? null;
-            if ($matched === null && isset($previousLegs[$callsign])) {
+            if ($this->hoppie->awaitingContact($callsign) || ($matched === null && isset($previousLegs[$callsign]))) {
                 continue;
             }
             $newBooking = $matched['new_booking'] ?? null;
@@ -171,6 +173,13 @@ final class Departures
             $phase = strtolower(FlightPhase::vamsys($booking) ?? '');
             $moving = $candidate['moving'] || str_starts_with($phase, 'push') || str_starts_with($phase, 'taxi') || !empty($progress['atd']);
             $delivery = $this->delivery->observeDeparture($session, $callsign, $airport, $now, $moving);
+            if ($delivery['status'] === 'waiting' && $reminder !== null && isset($candidate['logon'])
+                && $reminder->holdDeparture($station, $callsign, $candidate, $policy, $now)) {
+                continue;
+            }
+            if (!$depInfo) {
+                continue;
+            }
             $pending = $this->ops?->deferredAutomatic($key);
             if (($pending['status'] ?? null) === 'pending') {
                 if ($delivery['status'] === 'closed') {
@@ -192,13 +201,24 @@ final class Departures
             $viffSession = isset($candidate['vatsim_pilot'])
                 ? FlightMatching::legSession(Viff::flightSession($candidate['vatsim_pilot']), $newBooking) : null;
             $clearance = [];
-            $buildForSend = function () use ($station, $callsign, $airport, $candidate, $booking, $singleLine, $viffSession, &$clearance): string {
-                $clearance = $viffSession === null ? [] : $this->viffClearance($callsign, $airport, $candidate['vatsim_pilot']);
-                return $this->message($station, $callsign, $airport, $candidate, $booking, $singleLine, $clearance);
+            $liveCallsign = $callsign;
+            $callsign = $matched['recipient'] ?? $callsign;
+            $station = Config::stationForCallsign($callsign, $this->routes);
+            if (!in_array($station, $availableStations, true) || $this->hoppie->awaitingContact($callsign)) {
+                continue;
+            }
+            $buildForSend = function () use ($station, $liveCallsign, $airport, $candidate, $booking, $singleLine, $viffSession, &$clearance): string {
+                $clearance = $viffSession === null ? [] : $this->viffClearance($liveCallsign, $airport, $candidate['vatsim_pilot']);
+                return $this->message($station, $liveCallsign, $airport, $candidate, $booking, $singleLine, $clearance);
             };
             try {
                 if (!$this->airports->onGround($airport, ...$candidate['position'])) {
                     continue;
+                }
+                if (($pending['status'] ?? null) === 'pending' && $pending['aircraft'] !== $callsign && !empty($matched['ready'])) {
+                    $this->ops->retargetPending($pending['id'], $station, $callsign, $pending['body']);
+                    $pending['station'] = $station;
+                    $pending['aircraft'] = $callsign;
                 }
                 $unavailable = $matched === null ? null : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign,
                     $booking['booking']['callsign'], $matched['ready'], $this->report);
@@ -216,7 +236,7 @@ final class Departures
                         }
                         if (in_array($status, ['sent', 'unknown'], true)) {
                             $this->rememberViffClearance($viffSession, $clearance, $now);
-                            $notified[$callsign] = true;
+                            $notified[$liveCallsign] = true;
                         }
                     }
                     continue;
@@ -239,7 +259,7 @@ final class Departures
                 $sent = $this->hoppie->send($station, $callsign, $text, automatic: true);
             } catch (ApiFailure $error) {
                 $this->rememberViffClearance($viffSession, $clearance, $now);
-                $notified[$callsign] = true;
+                $notified[$liveCallsign] = true;
                 $this->ops?->record($station, $callsign, 'automatic_out', $text, 'unknown', network: $network, error: $error->getMessage());
                 ($this->report)('Departure Info: ' . $error->getMessage(), $error);
                 break;
@@ -253,7 +273,7 @@ final class Departures
                 network: $network, error: $this->hoppie->rejection());
             if ($sent) {
                 $this->rememberViffClearance($viffSession, $clearance, $now);
-                $notified[$callsign] = true;
+                $notified[$liveCallsign] = true;
             } else {
                 ($this->report)('Departure Info: Hoppie rejected the TELEX.', null, 'Hoppie telex ' . $station);
             }
@@ -281,7 +301,7 @@ final class Departures
     private function rememberViffClearance(?string $session, array $clearance, int $now): void
     {
         if ($session !== null && $clearance !== []) {
-            $this->delivery->saveViffTimings($session, array_replace($this->delivery->viffTimings($session), $clearance), $now);
+            $this->delivery->saveViffTimings($session, array_replace($this->delivery->viffBaseline($session, $now), $clearance), $now, $clearance);
         }
     }
 
@@ -313,10 +333,14 @@ final class Departures
         $runway = 'BY ATC';
         if (isset($clearance['runway'])) {
             $runway = $clearance['runway'];
-        } elseif ($this->hoppie->network() === Hoppie::VATSIM && ($candidate['source'] ?? null) !== 'SI') {
+        } else {
             try {
-                $atis = $this->vatsim->atis($airport, 'dep');
-                $runway = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'dep');
+                if ($this->hoppie->network() === Hoppie::IVAO && $this->ivao !== null) {
+                    $runway = $this->ivao->runways($airport, 'dep');
+                } elseif ($this->hoppie->network() === Hoppie::VATSIM && ($candidate['source'] ?? null) !== 'SI') {
+                    $atis = $this->vatsim->atis($airport, 'dep');
+                    $runway = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'dep');
+                }
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
             }

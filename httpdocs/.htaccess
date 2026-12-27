@@ -1,3 +1,8 @@
 RewriteEngine On
 RewriteRule ^(flights|acars|settings)/$ $1 [R=308,L]
 RewriteRule ^(?:flights|acars|settings)$ index.php [END]
+
+<IfModule mod_headers.c>
+    Header onsuccess unset Strict-Transport-Security "expr=%{HTTPS} == 'on'"
+    Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+</IfModule>

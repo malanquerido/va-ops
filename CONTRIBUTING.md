@@ -16,19 +16,44 @@ node --test tests/ops-actions.test.js
 php cli.php check
 ```
 
+Run `bash tests/web.sh` to check request handling, sessions, response headers and rate limits. With Apache 2.4 and OpenSSL installed, run `bash tests/apache.sh` to check both document roots. These tests use temporary directories and loopback ports 18481–18484.
+
 The regression suites run offline. The configuration check reads your local `.env` and initializes SQLite. Run `php cli.php smoke` against a configured environment when you need to verify provider connectivity.
+
+### Static analysis
+
+Use PHPStan 2.1.33 on your PATH and Node.js 24 with npm. From the repository root, run
+
+```sh
+npm ci --prefix .github/quality --ignore-scripts
+bash .github/quality/check.sh
+```
+
+PHPStan targets PHP 8.2. ESLint checks the browser scripts and Node tests. The baselines in `.github/quality/` record existing findings. Fix new findings and remove obsolete exceptions when touching affected code. Avoid regenerating the baselines to make CI pass.
+
+## Working on OPS
+
+Keep `httpdocs/index.php` as the entry point. Register new PHP modules in `src/Runtime.php`. The lightweight `ops-bootstrap` group must render maintenance responses without the database or integrations.
+
+Keep session and CSRF checks in `OpsAuthorization.php`. Route requests through `OpsRequest.php` or `OpsSettingsRequest.php`. Put view-specific HTML in the corresponding `Ops*View.php` file and shared dashboard controls in `OpsDashboard.php`. Preserve the linked footer credit in `OpsPage.php`.
+
+## Adding pilot commands
+
+Register commands in `Settings::TELEX_REPLIES` and handle them through `Requests::receive()`, `reply()` and `sendReplies()`. This applies the [shared message limits](README.md#incoming-message-limits) and a 120-second cooldown per command and callsign. Keep provider lookups after the limit checks.
+
+Normalize aliases and arguments before claiming a command. Only vary the cooldown by a validated argument when distinct requests need independent replies. Keep message text out of cache keys and logs. Cover duplicates, legitimate changes and expiry in `tests/security.php`.
 
 ## Pull requests
 
-Create a branch from `main` and open a pull request with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the README for changes to setup or usage. Reuse shared code and document constraints in the code where they matter.
+Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the README for changes to setup or usage. Reuse shared code and document constraints in the code where they matter.
 
 Read the [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) and confirm your acceptance in the pull request. Each contributor must accept before their contribution can be merged. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
 
-Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Coordinate with the owner before any direct push to `main`.
+Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Use `develop` for MQT integration testing. After testing, propose a release from `develop` to `main` by pull request. Keep `main` stable. Direct pushes to `main` require explicit approval for that change.
 
 ## Releases
 
-Record user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Use **New**, **Changed**, **Removed** and **Fixed** as applicable. Contributors can propose a release type in their pull request. The repository owner decides the final classification and which release includes the change.
+Record user-facing changes under the upcoming release heading in [CHANGELOG.md](CHANGELOG.md), marked `(Unreleased)`, for example `## v1.0.2 (Unreleased)`. Use **New**, **Changed**, **Removed** and **Fixed** as applicable. Contributors can propose a release type in their pull request. The repository owner decides the final classification and which release includes the change.
 
 | Release type | Example | Scope |
 | --- | --- | --- |
@@ -40,4 +65,4 @@ Record user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
 
 Hotfixes are stable releases in this project. Tools that apply Semantic Versioning can interpret the hyphen suffix as a prerelease and sort it before the base version.
 
-For a release, move the selected entries from **Unreleased** into a heading such as `## v1.0.0`. Set the same version in `VERSION` and in the first comment of `httpdocs/widgets/events.js` and `httpdocs/widgets/flights.js`. After **Merge checks** pass, the repository owner approves tagging the release commit. Push the tag and run **Actions → Publish Release** with that tag. Clear **Latest** when publishing a fix for an older release. The workflow verifies the archive and publishes the matching changelog section with the ZIP. Keep published tags fixed and use a new version for follow-up changes.
+For a release, finalize the changelog entries and remove `(Unreleased)` from the heading so it matches the tag, for example `## v1.0.2`. Set the same version in `VERSION` and in the first comment of `httpdocs/widgets/events.js` and `httpdocs/widgets/flights.js`. After **Merge checks** pass, the repository owner approves tagging the release commit. Push the tag and run **Actions → Publish Release** with that tag. Clear **Latest** when publishing a fix for an older release. The workflow verifies the archive and publishes the matching changelog section with the ZIP. Keep published tags fixed and use a new version for follow-up changes.

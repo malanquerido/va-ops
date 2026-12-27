@@ -7,8 +7,8 @@ namespace VaAcars;
 final class Vatsim
 {
     private array|ApiFailure|null $snapshot = null;
-    private array $metars = [];
-    private ?ApiFailure $metarOutage = null;
+    private const METAR_REFRESH = 300;
+    private const METAR_MAX_AGE = 1800;
 
     public function __construct(
         private Http $http,
@@ -138,33 +138,55 @@ final class Vatsim
         return $texts[$specific] ?? $texts[$combined] ?? null;
     }
 
-    public function metar(string $icao): string
+    public static function weatherStation(?string $icao): bool
     {
-        $metar = $this->metars[$icao] ??= $this->metarOutage ?? $this->fetchMetar($icao);
-        if ($metar instanceof ApiFailure) {
-            throw $metar;
-        }
-        return $metar;
+        return $icao !== null && $icao !== 'ZZZZ' && preg_match('/^[A-Z]{4}$/D', $icao) === 1;
     }
 
-    private function fetchMetar(string $icao): string|ApiFailure
+    /** The fallback lifetime starts at the last successful retrieval. Failures never extend it. */
+    public function briefingMetar(string $icao): array
+    {
+        if (!self::weatherStation($icao)) {
+            throw new ApiFailure('METAR unavailable for this station.');
+        }
+        $key = 'wx:metar:' . $icao;
+        $cached = $this->cache->cached($key);
+        if ($cached && $cached['received'] > time() - self::METAR_REFRESH) {
+            return $cached;
+        }
+        try {
+            // Reserve the attempt atomically across web and cron, even if the request fails.
+            if (!$this->cache->claim($key . ':retry', self::METAR_REFRESH)) {
+                throw new ApiFailure('METAR refresh pending.', 200, 'METAR ' . $icao);
+            }
+            $report = ['text' => $this->fetchMetar($icao), 'received' => time()];
+            $this->cache->store($key, $report, self::METAR_MAX_AGE);
+            return $report;
+        } catch (ApiFailure $error) {
+            $remaining = ($cached['received'] ?? 0) + self::METAR_MAX_AGE - time();
+            if ($remaining > 0) {
+                return $cached + ['fallback' => true, 'remaining' => $remaining];
+            }
+            throw $error;
+        }
+    }
+
+    public function metar(string $icao): string
+    {
+        return $this->briefingMetar($icao)['text'];
+    }
+
+    private function fetchMetar(string $icao): string
     {
         $service = $this->enabled ? 'VATSIM METAR' : 'Aviation Weather Center METAR';
-        try {
-            $body = $this->enabled
-                ? $this->http->request($service, 'https://metar.vatsim.net/metar.php', ['id' => $icao])
-                : $this->http->request($service, 'https://aviationweather.gov/api/data/metar', ['ids' => $icao, 'format' => 'raw']);
-            $body = trim($body);
-            if (!preg_match('/^(?:METAR\s+|SPECI\s+)?' . $icao . '\s+\d{6}Z\b/', $body)) {
-                throw new ApiFailure("{$service}: no usable report.", 200, $service . ' ' . $icao);
-            }
-            return $body;
-        } catch (ApiFailure $error) {
-            if ($error->status === 0 || $error->status === 429 || $error->status >= 500) {
-                $this->metarOutage = $error;
-            }
-            return $error;
+        $body = $this->enabled
+            ? $this->http->request($service, 'https://metar.vatsim.net/metar.php', ['id' => $icao])
+            : $this->http->request($service, 'https://aviationweather.gov/api/data/metar', ['ids' => $icao, 'format' => 'raw']);
+        $body = trim($body);
+        if (preg_match('/\bNIL\b/', $body) || !preg_match('/^(?:METAR\s+|SPECI\s+)?' . $icao . '\s+\d{6}Z\b/', $body)) {
+            throw new ApiFailure("{$service}: no usable report.", 200, $service . ' ' . $icao);
         }
+        return $body;
     }
 }
 

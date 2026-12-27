@@ -117,6 +117,9 @@ th, td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1
 @media (width > 42rem) {
     [data-active-flights] :is(th, td) { white-space: nowrap; }
     [data-active-flights] th:first-child { width: 1%; }
+    .actions-heading { width: 1px; white-space: nowrap; }
+    .message-actions { white-space: nowrap; }
+    .message-actions .message-action-buttons { flex-wrap: nowrap; }
     .flight-booked-callsign { display: block; }
     [data-active-flights] .flight-networks { flex-wrap: nowrap; }
 }
@@ -148,16 +151,24 @@ label :is(input, select, textarea) { color: #e7eef0; }
     mask-image: linear-gradient(to bottom, #000 calc(100% - .6em), transparent);
 }
 textarea.telex-text { margin: .25rem 0; width: min(100%, calc(24ch + 1rem + 2px)); resize: none; }
-.telex-frame { width: calc(24ch + 1rem + 4px); max-width: 100%; }
+.telex-frame {
+    width: max-content;
+    max-width: 100%;
+    max-height: 12.5rem;
+    overflow: auto;
+    scrollbar-gutter: stable;
+}
 .telex-frame:focus-within { outline: 2px solid #85dec6; outline-offset: 2px; }
 .telex-fixed { color: #a4b7bf; }
 .telex-fixed:first-child { margin-bottom: 1.5em; }
 .telex-fixed:last-child { margin-top: 1.5em; }
 .telex-frame .telex-editor {
     display: block;
-    width: min(100%, 24ch);
+    box-sizing: border-box;
+    width: 24ch;
     margin: 0;
     padding: 0;
+    overflow: hidden;
     resize: none;
     background: transparent;
     border: 0;
@@ -166,11 +177,21 @@ textarea.telex-text { margin: .25rem 0; width: min(100%, calc(24ch + 1rem + 2px)
 }
 textarea.telex-text, .telex-frame .telex-editor { white-space: break-spaces; word-break: break-all; }
 .message-token { white-space: nowrap; }
-.message-callsign[title] { text-decoration: underline dotted; }
+button.message-callsign {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #85dec6;
+    text-decoration: underline;
+    text-underline-offset: .15em;
+}
 .message-dispatcher { display: block; white-space: normal; overflow-wrap: anywhere; }
 .button-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
-.message-filter-toggle { display: none; }
-.message-filter-row { background: #14222a; }
+.mobile-message-actions, .message-sort-short { display: none; }
+.message-filter-row, .responsive-table thead th, .flight-sort-mobile,
+[data-message-filters] :is(.mobile-sort-label, .message-column-headings) { background: #14222a; }
 .message-filter-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 .message-filter-controls label { font-size: .85rem; }
 .message-filter-actions { text-align: right; }
@@ -201,7 +222,9 @@ textarea.telex-text, .telex-frame .telex-editor { white-space: break-spaces; wor
 .filter-input select + .filter-icon { inset-inline-end: 1.2rem; }
 .message-filter-actions .filter-icon { width: 2.5rem; height: 2.5rem; }
 .message-heading-tools { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
-.flight-sort-mobile { display: none; }
+.flight-sort-mobile, .mobile-sort-label { display: none; }
+.message-summary { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-size: .9rem; }
+.message-summary:has(a:not([hidden])) { margin-bottom: .85rem; }
 .flight-sort-icon { flex-shrink: 0; text-decoration: none; }
 .message-header-icon[data-sort-direction="asc"],
 .message-header-icon[data-sort-direction="desc"] { background: #233942; color: #85dec6; }
@@ -301,7 +324,6 @@ select option { font-weight: 400; }
     font-size: .8rem;
     font-weight: 600;
 }
-.message-actions { min-width: 5rem; }
 .message-action-buttons { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
 .message-action-buttons > * { flex: 1 1 auto; }
 .message-action-buttons > :is(.delete-button, .disabled-control:has(> .delete-button)) {
@@ -367,7 +389,19 @@ select option { font-weight: 400; }
 }
 .ops-dialog::backdrop { background: rgb(5 12 16 / 78%); }
 .ops-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.flight-info {
+    /* Keep mobile browsers from enlarging only the full-width text blocks. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+.flight-info :is(dd:not(.flight-text), .flight-value, .flight-info-route strong,
+    .flight-info-plan p:not(.muted), .flight-weather p) {
+    font-size: 1rem;
+    font-family: ui-monospace, Consolas, monospace;
+}
+.flight-info dt { overflow-wrap: anywhere; }
 .flight-info > header { flex-wrap: wrap; }
+#flight-info-title:focus, #composer-title:focus { outline: none; }
 .flight-info > header .flight-actions { margin-inline-start: auto; }
 .flight-info-route {
     display: grid;
@@ -380,9 +414,11 @@ select option { font-weight: 400; }
     border-radius: .45rem;
     background: #10191e;
 }
+.diversion { color: var(--status-pending); }
+.crew-links { line-height: 1.55; overflow-wrap: anywhere; }
 .flight-info-destination { text-align: end; }
 .flight-info-route small { display: block; color: #a9cbce; }
-.flight-info-route strong { font: 600 1.65rem/1.2 ui-monospace, Consolas, monospace; }
+.flight-info-route strong { font-weight: 600; line-height: 1.2; }
 .flight-info-route > span { color: #85dec6; font-size: 1.4rem; }
 .flight-route-progress {
     grid-column: 1 / -1;
@@ -398,7 +434,8 @@ select option { font-weight: 400; }
 .flight-route-progress::-webkit-progress-bar { background: #39515c; }
 .flight-route-progress::-webkit-progress-value { background: var(--status-success); }
 .flight-route-progress::-moz-progress-bar { background: var(--status-success); }
-.flight-route-unavailable { grid-column: 1 / -1; text-align: center; }
+.flight-route-caption { grid-column: 1 / -1; text-align: center; }
+.flight-info-status .message-delivery { font-size: .9rem; }
 .flight-info-status { display: flex; flex-wrap: wrap; gap: .4rem; }
 .flight-info-grid {
     display: grid;
@@ -421,22 +458,33 @@ select option { font-weight: 400; }
     padding: .4rem .65rem;
     border-radius: .35rem;
 }
-span.flight-connection { border: 1px solid #39515c; }
 a.flight-connection.button { text-decoration: none; }
-.flight-connection[data-state="online"] { border-color: var(--status-success); }
-.flight-connection[data-state="unknown"] { border-color: color-mix(in srgb, var(--status-pending) 60%, transparent); }
+.flight-connection[data-state="unknown"] { border-color: color-mix(in srgb, #537782 75%, var(--status-pending)); }
 .flight-info-communications { display: grid; align-content: start; gap: .65rem; min-width: 0; }
-.flight-info-radio p { margin: 0; }
+.flight-info-radio p, .flight-info-empty p { margin: 0; }
 .radio-available { color: var(--status-success); margin-inline-start: .35rem; }
-.flight-info-plan { margin-top: .65rem; }
-.flight-info-plan p { margin: 0; font: .9rem/1.55 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.flight-info-plan, .flight-info-empty { margin-top: .65rem; }
+.flight-info-plan p, .flight-weather p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.flight-weather { margin-top: .65rem; }
+.flight-weather small { display: block; color: var(--status-pending); font-size: .8rem; line-height: 1.5; }
+.flight-weather [aria-busy], .flight-placeholder {
+    min-height: 4.65em;
+    background: linear-gradient(100deg, #293e47 35%, #4c6873 50%, #293e47 65%) 100% 0 / 300% 100%;
+    mask: linear-gradient(black 0 0) 0 .3em / 95% .85em no-repeat,
+          linear-gradient(black 0 0) 0 1.85em / 86% .85em no-repeat,
+          linear-gradient(black 0 0) 0 3.4em / 56% .85em no-repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .flight-weather [aria-busy], .flight-placeholder { animation: weather-loading 1.5s linear infinite; }
+}
+@keyframes weather-loading { to { background-position: 0 0; } }
 .flight-info-updated { margin: .65rem 0 0; font-size: .8rem; }
 .composer form { display: grid; gap: .6rem; }
 .composer form p { margin: 0; }
 .composer-layout {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
-    grid-template-areas: "from to" "message template" "message networks";
+    grid-template-areas: "from to" "message template" "message .";
     grid-template-rows: auto auto 1fr;
     align-items: start;
     gap: .6rem 1rem;
@@ -444,8 +492,7 @@ a.flight-connection.button { text-decoration: none; }
 .composer-from { grid-area: from; min-width: 0; contain: inline-size; }
 .composer-to { grid-area: to; min-width: 0; }
 .composer-message { grid-area: message; }
-.composer-networks { grid-area: networks; min-width: 0; margin: 0; padding: 0; border: 0; }
-.composer-networks legend { padding: 0; font-weight: 600; }
+.composer-route { font-size: .9rem; line-height: 1.4; }
 .form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
 .form-pair > label { min-width: 0; }
 .template-insert { grid-area: template; }
@@ -560,7 +607,11 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 .flight-network:is([data-state="offline"], [data-state="unknown"]) { color: #a9bdc5; }
 .flight-network-pair { color: #a9bdc5; }
 .flight-network[data-state="online"] .flight-network-pair .is-active { color: #fff; }
-.flight-network[data-state="unknown"] svg { color: var(--status-pending); }
+.flight-network[data-state="online"] svg:is(.missing-plan, .provisional-match) { color: #ffda65; fill: #493b19; }
+@media (hover: none) {
+    :is(span, small, progress)[title] { cursor: pointer; }
+}
+.action-toast[data-state="tooltip"] .action-toast-content > span { white-space: pre-line; }
 .flight-action { text-align: end; white-space: nowrap; }
 .flight-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
 .flight-action > .flight-actions { flex-wrap: nowrap; }
@@ -574,7 +625,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 @media (max-width: 36rem) {
     .composer-layout {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-template-areas: "from to" "template template" "message message" "networks networks";
+        grid-template-areas: "from to" "template template" "message message";
         grid-template-rows: auto;
         column-gap: .65rem;
     }
@@ -599,8 +650,31 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .filter-toggle input { flex-shrink: 0; }
     .templates { align-items: stretch; }
     .templates button { flex: 1 1 13rem; }
-    .flight-sort-mobile { display: flex; flex-wrap: wrap; gap: .125rem .5rem; margin-bottom: .5rem; }
-    .flight-sort-mobile > span { display: inline-flex; align-items: center; gap: .125rem; }
+    .flight-sort-mobile {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        margin-bottom: .5rem;
+        padding: .5rem .125rem .25rem;
+        border-radius: .4rem;
+    }
+    .flight-sort-mobile .flight-sort-icon {
+        width: 100%;
+        grid-template-rows: auto auto;
+        align-content: center;
+        gap: .15rem;
+        font-size: .75rem;
+        font-weight: 650;
+    }
+    .mobile-sort-label {
+        display: block;
+        grid-column: 1 / -1;
+        padding: 0 .4rem .25rem;
+        color: #a9bdc5;
+        font-size: .8rem;
+        font-weight: 650;
+        letter-spacing: .06em;
+        text-transform: uppercase;
+    }
     .responsive-table .flight-sort-icon { display: none; }
     .responsive-table, .responsive-table tbody, .responsive-table tr { display: block; }
     .responsive-table thead {
@@ -635,7 +709,6 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .responsive-table .telex { min-width: 0; }
     .responsive-table .telex[data-label] { padding-inline-start: .1rem; }
     .responsive-table .telex[data-label]::before { position: static; display: block; margin-bottom: .25rem; }
-    .responsive-table .message-actions[data-label] { min-width: 0; }
     .personal-settings, .template-editor { grid-template-columns: minmax(0, 1fr); }
     .personal-settings .form-pair { grid-template-columns: minmax(0, 1fr); width: 100%; }
     .personal-settings .checkbox-label { display: flex; align-items: flex-start; gap: .5rem; }
@@ -651,11 +724,16 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         clip-path: none;
         white-space: normal;
     }
+    [data-message-filters] .mobile-sort-label { border: 0; padding: .5rem .5rem 0; }
+    [data-message-filters] .mobile-sort-label td { padding: 0; }
+    [data-message-filters] .message-heading-label { display: none; }
+    [data-message-filters] .message-column-headings [data-message-heading] { margin-left: auto; }
     [data-message-filters] .message-column-headings {
         display: flex;
-        justify-content: space-between;
+        justify-content: flex-start;
         align-items: center;
-        gap: .35rem;
+        gap: .75rem;
+        padding-top: 0;
     }
     [data-message-filters] .message-column-headings th:not([data-message-sort-heading], [data-message-heading]) {
         position: absolute;
@@ -666,8 +744,11 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         white-space: nowrap;
     }
     .message-header-icon { width: 2.75rem; min-height: 2.75rem; }
-    .message-station-prefix { display: none; }
-    .message-filter-toggle { display: inline-block; margin-bottom: .65rem; }
+    .message-summary, .message-sort-full { display: none; }
+    .message-sort-short { display: inline; }
+    [data-message-sort] { width: auto; grid-auto-flow: column; gap: .35rem; padding: 0 .5rem; font-size: .8rem; font-weight: 650; }
+    .mobile-message-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin-bottom: .65rem; }
+    .mobile-message-actions > * { font-size: .875rem; padding-inline: .2rem; }
     #messages-dashboard:has(.message-filter-toggle[aria-expanded="false"]:not([hidden])) .message-filter-row {
         display: none;
     }
@@ -682,3 +763,65 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .message-filter-actions .filter-icon { width: 2.75rem; height: 2.75rem; }
     .telex-setting-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+.flight-views {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: .625rem;
+    margin-bottom: 1.25rem;
+}
+.flight-views a {
+    position: relative;
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: .25rem;
+    padding: .85rem 1rem;
+    background: #19292f;
+    border: 1px solid #354c55;
+    border-radius: .65rem;
+    text-decoration: none;
+    color: #bfced4;
+    font-size: .875rem;
+    font-weight: 550;
+    line-height: 1.25;
+}
+.flight-views strong {
+    color: #f0f7f8;
+    font-size: 1.75rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+.flight-views svg {
+    position: absolute;
+    top: 1rem;
+    right: .85rem;
+    width: 1.2rem;
+    height: 1.2rem;
+    color: #90b4c0;
+}
+.flight-views .needs-attention :is(strong, svg) { color: var(--status-pending); }
+.flight-views a:hover { background: #233942; }
+.flight-views a:focus-visible { outline: 2px solid var(--status-success); outline-offset: 2px; }
+.flight-views a[aria-current] {
+    background: var(--status-success-background);
+    border-color: var(--status-success);
+    color: var(--status-success);
+}
+.flight-views a[aria-current] svg { color: inherit; }
+@media (max-width: 56rem) {
+    .flight-views { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+    .flight-views a { padding: .65rem; font-size: .8rem; }
+    .flight-views strong { font-size: 1.4rem; }
+    .flight-views svg { top: .8rem; right: .6rem; width: 1rem; height: 1rem; }
+    .flight-views a:last-child:nth-child(5) { grid-column: span 2; }
+}
+@media (min-width: 24rem) and (max-width: 27rem) {
+    .flight-views a { padding-inline: .45rem; font-size: .75rem; }
+}
+@media (width < 24rem) {
+    .flight-views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.watch-early { color: var(--status-success); white-space: nowrap; }
+.watch-delay, .tight-conx { color: var(--status-pending); white-space: nowrap; }

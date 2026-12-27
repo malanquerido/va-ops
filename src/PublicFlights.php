@@ -28,36 +28,19 @@ final class PublicFlights
             if ($flight === [] || Config::stationForCallsign((string) $callsign, $routes) === null) {
                 continue;
             }
-            $vamsys = $flight['vamsys'] ?? [];
-            $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
-            $sayIntentions = $flight['sayintentions'] ?? [];
-            $timing = ActiveFlights::timing($flight, $sources);
-            $takeoffAt = $network['sample']['takeoff_at'] ?? null;
-            $atd = $vamsys['atd'] ?? (is_int($takeoffAt) ? gmdate('Hi\Z', $takeoffAt) : null);
-            $departed = $atd !== null || in_array($timing['label'] ?? null, ['ETA', 'ATA'], true);
-            $etd = $network['eobt'] ?? $vamsys['eobt'] ?? $vamsys['std'] ?? null;
-            $arrived = ($timing['label'] ?? null) === 'ATA';
-            $arrival = in_array($timing['label'] ?? null, ['ETA', 'ATA'], true) ? $timing['value']
-                : ($vamsys['eta'] ?? $network['filed_eta'] ?? null);
-            $aircraft = null;
-            foreach ([$vamsys, $network, $sayIntentions] as $entry) {
-                $code = $entry['aircraft'] ?? null;
-                if (is_string($code) && preg_match('/^[A-Z0-9][A-Z0-9\/-]{0,15}$/iD', $code)) {
-                    $aircraft = $code;
-                    break;
-                }
-            }
+            $model = new Flight($flight);
+            $vamsys = $model->booking;
+            $times = new FlightTimes($model);
             $booking = $vamsys['session'] ?? '';
             $flights[] = [
-                'sort_time' => FlightPhase::utcTime($timing['value'] ?? ($departed ? $arrival : $etd)),
+                'sort_time' => $times->primary['value'] ?? null,
                 'callsign' => (string) $callsign,
-                'departure' => $network['departure'] ?? $vamsys['departure'] ?? $sayIntentions['departure'] ?? null,
-                'arrival' => $network['arrival'] ?? $vamsys['arrival'] ?? $sayIntentions['arrival'] ?? null,
-                'aircraft' => $aircraft,
-                'phase' => $vamsys['phase'] ?? $network['sample']['phase'] ?? $sayIntentions['sample']['phase'] ?? null,
-                'departure_time' => self::time($departed ? 'ATD' : 'ETD', $departed ? $atd : $etd, $vamsys['std'] ?? null,
-                    $atd !== null && !isset($vamsys['atd'])),
-                'arrival_time' => self::time($arrived ? 'ATA' : 'ETA', $arrival, $vamsys['sta'] ?? null, $arrived && $timing['estimated']),
+                'departure' => $model->departure,
+                'arrival' => $model->arrival,
+                'aircraft' => $model->aircraft,
+                'phase' => $model->phase,
+                'departure_time' => self::time($times->departure, $vamsys, FlightForecast::offBlocksAt($flight) !== null),
+                'arrival_time' => self::time($times->arrival, $vamsys),
                 'sources' => array_keys(array_intersect_key($fresh, $flight)),
                 'tracking_links' => [
                     'vamsys' => empty($vamsys['booking_only']) && is_string($booking)
@@ -95,19 +78,14 @@ final class PublicFlights
         ];
     }
 
-    private static function time(string $kind, ?string $utc, ?string $scheduled, bool $observed): ?array
+    private static function time(?array $clock, array $leg, bool $observed = false): ?array
     {
-        if ($utc === null || $utc === '—') {
+        if ($clock === null) {
             return null;
         }
-        $time = ['kind' => $kind, 'utc' => $utc];
-        if ($observed) {
-            $time['observed'] = true;
-        }
-        $delay = FlightPhase::scheduleDifference($scheduled, $utc);
-        if ($delay !== null && $delay > 0) {
-            $time['delay_minutes'] = $delay;
-        }
-        return $time;
+        return array_filter([
+            'kind' => $clock['label'], 'utc' => $clock['value'],
+            'observed' => $observed ?: null, 'delay_minutes' => FlightForecast::widgetDelay($leg, $clock),
+        ], static fn ($value) => $value !== null);
     }
 }

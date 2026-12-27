@@ -56,6 +56,25 @@ final class Config
         return $value;
     }
 
+    private function taxiMinutes(string $key): int
+    {
+        $value = filter_var($this->get($key), FILTER_VALIDATE_INT);
+        if ($value === false || $value < 0 || $value > 30) {
+            throw new RuntimeException("Set {$key} to a whole number from 0 to 30.");
+        }
+        return $value;
+    }
+
+    public function taxiOutMinutes(): int
+    {
+        return $this->taxiMinutes('TAXI_OUT_MIN');
+    }
+
+    public function taxiInMinutes(): int
+    {
+        return $this->taxiMinutes('TAXI_IN_MIN');
+    }
+
     public function databaseDirectory(): string
     {
         return $this->root . '/db';
@@ -86,7 +105,7 @@ final class Config
         ];
     }
 
-    /** @return array<int, string> SayIntentions account ID to opted-in pilot API key. */
+    /** @return array<int|string, string> SayIntentions account ID to opted-in pilot API key. */
     public function sayIntentionsRecipients(): array
     {
         $value = $this->get('SAYINTENTIONS_TELEX_PILOTS');

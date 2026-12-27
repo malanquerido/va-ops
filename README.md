@@ -20,9 +20,27 @@ ACARS & OPS is a dispatch application for virtual airlines using vAMSYS. The OPS
 3. Run `php cli.php check` to validate configuration and initialize SQLite. Schedule `cron.php` using the [worker setup](#schedule-the-worker).
 4. Keep the supplied `.maintenance` marker in the project root and set `MAINTENANCE=0` when ready. The next scheduled run checks the deployment and clears the marker on success. Then verify OPS sign-in.
 
+### Protect private files
+
+Set the HTTPS document root to `httpdocs/`. Keep both Apache `.htaccess` files when deploying. Apache 2.4 needs `mod_rewrite` and `AllowOverride FileInfo` for the rules to apply. The project-level rules also block private paths if the parent directory is served by mistake.
+
+For nginx, keep the same document root and place this rule before PHP and other regex locations in the server block. Apply it at any proxy that serves static files directly.
+
+```nginx
+location ~* ^/(?:\.env(?:\.|/|$)|(?:db|sessions|src|tests|migrations|\.git)(?:/|$)) {
+    return 404;
+}
+```
+
+OPS and API HTTPS responses enable HSTS for one year on this host only. If a proxy terminates TLS, configure the trusted server to pass `HTTPS=on` to PHP for secure requests. Apache also covers static files with `mod_headers`. On nginx, set `add_header Strict-Transport-Security "max-age=31536000" always;` in the HTTPS server block and suppress duplicate upstream headers.
+
+OPS allows up to 10 sign-in starts per IPv4 address or IPv6 /64 per minute. Of the 120 starts available each minute, the last 30 are reserved for clients making their first attempt that minute. The public API allows 120 requests per IPv4 address or IPv6 /64 and 1,200 overall per minute. Clients receiving HTTP 429 should wait for `Retry-After`. Behind a reverse proxy, configure the web server to set `REMOTE_ADDR` from trusted proxies only.
+
 ### Schedule the worker
 
 Create one scheduled task that runs `cron.php` every minute with PHP 8.2 or newer and no arguments. Use the script in the project root, outside `httpdocs/`. With one Hoppie route configured, polling starts after a random delay of 0–15 seconds. With both routes configured, VATSIM starts after 0–10 seconds and IVAO is scheduled 3–5 seconds after the last VATSIM station poll starts. If processing VATSIM already took that long, IVAO starts without an additional wait. [Hoppie polling guidance](https://www.hoppie.nl/acars/system/tech.html)
+
+If a Hoppie poll contains malformed messages, OPS keeps messages it can safely separate and logs the station and message counts without message content. If a message boundary is unclear, OPS discards the rest of that response. Hoppie’s documentation gives no redelivery guarantee. Ask the sender to resend a missing message if needed.
 
 In **Plesk → Scheduled Tasks**, select **Run a PHP script**, enter the path to `cron.php` as shown by your hosting panel, and set the schedule to every minute (`* * * * *`). Select a supported PHP version if prompted. [Plesk scheduled tasks](https://docs.plesk.com/en/administrator-documentation/website-management/customer-account-administration/scheduling-tasks/)
 
@@ -46,7 +64,20 @@ For a host managed through a crontab, use the appropriate PHP binary and script 
 - **IVAO** is off by default. Set `IVAO_ENABLED=1` to include matching flights in Active Flights, FLT INFO, the live-flights widget and `FRIENDS` replies. Pilots can send `IVAO` for the IVAO company flight list when the command is enabled in OPS. Its public feed needs no key. TELEX still uses the configured Hoppie subnetwork. [IVAO Tracker API](https://api.ivao.aero/docs?api=tracker)
 - **SayIntentions.AI** currently adds live flights when configured. TELEX from the OPS web app via SayIntentions is planned. [SayIntentions Active Flights API](https://kb.sayintentions.ai/article/active-flights-api)
 
-The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES`. OPS associates IVAO flights with vAMSYS bookings when the selected network and both airports agree. Flights sharing a callsign can appear separately when OPS cannot make that match.
+The worker filters live feeds by `CALLSIGN_PREFIXES`. VATSIM and IVAO stay separate. These limits apply to new live matches.
+
+| Phase | vAMSYS and ATC | SayIntentions and a live flight |
+|---|---|---|
+| At the stand before movement | 11.2 m | 25 m |
+| Reported pushback | 100 m | 100 m |
+| Taxi before take-off, including stops | 250 m | 250 m |
+| Airborne | 10 NM | 10 NM |
+
+An exact, unique match at the stand can link immediately. OPS checks for stable positions when wind affects SI airspeed. Pushback and taxi require two observations over at least one minute. Airborne matches require three over at least two minutes, with the same callsign, origin and compatible aircraft type. OPS uses lateral distance because altitude and destination can change during flight.
+
+A yellow question mark can indicate a pending match, missing flight plan or position warning. Hover or tap for details. A preview alone cannot authorize TELEX. See [flight matching](docs/flight-matching.md) for network selection, diversions and reconnects.
+
+When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notice**.
 
 ## OPS web app
 
@@ -55,6 +86,10 @@ The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES
 3. Add at least one approved pilot to `OPS_ADMINS` or `OPS_DISPATCHERS` and set `OPS_ENABLED=1`. Run `php cli.php check` before signing in.
 
 **Flights** shows company flights from vAMSYS, Hoppie and the enabled VATSIM, IVAO and SayIntentions feeds. Open **FLT INFO** for the route, timings and telemetry. **ACARS** shows the TELEX log and lets you reply or resend through Hoppie. In **Settings**, **Results per page** and **App refresh rate** apply to both views. Settings also covers alerts, pilot requests, automatic notifications, fleet eligibility and templates.
+
+**FLT INFO** opens immediately. If the briefing fails to load, select **Retry**. Origin and destination METARs load separately once the briefing arrives. OPS and TELEX share a five-minute refresh interval per airport. If a refresh fails, OPS marks the last successful report as cached and shows it for up to 30 minutes from retrieval.
+
+On mobile, select **Show unread** next to **Show filters**. On desktop, select the unread count above the ACARS filters to see all incoming manual messages you have not marked as read. The total includes other pages and messages outside the current filters. Resolving a delay and marking its message as read are separate actions. Select **Reset filters** on mobile or clear the desktop filters to leave the unread view.
 
 ![Example Air OPS dashboard showing active flights and the TELEX message log](docs/images/ops-dashboard.png)
 
@@ -67,9 +102,75 @@ The worker refreshes enabled flight feeds and filters them by `CALLSIGN_PREFIXES
 
 The screenshots use fictional Example Air flights, messages and settings.
 
-An OPS session starts with 24 hours. Active use keeps at least 12 hours on the session. Background Flights and ACARS refreshes leave the deadline alone. Sign out to end the session immediately.
+An OPS session starts with 24 hours. Active use extends the remaining time to at least 12 hours, up to seven days from sign-in. Background Flights and ACARS refreshes leave the deadline alone. Sign out to end the session immediately.
 
-At the departure stand, pilots connect with their flight callsign and send `LOGON` or `START` by TELEX to their ground station. Send `HELP` for enabled commands. Eligible flights can receive automatic Departure Info when they connect to Hoppie while still parked at their departure airport. Automatic Departure Info expires when pushback or movement begins. vIFF slot updates can still be sent during taxi when relevant values change. Arrival Info can include UKCP stands. [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation) · [VATSIM UK stand guide](https://www.vatsim.uk/pilots/stand-guide)
+At the departure stand, pilots connect with their flight callsign and send `LOGON` or `START` by TELEX to their ground station. Send `HELP` for enabled commands. Eligible flights can receive automatic Departure Info when they connect to Hoppie while still parked at their departure airport. Automatic Departure Info expires when pushback or movement begins. vIFF slot updates can still be sent during taxi when relevant values change. Arrival Info can include UKCP stands even without an arrival ATIS. On the VATSIM Hoppie route, send `STANDINFO` to check the current UKCP assignment for your VATSIM flight plan destination. If no stand is available, try again closer to arrival. Assignments are advisory and may change. Follow ATC instructions. Admins can disable the standalone request in **Pilot requests** without changing Arrival Info. [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation) · [VATSIM UK stand guide](https://www.vatsim.uk/pilots/stand-guide)
+
+OPS keeps recent messages with the confirmed flight, including earlier callsigns on the same leg. The ACARS archive retains older or ambiguous messages without assigning them by callsign. A linked callsign opens FLT INFO while that flight remains listed.
+
+The TELEX composer shows the delivery route below the editor. Replies stay on the incoming Hoppie subnetwork. When both subnetworks have the same callsign, select the matching flight or reply to a received message. If the recipient or route changes while drafting, reopen the composer to review the new route before sending.
+
+### Onward flights and OPS overview
+
+Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie network to a vAMSYS flight with an estimated in-block time (EIBT). The reply lists up to five company departures from the destination in the next three hours after EIBT, subject to packet size. For example, `EXV305 EDDM 0015Z 25M!` means 25 minutes between EIBT and the onward TOBT, EOBT or scheduled off-block time. `!` indicates a gap below the company threshold. The threshold is advisory. These are possible itineraries only. Passenger bookings and confirmed connections are unavailable.
+
+On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. A yellow question mark indicates a provisional match or a VATSIM or IVAO connection without a flight plan. Hover for details or tap an unlinked indicator on a touchscreen. A grey question mark means the network status is unknown. OPS shows this on an existing vAMSYS row and in FLT INFO. Standalone connections without a flight plan stay hidden.
+
+**Gate times** on Flights and the public widget follow the flight. Flights and FLT INFO show deviations of at least five minutes early or late. Scheduled flights show STD and STA. Before pushback the list shows ETD and STA. From off-block through taxi-in it shows ATD and ETA, then ATD and ATA on blocks. Missing actual times stay blank. Hover or tap an OPS time for its meaning, source and calculation.
+
+**FLT INFO** shows minutes to take-off (active CTOT, otherwise ETOT) or landing (ELDT) when opened. Early and late minutes compare estimated gate arrival with STA. The time panel keeps STD and STA and replaces estimates as events occur. The last assigned CTOT remains visible after take-off. A cancelled slot is removed. Network event times are approximate because reports are periodic. OPS uses observed off-block movement when available and treats vAMSYS ATD and ATA as gate references. A network landing alone never establishes gate arrival.
+
+**Forecasts** use TOBT, otherwise EOBT or STD. A later TSAT or CTOT minus `TAXI_OUT_MIN` can delay ETD. During taxi-out, a current CTOT takes priority over actual off-block time. Before cruise, OPS adjusts scheduled gate arrival by departure delay, comparing CTOT or observed take-off (ATOT) with STD plus taxi-out. During taxi-in OPS adds `TAXI_IN_MIN` to observed landing (ALDT). ARRINFO uses estimated landing (ELDT) for cockpit ETA. CONX uses estimated gate arrival (EIBT).
+
+After three consecutive cruise observations, during subsequent step climbs or during descent and approach, OPS uses current groundspeed above 50 kt and remaining distance from vAMSYS, then direct distance from VATSIM or IVAO. The nominal speeds in `src/AircraftSpeeds.php` apply inside 100 NM and are capped at current groundspeed. Inside 5 NM the calculation uses actual groundspeed. No speed history is stored. Missing data or an unknown ICAO type leaves only provider or schedule estimates. SayIntentions airspeed alone cannot supply a forecast. OPS adds `TAXI_IN_MIN` to estimated landing time to predict gate arrival.
+
+**Flight Watch** lists flights with a tight connection or a projected delay of at least 15 minutes. It compares ETD with STD before departure and ETA with STA after off-block until landing. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
+
+**Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX combines vAMSYS live flights and current bookings with visible scheduled routes from the Operations API. FLT INFO labels unbooked services as Timetable. The worker checks operating days and validity at departure in UTC, including connections after midnight. Booked departures take precedence. Routes are cached for six hours per arrival airport. Each run loads at most one route page, one origin lookup and two destination lookups for the timetable. Results can be partial while data loads or a feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
+
+### Incoming message limits
+
+Hoppie does not authenticate sender callsigns. Verify sensitive requests independently. Free text and delay reports share one allowance. Commands and other automatic traffic use a separate allowance. The limits below apply independently to each group across all stations and networks, measured at poll time.
+
+| Rolling window | Per callsign | All callsigns |
+|---|---:|---:|
+| 1 minute | 15 | 200 |
+| 10 minutes | 40 | 800 |
+| 1 hour | 100 | 3,000 |
+
+Pilots can request different information in one batch. Repeated commands from the same callsign count toward the limits and have these cooldowns.
+
+| Minimum interval | Commands |
+|---|---|
+| 60 seconds shared | `LOGON`, `LOGIN`, `START` |
+| 60 seconds per airport | `METAR` |
+| 60 seconds per identical report | `DLY`. Changes to minutes or reason are accepted immediately. |
+| 60 seconds each | `STANDINFO`, `TEST` |
+| 120 seconds each | Other commands, including `HELP`, `CONX`, `DEPINFO`, `ARRINFO` and flight lists |
+
+Free text has no cooldown. OPS discards excess messages and repeated enabled commands before storage. Flights and ACARS show a warning for one hour after the last incoming limit drop. Ask pilots to resend missing reports. Routine command cooldowns do not trigger this warning. The worker logs one summary per affected run without callsigns or message content.
+
+Automatic pilot replies and retries share a separate limit of 16 packets per callsign and 160 overall per UTC minute. OPS skips new replies over budget. Queued replies keep their original expiry. Manual dispatcher messages are unaffected.
+
+### Delay reports and turnarounds
+
+Send `DLY 20 WX` by TELEX to report 20 minutes of delay due to weather. Use 1–999 minutes and an optional short reason. In **ACARS**, select **Type → Open delays**. **Claim** takes responsibility, **Release** hands the report back and **Resolve** closes it. Admins can release another dispatcher's report. Reading or closing a report does not contact the aircraft. The original TELEX remains in the log and can be answered separately. Delay reports do not change the schedule or add minutes to the ETA.
+
+OPS acknowledges delay reports by default when the callsign is reachable. Admins can disable **DLY** in **Pilot requests**. Previously saved choices are preserved. This confirms receipt only. OPS never queues a delay receipt for later delivery.
+
+Automatic TELEX targets a reachable callsign on its Hoppie subnetwork. When the worker observes a landing, it expires pending automatic messages for that callsign and pauses automatic delivery, even if the callsign is still online. A new incoming TELEX such as `LOGON` or `START` reopens the link. The hold expires 24 hours after landing. Sending still requires a reachable callsign. OPS can only detect a PDC if the station actually receives it. When requesting clearance from ATC, send a separate company TELEX to resume automatic messages. Manual dispatch remains available subject to normal Hoppie checks. Landing detection depends on available flight telemetry.
+
+### Pegasus tracking reminder
+
+**Send Pegasus tracking reminder** is on by default when the vAMSYS Operations API is configured. It respects the fleet filter. Disable it in **Automatic TELEX** to opt out. OPS requires fresh vAMSYS data, a unique booking within two hours of scheduled departure, a matching VATSIM or IVAO flight plan and an online Hoppie callsign on that network.
+
+OPS waits two minutes to let the pilot start tracking. Starting Pegasus cancels the reminder. OPS attempts one SYSINFO per ATC connection and waits at least another minute before automatic DEPINFO. Movement ends eligibility, even if the aircraft stops again. Reminders are never queued. Clearing the cache removes the reminder history.
+
+### Arrival stand updates
+
+For airborne company flights within 150 NM of a supported VATSIM destination, **FLT INFO** shows the arrival stand and its [UKCP source](https://github.com/VATSIM-UK/uk-controller-api/blob/HEAD/docs/openapi.yaml) when available. `AUTO` is a system assignment, `USER` a user assignment, and `RESERVATION` and `VAA` identify the other allocators. The worker shares one assignment list across all flights and pilot requests in a run. Opening the dashboard does not contact UKCP.
+
+To receive changes, an admin must enable **Send stand updates after ARRINFO** under automatic TELEX (off by default). UKCP is currently the only provider. Keep automatic Arrival Info enabled. After a successful automatic ARRINFO with a matching VATSIM track, the worker reports a late assignment or a changed stand. Two successful lookups at least 30 seconds apart must show no assignment before OPS reports its disappearance. A provider outage does not count. Source-only changes are silent. No updates are sent within 4 NM or after landing. A change of flight, destination or network session ends tracking for that combination. Clearing the cache also clears watches, which expire after six hours without changes. Use `STANDINFO` for a fresh check.
 
 In **Pilot requests**, the VATSIM and IVAO controls require their respective feeds to be enabled in `.env`. An enabled feed makes its command available by default. A choice saved in OPS is retained when the feed is turned off and on again. `FRIENDS` includes VATSIM and IVAO data only when their feed and command are enabled.
 
@@ -94,7 +195,7 @@ Enable each widget in the OPS installation’s `.env`. Both default to disabled.
 <script src="https://ops.example.com/widgets/events.js" defer></script>
 ```
 
-The flight widget fetches data on load, every 60 seconds while visible, and when its tab becomes visible again. It shows ETD and ETA, then ATD and ATA as they become available. A delay is shown in minutes when a vAMSYS scheduled time is available for comparison. Callsigns link to VATSIM Radar or IVAO WebEye for live network flights, with vAMSYS as a fallback. Airports link to VATSIM Radar.
+The flight widget fetches data on load, every 60 seconds while visible, and when its tab becomes visible again. It uses the same gate times as the Flights list. The widget shows delays exceeding 15 minutes when a vAMSYS scheduled time is available. Callsigns link to VATSIM Radar or IVAO WebEye for live network flights, with vAMSYS as a fallback. Airports link to VATSIM Radar.
 
 Events list visible upcoming and ongoing vAMSYS activities and link to Phoenix. Cron refreshes `db/events.json` at most every 15 minutes. A failed refresh keeps the last successful list. Website requests read the local snapshots.
 
@@ -145,15 +246,19 @@ If your website uses a Content Security Policy, allow the OPS origin in its `scr
 
 OPS admins see a notice when the scheduled worker finds a newer GitHub release. **Later** and **×** hide that release for 24 hours for the current admin. **Update manually** opens the release page.
 
+**Upgrading to v1.0.2** requires both `TAXI_OUT_MIN` and `TAXI_IN_MIN` in your configuration. Set each to a whole number from 0 to 30 before deploying. Omit `CONX_MIN_TRANSFER_MIN` to use 45 minutes or set it to an integer from 1 to 180. Shorter connections remain visible and are flagged as tight. An empty value is invalid.
+
 1. Create `.maintenance` on the server and back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3`. Use a consistent [SQLite backup](https://www.sqlite.org/backup.html), or let in-flight requests and worker runs finish before copying the files.
 2. Download `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive.
-3. Deploy the supplied `.maintenance` marker and leave `MAINTENANCE=0`. The next cron run performs smoke checks and removes the marker on success. If it stays in place, check cron output. After it clears, verify OPS sign-in.
+3. Deploy the supplied `.maintenance` marker and leave `MAINTENANCE=0`. The next cron run backs up affected SQLite files, applies pending migrations from `migrations/`, performs smoke checks and removes the marker on success. If it stays in place, check cron output. After it clears, verify OPS sign-in.
 
 Set `MAINTENANCE=1` to deliberately pause OPS, cron and deployment checks.
 
+See [SQLite upgrades and recovery](docs/database-upgrades.md) for version checks, manual backups, migration failures and restore instructions. Use `php cli.php migrate:check` to rehearse without changing live databases. Keep `db/backups/` private and monitor disk usage. OPS rotates migration, manual and pre-restore backups separately. Review [backup retention](docs/database-upgrades.md#backup-retention) and remove obsolete unmarked copies manually.
+
 Maintainers publish releases through **Actions → Publish Release**. The workflow verifies the tagged archive, attaches `va-ops.zip` and uses the matching changelog section as release notes. See [Contributing](CONTRIBUTING.md#releases) for versioning and tagging.
 
-The OPS footer and its asset URLs use the shipped `VERSION` file. If you deploy asset changes between tagged releases under the same version, use a hard reload or purge the cached assets. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.0.0`, to refresh a previously cached script.
+OPS uses each local stylesheet and script’s modification time as its URL version. Deploy changed files with updated timestamps so browsers refresh them even within the same release. The footer, other assets and the fallback for unavailable timestamps use the shipped `VERSION` file. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.0.0`, to refresh a previously cached script.
 
 ## Configuration reference
 
@@ -191,7 +296,9 @@ The OPS footer and its asset URLs use the shipped `VERSION` file. If you deploy 
 | `VAMSYS_PILOT_SCOPE` | For OPS | `"identity:basic pilot:read"` | Space-separated permissions requested at sign-in. These two scopes cover the current OPS login. |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Optional | `10000` | Initially trigger Arrival Info above this altitude in feet. Defaults to 10,000. |
 | `ARRIVAL_MAX_DISTANCE_NM` | Optional | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles. Defaults to 150. |
-| `ARRIVAL_ETA_BUFFER_MIN` | Optional | `8` | Minutes added to the estimated arrival time. Defaults to 8. |
+| `TAXI_OUT_MIN` | Yes | `10` | Whole minutes from gate departure to take-off (0–30). |
+| `TAXI_IN_MIN` | Yes | `8` | Whole minutes from landing to gate arrival (0–30). |
+| `CONX_MIN_TRANSFER_MIN` | Optional | `45` | Flag shorter connections as tight (1–180 minutes). |
 
 ## Diagnostics and tests
 
@@ -201,7 +308,7 @@ The OPS footer and its asset URLs use the shipped `VERSION` file. If you deploy 
 | `php cli.php smoke` | Run regression tests and check configured live providers without sending TELEX or polling the inbox. |
 | `php cli.php help` | List commands for manual TELEX and resolving uncertain Arrival Info deliveries. |
 
-Run `php tests/regression.php` and `node --test tests/ops-actions.test.js` for offline regression coverage. GitHub Actions also checks syntax and the example configuration on PHP 8.2 and 8.5.
+Run `php tests/regression.php` and `node --test tests/ops-actions.test.js` for offline regression coverage. GitHub Actions checks syntax and the example configuration on PHP 8.2 and 8.5. See the [contribution guide](CONTRIBUTING.md#static-analysis) for PHPStan and ESLint checks and the [security policy](SECURITY.md) for private reporting.
 
 Cron reports `OUTAGE` when a feed fails, `OUTAGE ONGOING` at most hourly during continued failures, and `RECOVERED` when it returns. If the dashboard shows **Unknown**, check cron output and `LIVE_DATA_MAX_AGE_SECONDS`. The cache database and events snapshot can be rebuilt. Preserve the settings, ACARS and worker databases when diagnosing an issue.
 

@@ -1,0 +1,16 @@
+includes:
+    - phpstan-baseline.neon
+
+parameters:
+    level: 5
+    rememberPossiblyImpureFunctionValues: false
+    phpVersion: 80200
+    paths:
+        - ../../cli.php
+        - ../../cron.php
+        - ../../httpdocs
+        - ../../migrations
+        - ../../src
+        - ../../tests
+    parallel:
+        maximumNumberOfProcesses: 1

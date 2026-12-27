@@ -2,6 +2,7 @@ const board = document.querySelector('#messages-dashboard');
 const composerHost = document.querySelector('#composer-host');
 const activeFlightsPanel = document.querySelector('[data-active-flights]');
 const acarsAlerts = board ?? document.querySelector('[data-acars-alerts]');
+const telexWarning = document.querySelector('[data-telex-warning]');
 const dataHealthWarning = document.querySelector('[data-data-health]');
 const expandAllButton = board?.querySelector('[data-expand-all]');
 const pageActionNotice = document.querySelector('[data-action-notice]');
@@ -16,6 +17,7 @@ let flightListingRevision = 0;
 const pendingReads = new Map();
 const pendingResends = new Set();
 const pendingDeletes = new Set();
+const pendingDelays = new Set();
 const resendSubmissions = new Map();
 let notificationWorker;
 let viewRevision = 0;
@@ -143,8 +145,11 @@ function refreshPreviews(root, expandAll = false) {
 function showUnread(count) {
     if (!acarsAlerts) return;
     const notice = board?.querySelector('[data-message-notice]');
-    const label = count === 1 ? 'New message' : `${count} unread messages`;
-    if (notice) notice.textContent = count > 0 ? label : '';
+    const label = count === 1 ? '1 unread message' : `${count} unread messages`;
+    if (notice) {
+        notice.hidden = count === 0;
+        notice.textContent = count > 0 ? label + ' across all pages' : '';
+    }
     document.title = count > 0 && acarsAlerts.dataset.alerts === '1' ? `${label} · ${pageTitle}` : pageTitle;
 }
 
@@ -205,6 +210,29 @@ async function resendTelex(button) {
     report(result.success ? 'success' : 'error', result.message ||
         (result.success ? 'TELEX resent.' : 'Could not resend the TELEX.'));
     if (result.success) void pollMessages(true);
+}
+
+async function updateDelay(button) {
+    const id = button.closest('tr').dataset.messageId;
+    if (pendingDelays.has(id)) return;
+    const group = button.closest('[data-delay-revision]');
+    const body = new URLSearchParams({ action: 'delay', command: button.dataset.delayAction,
+        csrf: board.dataset.csrf, message_id: id, revision: group.dataset.delayRevision });
+    pendingDelays.add(id);
+    readRevision++;
+    for (const control of group.querySelectorAll('button')) control.disabled = true;
+    const report = beginActionFeedback(pageActionNotice, 'Updating delay report…');
+    try {
+        const data = await jsonRequest(window.location.pathname, { method: 'POST', body });
+        if (!data?.saved) throw new Error('Could not confirm the update.');
+        report('success', 'Delay report updated.');
+    } catch (error) {
+        report('error', error instanceof TypeError ? 'Could not confirm the update.' : error.message);
+    } finally {
+        pendingDelays.delete(id);
+        for (const control of group.querySelectorAll('button')) control.disabled = false;
+        void pollMessages(true);
+    }
 }
 
 async function deleteMessage(button) {
@@ -269,7 +297,7 @@ async function toggleMessageRead(button) {
         readRevision++;
         const current = board.querySelector(`[data-read-toggle="${id}"]`);
         current?.removeAttribute('aria-disabled');
-        if (pendingReads.size === 0) void pollMessages();
+        if (pendingReads.size === 0) void pollMessages(new URL(window.location.href).searchParams.get('type') === 'unread');
     }
 }
 
@@ -329,8 +357,6 @@ function initComposer(dialog) {
     const insert = form.querySelector('[data-insert]');
     const notice = dialog.querySelector('[data-action-notice]');
     const refreshHistory = initComposerHistory(dialog);
-    const bodyLimit = includesSayIntentions => Number(includesSayIntentions
-        ? form.dataset.sayintentionsLimit : form.dataset.hoppieLimit);
     const setBody = initTelexEditor(editor);
     dialog.querySelector('[data-close-dialog]').addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', event => {
@@ -349,7 +375,7 @@ function initComposer(dialog) {
     template.addEventListener('change', updateInsert);
     insert.addEventListener('click', () => {
         const inserted = setBody(template.selectedOptions[0].dataset.text);
-        beginActionFeedback(notice)(inserted ? '' : 'error', inserted ? '' : 'This template is too long for the selected networks.');
+        beginActionFeedback(notice)(inserted ? '' : 'error', inserted ? '' : 'This template is too long for the delivery route.');
         editor.focus();
     });
     form.addEventListener('reset', event => {
@@ -363,17 +389,10 @@ function initComposer(dialog) {
         if (form.getAttribute('aria-busy') === 'true') return;
         normalizeTelexField(editor);
         const body = new FormData(form);
-        const networks = body.getAll('networks[]');
-        const limit = bodyLimit(networks.includes('sayintentions'));
+        const limit = editor.maxLength;
         const message = wrapTelex(editor.value.replace(/^\n+|\n+$/g, ''));
-        let errorMessage = '';
-        if (networks.length === 0) {
-            errorMessage = 'Select at least one network.';
-        } else if (!message.trim() || message.length > limit || /[^\x20-\x7e\n]/.test(message)) {
-            errorMessage = `Enter between 1 and ${limit} characters in the message body using plain ASCII.`;
-        }
-        if (errorMessage) {
-            beginActionFeedback(notice)('error', errorMessage);
+        if (!message.trim() || message.length > limit || /[^\x20-\x7e\n]/.test(message)) {
+            beginActionFeedback(notice)('error', `Enter between 1 and ${limit} characters in the message body using plain ASCII.`);
             return;
         }
         body.set('message', message);
@@ -407,47 +426,124 @@ function initComposer(dialog) {
             form.removeAttribute('aria-busy');
         }
     });
-    form.addEventListener('change', () => {
-        const say = form.querySelector('[name="networks[]"][value="sayintentions"]:checked');
-        editor.maxLength = bodyLimit(Boolean(say));
-    });
     dialog.showModal();
+}
+
+function loadFlightWeather(dialog, briefingUrl) {
+    const fields = dialog.querySelectorAll('[data-metar]');
+    if (!fields.length) return;
+    const controller = new AbortController();
+    dialog.addEventListener('close', () => controller.abort(), { once: true });
+    const requests = new Map();
+    for (const field of fields) {
+        const station = field.dataset.metar;
+        if (!requests.has(station)) {
+            const url = new URL(briefingUrl);
+            url.searchParams.set('action', 'flight-weather');
+            url.searchParams.set('station', station);
+            requests.set(station, jsonRequest(url, { signal: controller.signal }).catch(() => null));
+        }
+        requests.get(station).then(data => {
+            if (controller.signal.aborted || !dialog.open) return;
+            const report = data?.report;
+            const unavailable = `${station} WX UNAVAIL - RETRY IN 5 MIN`;
+            field.textContent = report?.text || unavailable;
+            if (report?.fallback) {
+                const note = document.createElement('small');
+                note.textContent = 'Cached · ' + new Date(report.received * 1000).toISOString().slice(11, 16) + ' UTC';
+                field.append(note);
+                const expiry = setTimeout(() => {
+                    field.textContent = unavailable;
+                }, report.remaining * 1000);
+                controller.signal.addEventListener('abort', () => clearTimeout(expiry), { once: true });
+            }
+            field.removeAttribute('aria-busy');
+        });
+    }
 }
 
 async function openFlightInfo(button) {
     if (!composerHost || composerRequest || composerHost.querySelector('dialog[open]')) return;
-    composerRequest = button;
-    button.setAttribute('aria-busy', 'true');
-    const report = beginActionFeedback(pageActionNotice);
+    composerHost.innerHTML = `
+        <dialog class="ops-dialog flight-info" aria-labelledby="flight-info-title">
+            <header><h2 id="flight-info-title" tabindex="-1" autofocus>FLT INFO</h2>
+                <form method="dialog"><button>Close</button></form></header>
+            <div role="status" aria-label="Loading flight info">
+                <div class="flight-placeholder"></div>
+                <div class="flight-info-grid">
+                    <div class="flight-info-card flight-placeholder"></div>
+                    <div class="flight-info-card flight-placeholder"></div>
+                </div>
+            </div>
+            <p role="alert"></p><button type="button" hidden>Retry</button>
+        </dialog>`;
+    const dialog = composerHost.querySelector('dialog');
+    const loading = dialog.querySelector('[role="status"]');
+    const errorText = dialog.querySelector('[role="alert"]');
+    const retry = dialog.querySelector('button[type="button"]');
+    let controller;
+    dialog.addEventListener('close', () => {
+        controller?.abort();
+        dialog.remove();
+        if (dialog.dataset.openingTelex === 'true' || composerHost.querySelector('dialog[open]')) return;
+        const trigger = button.isConnected ? button
+            : button.dataset.flightMessage
+                ? board?.querySelector(`[data-flight-message="${CSS.escape(button.dataset.flightMessage)}"]`)
+                : activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(button.dataset.flightInfo)}"]`);
+        trigger?.focus({ preventScroll: true });
+    });
+    dialog.showModal();
     const url = new URL(window.location.href);
     url.searchParams.set('action', 'flight-info');
     url.searchParams.set('aircraft', button.dataset.flightInfo);
-    try {
-        const data = await jsonRequest(url);
-        if (typeof data?.flightInfo !== 'string') throw new Error('Flight info is unavailable.');
-        composerHost.innerHTML = data.flightInfo;
-        const dialog = composerHost.querySelector('dialog');
-        if (!dialog) throw new Error('Flight info is unavailable.');
-        dialog.addEventListener('close', () => {
-            dialog.remove();
-            if (dialog.dataset?.openingTelex === 'true') return;
-            const trigger = button.isConnected ? button
-                : activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(button.dataset.flightInfo)}"]`);
-            trigger?.focus({ preventScroll: true });
-        });
-        dialog.showModal();
-    } catch (error) {
-        report('error', error instanceof TypeError ? 'Could not load flight info.' : error.message);
-    } finally {
-        button.removeAttribute('aria-busy');
-        composerRequest = undefined;
+    url.searchParams.delete('flight_message');
+    url.searchParams.delete('flight_id');
+    if (button.dataset.flightMessage) url.searchParams.set('flight_message', button.dataset.flightMessage);
+    else if (button.dataset.flightId) url.searchParams.set('flight_id', button.dataset.flightId);
+
+    async function load() {
+        loading.hidden = false;
+        retry.hidden = true;
+        errorText.textContent = '';
+        controller = new AbortController();
+        // Session renewal and staff verification can each take up to 12 seconds.
+        const timeout = setTimeout(() => controller.abort(), 30000);
+        try {
+            const data = await jsonRequest(url, { signal: controller.signal });
+            if (!dialog.open) return;
+            const template = document.createElement('template');
+            template.innerHTML = data?.flightInfo ?? '';
+            const briefing = template.content.querySelector('dialog.flight-info');
+            if (!briefing) throw new Error('Flight info is unavailable.');
+            const closeFocused = document.activeElement === dialog.querySelector('form button');
+            dialog.dataset.flightCallsign = briefing.dataset.flightCallsign;
+            dialog.replaceChildren(...briefing.childNodes);
+            dialog.querySelector(closeFocused ? 'form button' : 'h2').focus({ preventScroll: true });
+            loadFlightWeather(dialog, url);
+        } catch (error) {
+            if (!dialog.open) return;
+            loading.hidden = true;
+            errorText.textContent = controller.signal.aborted ? 'Flight info timed out.'
+                : error instanceof TypeError ? 'Could not load flight info.' : error.message;
+            retry.hidden = false;
+        } finally {
+            clearTimeout(timeout);
+        }
     }
+    retry.addEventListener('click', load);
+    await load();
 }
 
 document.addEventListener('click', async event => {
+    showTappedTitle(event, pageActionNotice);
     const flightInfoButton = event.target.closest('[data-flight-info]');
     if (flightInfoButton) {
         await openFlightInfo(flightInfoButton);
+        return;
+    }
+    const delay = event.target.closest('[data-delay-action]');
+    if (delay && board) {
+        await updateDelay(delay);
         return;
     }
     const remove = event.target.closest('[data-delete-message]');
@@ -553,9 +649,13 @@ async function loadFlightListing(destination, mode, focus) {
 }
 
 activeFlightsPanel?.addEventListener('click', event => {
-    const link = event.target.closest('[data-flight-sort-link]');
+    const link = event.target.closest('[data-flight-sort-link], [data-flight-view]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (link.dataset.flightView) {
+        loadFlightListing(new URL(link.href), 'push', '[data-flight-view="' + CSS.escape(link.dataset.flightView) + '"]');
+        return;
+    }
     const region = link.closest('.flight-sort-mobile') ? '.flight-sort-mobile' : 'thead';
     loadFlightListing(new URL(link.href), 'replace', region + ' [data-flight-sort-link="' + CSS.escape(link.dataset.flightSortLink) + '"]');
 });
@@ -570,7 +670,7 @@ if (activeFlightsPanel) {
 }
 
 async function pollMessages(refresh = false) {
-    if ((!board && !activeFlightsPanel) || updatePending || pendingReads.size > 0 || pendingResends.size > 0 || pendingDeletes.size > 0 || listingRequest || filterTimer !== undefined) return;
+    if ((!board && !activeFlightsPanel) || updatePending || pendingReads.size > 0 || pendingResends.size > 0 || pendingDeletes.size > 0 || pendingDelays.size > 0 || listingRequest || filterTimer !== undefined) return;
     updatePending = true;
     const revision = readRevision;
     const view = viewRevision;
@@ -579,20 +679,29 @@ async function pollMessages(refresh = false) {
     url.searchParams.set('action', 'message-updates');
     url.searchParams.set('after', latestMessage);
     if (activeFlightsPanel) url.searchParams.set('active_flights', '1');
-    if (board && (refresh || board.querySelector('[data-pending-delivery]'))) url.searchParams.set('refresh', '1');
+    if (board) url.searchParams.set('flight_update', board.dataset.flightUpdate || '0');
+    if (board && (refresh || url.searchParams.get('type') === 'unread' || board.querySelector('[data-pending-delivery], [data-open-delay]'))) url.searchParams.set('refresh', '1');
     try {
         const data = await jsonRequest(url);
         if (revision !== readRevision || view !== viewRevision || pendingReads.size > 0) return;
+        if (telexWarning && typeof data.telexWarning === 'string' && telexWarning.textContent !== data.telexWarning) {
+            telexWarning.textContent = data.telexWarning;
+            telexWarning.hidden = !data.telexWarning;
+        }
         if (dataHealthWarning && typeof data.dataOutdated === 'boolean') {
             dataHealthWarning.hidden = !data.dataOutdated;
         }
         const messages = board?.querySelector('[data-messages]');
-        if (activeFlightsPanel && typeof data.activeFlights === 'string' && flightView === flightListingRevision
+        // Replacing a button between pointer-down and click cancels the tap.
+        const pressingFlight = document.querySelector('[data-flight-info]:active');
+        if (!pressingFlight && activeFlightsPanel && typeof data.activeFlights === 'string' && flightView === flightListingRevision
             && !flightListingRequest && !activeFlightsPanel.contains(document.activeElement)) {
             activeFlightsPanel.innerHTML = data.activeFlights;
         }
-        if (messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
+        if (!pressingFlight && messages && data.listing && (refresh || !messages.contains(document.activeElement))) {
             updateMessageListing(data);
+        } else if (messages && !data.listing) {
+            showAcarsUpdate(data);
         }
         if (acarsAlerts) {
             showUnread(data.unread);
@@ -605,7 +714,15 @@ async function pollMessages(refresh = false) {
     }
 }
 
+function showAcarsUpdate(data) {
+    if (!data.checkedUtc) return;
+    const updated = board.querySelector('[data-acars-updated]');
+    if (updated) updated.textContent = 'Updated ' + data.checkedUtc + ' UTC';
+    board.dataset.flightUpdate = String(data.flightUpdate ?? 0);
+}
+
 function updateMessageListing(data) {
+    showAcarsUpdate(data);
     const messages = board.querySelector('[data-messages]');
     const expandAll = expandAllButton?.getAttribute('aria-expanded') === 'true';
     const focusedResend = document.activeElement?.dataset.resendId;
@@ -634,6 +751,16 @@ function initMessageFilters(form) {
     const sortButtons = form.querySelectorAll('[data-message-sort]');
     const clearButtons = form.querySelectorAll('[data-clear-filter]');
     let cancelFeedback;
+    const unreadToggle = board.querySelector('[data-unread-toggle]');
+    function syncUnreadToggle(url) {
+        if (!unreadToggle) return;
+        const unread = url.searchParams.get('type') === 'unread';
+        unreadToggle.textContent = unread ? 'Reset filters' : 'Show unread';
+        unreadToggle.href = unread ? './acars#messages-dashboard' : './acars?type=unread#messages-dashboard';
+        unreadToggle.toggleAttribute('data-clear-filters', unread);
+        unreadToggle.hidden = false;
+    }
+    syncUnreadToggle(new URL(window.location.href));
     const filterToggle = board.querySelector('[data-message-filter-toggle]');
     if (filterToggle) {
         filterToggle.hidden = false;
@@ -697,6 +824,7 @@ function initMessageFilters(form) {
             if (listingRequest !== request) return;
             if (!data.listing) throw new Error('Could not refresh the message list.');
             updateMessageListing(data);
+            syncUnreadToggle(destination);
             showSortOrder(destination.searchParams.get('message_sort') === 'callsign' ? 'callsign' : 'time',
                 destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc');
             showUnread(data.unread);
