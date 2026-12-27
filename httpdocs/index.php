@@ -198,7 +198,7 @@ function runOps(): never
     if (!$config->opsReady() || !extension_loaded('curl') || !extension_loaded('sqlite3')) {
         page(503, 'OPS requires a configured vAMSYS login, an approved pilot list, and company callsign prefixes.');
     }
-    if (!in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['1', 'on'], true)) {
+    if (!WebSecurity::isHttps()) {
         page(403, 'OPS requires HTTPS.');
     }
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -211,7 +211,6 @@ function runOps(): never
 
     $directory = $config->databaseDirectory();
     if ($method === 'GET' && $action === 'login') {
-        require_once dirname(__DIR__) . '/src/WebSecurity.php';
         $retry = WebSecurity::retryAfter($directory, 'login', $_SERVER['REMOTE_ADDR'] ?? '');
         if ($retry) {
             header("Retry-After: $retry");
@@ -921,6 +920,8 @@ function settingsCheckbox(
 
 umask(0077);
 ini_set('display_errors', '0');
+require_once dirname(__DIR__) . '/src/WebSecurity.php';
+WebSecurity::transportHeaders();
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');

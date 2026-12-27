@@ -20,11 +20,12 @@ function publicApiResponse(int $status, array $data, string $cacheControl = 'no-
 
 umask(0077);
 ini_set('display_errors', '0');
+require_once dirname(__DIR__) . '/src/WebSecurity.php';
+WebSecurity::transportHeaders();
 header('Content-Type: application/json; charset=UTF-8');
 header('X-Content-Type-Options: nosniff');
 header('Access-Control-Allow-Origin: *');
 
-require_once dirname(__DIR__) . '/src/WebSecurity.php';
 try {
     $retry = WebSecurity::retryAfter(dirname(__DIR__) . '/db', 'api', $_SERVER['REMOTE_ADDR'] ?? '');
 } catch (Throwable) {

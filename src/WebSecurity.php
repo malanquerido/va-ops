@@ -8,6 +8,18 @@ use RuntimeException;
 
 final class WebSecurity
 {
+    public static function isHttps(): bool
+    {
+        return in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['1', 'on'], true);
+    }
+
+    public static function transportHeaders(): void
+    {
+        if (self::isHttps()) {
+            header('Strict-Transport-Security: max-age=31536000');
+        }
+    }
+
     /** Return seconds until the next UTC minute, or zero when admitted. */
     public static function retryAfter(string $directory, string $endpoint, string $address, ?int $now = null): int
     {

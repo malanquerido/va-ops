@@ -32,6 +32,8 @@ location ~* ^/(?:\.env(?:\.|/|$)|(?:db|sessions|src|migrations|\.git)(?:/|$)) {
 }
 ```
 
+OPS and API HTTPS responses enable HSTS for one year on this host only. If a proxy terminates TLS, configure the trusted server to pass `HTTPS=on` to PHP for secure requests. Set the same policy on the HTTPS server for static files and server-generated errors.
+
 OPS limits sign-in starts to 10 per client IP and 120 overall per minute. The public API allows 120 per IP and 1,200 overall per minute. Clients receiving HTTP 429 should wait for `Retry-After`. Behind a reverse proxy, configure the web server to set `REMOTE_ADDR` from trusted proxies only.
 
 ### Schedule the worker
