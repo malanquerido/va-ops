@@ -49,7 +49,7 @@ Create a feature branch from `develop` and open a pull request into `develop` wi
 
 Read the [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) and confirm your acceptance in the pull request. Each contributor must accept before their contribution can be merged. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
 
-Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Use `develop` for MQT integration testing. After testing, propose a release from `develop` to `main` by pull request. Keep `main` stable. Direct pushes to `main` require explicit approval for that change.
+Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Use `develop` for integration testing. After testing, propose a release from `develop` to `main` by pull request. Keep `main` stable. Direct pushes to `main` require explicit approval for that change.
 
 ## Releases
 

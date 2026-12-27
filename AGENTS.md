@@ -1,19 +1,20 @@
 # Working on ACARS & OPS
 
-ACARS & OPS is a PHP application for virtual airlines. Keep it portable across airlines and hosting environments. Reuse existing code and keep the frontend in plain JavaScript and CSS unless a change has a clear need for an additional dependency.
+ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CSS. Keep it portable across virtual airlines. Reuse existing code and avoid new runtime dependencies.
 
-## Collaboration and GitHub
+## Contributing
 
-- Check the current branch and working tree before changing or staging files. Preserve existing edits and stage only the scope authorized for the current push.
-- Start feature branches from `develop` and target `develop` for MQT testing. A push request applies to the current development branch. Promote tested changes to `main` only with explicit owner approval.
-- Treat discussion and design questions as requests for input. Start implementation when asked to proceed, and resolve routine, reversible details within that scope.
-- Follow [CONTRIBUTING.md](CONTRIBUTING.md) for branches and pull requests. The repository owner has final approval for each PR merge. Wait for authorization before pushing, merging, tagging or publishing. A direct push to `main` requires the owner's approval for that change.
-- Check the GitHub Actions **Merge checks** result before merging. Report the resulting commit or PR and distinguish a successful push from completed checks and a verified deployment.
-- Keep user-facing changes under the upcoming release heading in [CHANGELOG.md](CHANGELOG.md), marked `(Unreleased)`, for example `## v1.0.2 (Unreleased)`. Use **New**, **Changed**, **Removed** and **Fixed** as applicable.
-- Start releases at `v1.0.0`. Use `v1.0.0-1` for the first hotfix to `v1.0.0`, `v1.0.1` for a dot release with smaller changes, `v1.1.0` for a minor release with new features, and `v2.0.0` for a major UI redesign or rewrite. Contributors can propose a release type. The repository owner decides how to classify and schedule changes.
-- Use a lowercase letter directly after the version for commit builds. For example, `v1.0.2a` is the first test or beta build for `v1.0.2`, followed by `v1.0.2b` if needed. These builds deploy automatically only to MQT. Keep their changelog entries under the upcoming release's draft heading and skip release tags, ZIP publication, and the **Publish Release** workflow. Hyphenated numbers such as `v1.0.2-1` and `v1.0.2-2` designate official hotfix releases.
-- For a release, finalize the changelog entries, remove `(Unreleased)` from the version heading, and update `VERSION` and both widget headers to match the release tag. Use **Publish Release** to verify the tagged ZIP and publish notes from that version's changelog section.
-- Agree on substantial changes before expanding scope. Keep the README focused on the current setup and usage. Add brief code comments where a constraint or reason would otherwise be hard to infer.
+- Check the branch and working tree first. Preserve existing edits and keep commits focused. Follow [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests) for branches, reviews and approvals.
+- Agree on substantial changes before implementation. Verify that Git uses the intended contributor identity. Obtain authorization before pushing, merging, tagging or publishing.
+- Write public documentation in concise English. Keep setup and usage in [README.md](README.md). Keep personal instructions and deployment-specific details outside the repository.
+- Record user-facing changes under the upcoming version marked `(Unreleased)` in [CHANGELOG.md](CHANGELOG.md). Use short bullets with a bold topic and one clear outcome. Put required upgrade steps first and link to detailed instructions.
+
+## Releases
+
+- Follow [the release guide](CONTRIBUTING.md#releases). Test builds with a letter suffix skip tagging and publication.
+- Finalize the changelog heading, `VERSION` and both widget headers before the release PR. Prefer one squash commit per release on `main`. Wait for **Merge checks** and owner approval.
+- Verify the merged commit and checks before tagging. Run **Publish Release** and verify the ZIP, embedded commit ID, notes and Latest status. Keep published tags fixed.
+- Compare branch contents and history after a squash merge. Preserve new development work. Obtain explicit approval before rewriting history and back up affected refs first. Report push, CI, publication and deployment status separately.
 
 ## Configuration and deployment
 
@@ -23,10 +24,15 @@ ACARS & OPS is a PHP application for virtual airlines. Keep it portable across a
 - Keep real credentials, production URLs, logs, database contents, session files and production examples with identifying details out of Git and public artifacts. Track only placeholders in `db/` and `sessions/`. Keep the server’s `.well-known/` outside deployment artifacts.
 - Serve `httpdocs/` as the document root. Schedule `cron.php` as a PHP script once per minute without arguments. Keep diagnostics in `cli.php`. Use the deployment procedure in [README.md](README.md) so updates preserve runtime files and work without hosting-specific post-deploy hooks.
 - A deployed `.maintenance` marker triggers the target environment’s smoke checks on the next cron run. The worker clears it on success and keeps it on failure. `MAINTENANCE=1` deliberately pauses both processing and the deployment smoke checks.
-- During private development, the test installation can be replaced as a unit. Keep `settings.sqlite3` usable and discuss any schema change to it with the repository owner before implementation. Other SQLite databases and session files can be rebuilt. Keep deployment backup guidance for production in the README.
+- Preserve installed data across upgrades. Follow [SQLite upgrades and recovery](docs/database-upgrades.md). Add ordered migrations under `migrations/`, update `Schema::TARGETS` and test both fresh installations and upgrades. Get owner approval before any `settings.sqlite3` schema change.
+- Keep `httpdocs/index.php` as the entry point. Register modules in `src/Runtime.php` and keep maintenance boot independent of providers and databases. Follow [the OPS architecture guide](CONTRIBUTING.md#working-on-ops) and retain the linked footer credit.
+- Limit CPU and memory use in the scheduled worker. Reuse cached feeds, index candidates and bound provider calls. Avoid per-flight polling and unbounded position histories. Keep external requests off the initial FLT INFO rendering path.
 
 ## Behavior to preserve
 
+- Read [flight matching](docs/flight-matching.md) before changing flight identity, previews, diversions or routing. A callsign can be reused. Keep message history tied to the confirmed flight. A provisional display link alone cannot authorize delivery.
+- Keep estimates and time selection in `FlightForecast` and `FlightTimes`. Follow [the time and connection rules](README.md#onward-flights-and-ops-overview). ARRINFO uses ELDT for cockpit ETA and CONX uses EIBT.
+- Follow [the pilot command guide](CONTRIBUTING.md#adding-pilot-commands) for every new command. Preserve shared limits, cooldowns, opt-outs and the need for fresh contact after landing.
 - Match company callsigns by configured prefix. Station overrides apply to sending and receiving. Optional integrations stay disabled when their required configuration is absent.
 - Refresh live feeds in the worker. Use freshness rules for dashboard **Unknown** states and retain the last successful long-lived catalogue until a replacement is available. Report outages at onset, hourly while ongoing, and on recovery through cron output.
 - Send manual **Send** and **Resend** requests immediately. The worker handles automatic notifications and pilot-command replies. Use the existing Hoppie reachability checks before sending. Route departure and arrival runway parsing through general ATIS rules.
@@ -35,6 +41,6 @@ ACARS & OPS is a PHP application for virtual airlines. Keep it portable across a
 
 ## Verification
 
-- Run `php tests/regression.php`, `node --test tests/ops-actions.test.js` and syntax checks on changed PHP and JavaScript before an approved push. CI covers PHP 8.2 and 8.5.
+- Run `php tests/regression.php`, `node --test tests/ops-actions.test.js` and syntax checks on changed PHP and JavaScript before an approved push. See [the checks guide](CONTRIBUTING.md#checks) for web, Apache, PHPStan and ESLint checks. CI covers PHP 8.2 and 8.5. Report any checks skipped.
 - Use `php cli.php check` to validate configuration and initialize SQLite. Use `php cli.php smoke` on a configured deployment to run regression checks and verify provider connectivity.
 - For UI changes, check the normal signed-in workflow and a narrow mobile viewport, around 390 px wide. Exercise pending, success and error behavior when the change involves a request. Report what you verified and any checks still pending.
