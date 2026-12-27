@@ -14,7 +14,7 @@ function flightInfoSchedule(array $vamsys, ?array $timing): ?array
     $scheduled = $vamsys[$arrival ? 'sta' : 'std'] ?? null;
     $difference = $arrival ? FlightPhase::scheduleDifference($scheduled, $timing['value'])
         : FlightForecast::departureDelay($scheduled, $timing ?? ['value' => $vamsys['atd'] ?? null],
-            $vamsys['taxi_out'] ?? Config::DEFAULT_TAXI_OUT);
+            $vamsys['taxi_out'] ?? null);
     if ($difference === null) {
         return null;
     }

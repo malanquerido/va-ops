@@ -38,6 +38,8 @@ runCli(static function (): int {
     }
 
     try {
+        $taxiOut = $config->taxiOutMinutes();
+        $taxiIn = $config->taxiInMinutes();
         requireExtension('curl');
         requireExtension('sqlite3');
         (new MigrationRunner($directory))->migrate(automatic: true);
@@ -163,12 +165,12 @@ runCli(static function (): int {
         $matches = [];
         if (($ops !== null || $dispatchers !== []) && $vamsys !== null) {
             $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
-            $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report, $sayFlights,
-                SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
+            $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report,
+                $taxiOut, $taxiIn, $sayFlights, SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
-                taxiInMinutes: $config->taxiInMinutes(), taxiOutMinutes: $config->taxiOutMinutes(), registry: $log->registry());
+                registry: $log->registry());
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
             if (!empty($boardSnapshot['sources']['vatsim'])) {

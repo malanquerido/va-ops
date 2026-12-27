@@ -8,9 +8,6 @@ use RuntimeException;
 
 final class Config
 {
-    public const DEFAULT_TAXI_OUT = 10;
-    public const DEFAULT_TAXI_IN = 8;
-
     private function __construct(private array $values, private string $root, private bool $useEnvironment)
     {
     }
@@ -59,14 +56,23 @@ final class Config
         return $value;
     }
 
+    private function taxiMinutes(string $key): int
+    {
+        $value = filter_var($this->get($key), FILTER_VALIDATE_INT);
+        if ($value === false || $value < 0 || $value > 30) {
+            throw new RuntimeException("Set {$key} to a whole number from 0 to 30.");
+        }
+        return $value;
+    }
+
     public function taxiOutMinutes(): int
     {
-        return $this->number('TAXI_OUT_MIN', self::DEFAULT_TAXI_OUT, 0, 120);
+        return $this->taxiMinutes('TAXI_OUT_MIN');
     }
 
     public function taxiInMinutes(): int
     {
-        return $this->number('TAXI_IN_MIN', self::DEFAULT_TAXI_IN, 0, 120);
+        return $this->taxiMinutes('TAXI_IN_MIN');
     }
 
     public function databaseDirectory(): string

@@ -166,6 +166,8 @@ final class ActiveFlights
         Vatsim $vatsim,
         array $prefixes,
         Closure $report,
+        int $taxiOutMinutes,
+        int $taxiInMinutes,
         ?Closure $sayFlights = null,
         bool $sayTelexEnabled = false,
         ?Airports $airports = null,
@@ -174,9 +176,7 @@ final class ActiveFlights
         bool $includeBookings = false,
         ?Ukcp $ukcp = null,
         ?Connections $connections = null,
-        int $taxiInMinutes = Config::DEFAULT_TAXI_IN,
         ?FlightRegistry $registry = null,
-        int $taxiOutMinutes = Config::DEFAULT_TAXI_OUT,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);

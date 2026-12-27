@@ -63,9 +63,9 @@ final class FlightForecast
         return $off === null ? null : ['label' => $tobt !== null ? 'TOBT' : 'EOBT', 'value' => $off];
     }
 
-    private static function taxiOut(array $flight): int
+    private static function taxiOut(array $flight): ?int
     {
-        return $flight['vamsys']['taxi_out'] ?? $flight['vatsim']['taxi_out'] ?? $flight['ivao']['taxi_out'] ?? Config::DEFAULT_TAXI_OUT;
+        return $flight['vamsys']['taxi_out'] ?? $flight['vatsim']['taxi_out'] ?? $flight['ivao']['taxi_out'] ?? null;
     }
 
     private static function shift(string $clock, int $minutes): string
@@ -73,10 +73,13 @@ final class FlightForecast
         return gmdate('Hi', 3600 * (int) substr($clock, 0, 2) + 60 * ((int) substr($clock, 2, 2) + $minutes)) . 'Z';
     }
 
-    public static function departureDelay(?string $std, ?array $departure, int $taxiOut = Config::DEFAULT_TAXI_OUT): ?int
+    public static function departureDelay(?string $std, ?array $departure, ?int $taxiOut): ?int
     {
-        $planned = $std !== null && in_array($departure['label'] ?? '', ['CTOT', 'ATOT'], true)
-            ? self::shift($std, $taxiOut) : $std;
+        $runway = in_array($departure['label'] ?? '', ['CTOT', 'ATOT'], true);
+        if ($runway && ($std === null || $taxiOut === null)) {
+            return null;
+        }
+        $planned = $runway ? self::shift($std, $taxiOut) : $std;
         return FlightPhase::scheduleDifference($planned, $departure['value'] ?? null);
     }
 
@@ -87,7 +90,8 @@ final class FlightForecast
             return $departure['value'];
         }
         $off = $departure['value'] ?? $flight['vamsys']['std'] ?? null;
-        $target = $off === null ? null : self::shift($off, self::taxiOut($flight));
+        $taxiOut = self::taxiOut($flight);
+        $target = $off === null || $taxiOut === null ? null : self::shift($off, $taxiOut);
         $slot = $flight['vatsim']['ctot'] ?? null;
         return $slot !== null && ($target === null || FlightPhase::scheduleDifference($target, $slot) > 0) ? $slot : $target;
     }
@@ -111,7 +115,11 @@ final class FlightForecast
         $initial = $phase === '' || $phase === 'airborne' || !empty($leg['booking_only'])
             ? self::initialClimb($sample['phase'] ?? null, max($sample['cruise_count'] ?? 0, $leg['cruise_count'] ?? 0))
             : self::initialClimb($phase, $leg['cruise_count'] ?? 0);
-        $taxi = $leg['taxi_in'] ?? $network['taxi_in'] ?? Config::DEFAULT_TAXI_IN;
+        $taxi = $leg['taxi_in'] ?? $network['taxi_in'] ?? null;
+        if ($taxi === null) {
+            // Older cached rows lack taxi times. Wait for the worker to refresh them.
+            return null;
+        }
         $sta = $leg['sta'] ?? null;
         if ($airborne && !$initial) {
             $landing = $leg['eldt_at'] ?? $sample['eta'] ?? null;
