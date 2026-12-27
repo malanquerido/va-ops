@@ -98,6 +98,7 @@ runCli(static function (): int {
             return 0;
         }
         $log->expireAutomatic(time());
+        $limits = new TelexLimits($cache);
         $dispatchers = [];
         $lastPollStarted = null;
         foreach ($hoppie as $network => $client) {
@@ -118,7 +119,7 @@ runCli(static function (): int {
             $departures = new Departures($vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log,
                 $isVatsim ? $viff : null, $ivao);
             $requests = new Requests($client, $vatsim, array_keys($routes), $report, $settings, $cache, $log,
-                $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao);
+                $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao, $limits);
             $batches = [];
             foreach ($stations as $station) {
                 $lastPollStarted = hrtime(true);
@@ -250,6 +251,9 @@ runCli(static function (): int {
             null, 'Cron worker');
     } finally {
         try {
+            if (isset($limits) && ($summary = $limits->summary()) !== null) {
+                logLine($summary);
+            }
             $exitCode = isset($http) ? $http->notify(logLine(...), time()) : 1;
         } finally {
             fclose($lock);

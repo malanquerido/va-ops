@@ -139,8 +139,8 @@ function exercise(string $directory): void
         && str_starts_with($replies[3]['form']['packet'], "FLTINFO FROM EXC\n\nFLIGHT  DEP  ARR  NAME\nSOME DATA UNAVAILABLE."),
         'Use SYSINFO for TEST, send a flight-info feed outage reply, and skip ONLINE.');
     $nextRun = new Requests($hoppie, new Vatsim($http, $cache), ['AB'], $report, $settings, $cache);
-    expect($nextRun->poll('EXC') && end($http->calls)['service'] === 'Hoppie telex',
-        'Handle the same command again on the next worker run.');
+    expect($nextRun->poll('EXC') && end($http->calls)['service'] === 'Hoppie poll',
+        'Do not repeat login acknowledgements across workers inside the cooldown.');
 
     $http = new FakeHttp(['Hoppie ping' => ['ok']]);
     (new Hoppie($http, 'test-logon', ['EXV']))->ping('EXV');
@@ -1627,6 +1627,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         'Share one UKCP lookup across ARRINFO without ATIS and duplicate STAND requests.');
     expect($arrivals->assignedStand('EGLL', 'EXV401A') === null && $arrivals->assignedStand('EDDH', 'EXV401') === null,
         'Ignore assignments for another callsign or airport.');
+    $cache->expire('telex-command:EXV401:STAND:');
     $ivaoHttp = new FakeHttp([
         'Hoppie IVAO poll' => ['ok {EXV401 telex {STAND}}'],
         'Hoppie IVAO ping' => ['ok {EXV EXV401}'],
@@ -1656,6 +1657,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         $settings->setTelexEnabled($name, true);
     }
     $settings->saveTelexText('HELP', 'DISPATCH OPERATIONS HELP');
+    $cache->expire('telex-command:EXV401:HELP:');
     $firstCall = count($http->calls);
     (new Requests($hoppie, $vatsim, ['EXV'], $report, $settings, $cache, null, $map, $tracker, $arrivals, $departures))->poll('EXV');
     $helpPages = array_column(array_column(array_filter(array_slice($http->calls, $firstCall),
@@ -2461,6 +2463,7 @@ function exerciseConnections(string $directory, Settings $settings, Cache $cache
     $requests = new Requests(new Hoppie($http, 'test', ['EXV']), new Vatsim($http, $cache), ['EXV'], $report, $settings, $cache, $log);
     $requests->respond(['EXV' => $requests->receive('EXV')], $board);
     expect(end($http->calls)['form']['packet'] === $reply, 'Respond to CONX using only the supplied board.');
+    $cache->expire('telex-command:EXV701:CONX:');
     $offline = new FakeHttp(['Hoppie poll' => ['ok {EXV701 telex {CONX}}'], 'Hoppie ping' => ['ok {EXV}']]);
     $requests = new Requests(new Hoppie($offline, 'test', ['EXV']), new Vatsim($offline, $cache), ['EXV'], $report, $settings, $cache, $log);
     $pending = $log->pendingAutomaticReplies('EXV', Hoppie::VATSIM);
@@ -3346,6 +3349,7 @@ function runRegressionTests(): void
         exercise($directory);
         exerciseWebLimits($directory);
         exerciseTelexLimits($directory);
+        exerciseCommandCooldowns($directory);
         echo "Offline regression checks passed.\n";
     } finally {
         foreach (glob($directory . '/backups/*') ?: [] as $backup) {

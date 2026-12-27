@@ -115,7 +115,27 @@ After three consecutive cruise observations, during subsequent step climbs or du
 
 ### Incoming message limits
 
-Hoppie sender callsigns are unauthenticated. Verify sensitive requests independently. Across all stations and networks, OPS accepts up to 20 incoming messages per callsign and 200 overall per UTC minute. Excess messages are discarded before storage. Automatic pilot replies, including `CONX`, `DLY` and retries, share a separate budget of 16 packets per callsign and 160 overall per minute. New replies over budget are skipped. Existing queued replies keep their original expiry.
+Hoppie does not authenticate sender callsigns. Verify sensitive requests independently. OPS counts incoming messages across all stations and networks using the time of each poll.
+
+| Rolling window | Per callsign | All callsigns |
+|---|---:|---:|
+| 1 minute | 15 | 200 |
+| 10 minutes | 40 | 800 |
+| 1 hour | 100 | 3,000 |
+
+Pilots can request different information in one batch. Repeated commands from the same callsign count toward the limits and have these cooldowns.
+
+| Minimum interval | Commands |
+|---|---|
+| 60 seconds shared | `LOGON`, `LOGIN`, `START` |
+| 60 seconds per airport | `METAR` |
+| 60 seconds per identical report | `DLY`. Changes to minutes or reason are accepted immediately. |
+| 60 seconds each | `STAND`, `TEST` |
+| 120 seconds each | Other commands, including `HELP`, `CONX`, `DEPINFO`, `ARRINFO` and flight lists |
+
+Free text has no cooldown. OPS discards excess incoming messages and repeated enabled commands before storage, without sending a warning. Limits clear automatically. The worker logs one summary per affected run without callsigns or message content.
+
+Automatic pilot replies and retries share a separate limit of 16 packets per callsign and 160 overall per UTC minute. OPS skips new replies over budget. Queued replies keep their original expiry. Manual dispatcher messages are unaffected.
 
 ### Delay reports and turnarounds
 

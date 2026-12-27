@@ -24,23 +24,40 @@ function exerciseTelexLimits(string $directory): void
 {
     $cache = new Cache($directory);
     $limits = new TelexLimits($cache);
+    $cache->expire('telex-incoming');
+    $batch = static fn (string $sender, int $size = 15) => array_fill(0, $size, ['from' => $sender]);
+    expect($limits->summary() === null, 'No limit event on a quiet run.');
+    foreach ([0 => 15, 60 => 15, 120 => 10, 599 => 0, 600 => 15, 660 => 15, 720 => 10,
+        1200 => 15, 1260 => 5, 3599 => 0, 3600 => 15] as $at => $expected) {
+        expect(count($limits->incoming($batch('EXV1', 16), $at)) === $expected, "Rolling sender limits at $at.");
+    }
+    $cache->expire('telex-incoming');
+    $crowd = array_merge(...array_map(static fn ($n) => $batch("EXV$n"), range(1, 14)));
+    for ($window = 0; $window < 4; ++$window) {
+        for ($minute = 0; $minute < 4; ++$minute) {
+            $at = 600 * $window + 60 * $minute;
+            // Each minute uses fresh callsigns to isolate the global limits.
+            $poll = array_map(static fn ($m) => ['from' => $m['from'] . "A$at"], $crowd);
+            $expected = $window === 3 && $minute === 3 ? 0 : 200;
+            expect(count($limits->incoming($poll, $at)) === $expected, "Global minute and hour limits at $at.");
+        }
+        expect(!$limits->incoming($batch('EXVNEW'), $at + 60), 'Enforce the shared ten-minute or hourly budget.');
+    }
+    $next = new TelexLimits(new Cache($directory));
+    expect(!$next->incoming($batch('EXVNEW'), 3599) && count($next->incoming($batch('EXVNEW'), 3600)) === 15,
+        'Global limits survive a restart and release capacity as messages age out.');
+    $cache->expire('telex-incoming');
     for ($i = 0; $i < 10; ++$i) {
         $sender = "EXV$i";
-        $batch = array_fill(0, 21, ['from' => $sender, 'text' => 'DLY 20 WX']);
-        expect(count($limits->incoming($batch, 60)) === 20 && !$limits->incoming($batch, 61), 'Cap stored messages by sender.');
         expect($limits->reserve($sender, 15, 60) && !$limits->reserve($sender, 2, 60)
             && $limits->reserve($sender, 1, 60), 'Reserve complete replies only.');
     }
-    $next = new TelexLimits(new Cache($directory));
-    $batch = [['from' => 'EXV99', 'text' => 'CONX']];
-    expect(!$next->incoming($batch, 119) && !$next->reserve('EXV99', 1, 119)
-        && $next->incoming($batch, 120) === $batch && $next->reserve('EXV99', 1, 120),
-        'Global limits survive worker restarts and reset next minute.');
+    expect(!$next->reserve('EXV99', 1, 119) && $next->reserve('EXV99', 1, 120), 'Reset outbound capacity each minute.');
 
     // Leave one outbound slot and two inbound slots for a real poll, even across a minute boundary.
     $now = time();
+    $limits->incoming($batch('EXV88', 13), $now);
     foreach ([$now, $now + 60] as $at) {
-        $limits->incoming(array_fill(0, 18, ['from' => 'EXV88']), $at);
         $limits->reserve('EXV88', 15, $at);
     }
     $http = new FakeHttp([
@@ -71,4 +88,58 @@ function exerciseTelexLimits(string $directory): void
     $requests->poll('EXV');
     expect(!$cache->has('hoppie-logon-reply:' . $client->network() . ':EXV89'),
         'A skipped logon receipt must not block other automatic traffic.');
+}
+
+function exerciseCommandCooldowns(string $directory): void
+{
+    $cache = new Cache($directory);
+    $limits = new TelexLimits($cache);
+    $settings = new Settings($directory);
+    foreach (['LOGON', 'START', 'DEPINFO', 'CONX', 'HELP', 'DLY'] as $name) {
+        $settings->setTelexEnabled($name, true);
+    }
+    $log = new OpsLog($directory);
+    $report = static fn (string $error) => throw new \RuntimeException($error);
+    $commands = ['LOGON', 'DEPINFO', 'METAR EDDF', 'METAR EDDM', 'METAR EDDN', 'CONX', 'HELP'];
+    $packet = static fn (string $text) => " {EXV81 telex {{$text}}}";
+    $http = new FakeHttp(['Hoppie poll' => ['ok' . implode('', array_map($packet, $commands))]]);
+    $requests = new Requests(new Hoppie($http, 'fixture', ['EXV']), new Vatsim($http, $cache),
+        ['EXV'], $report, $settings, $cache, $log, limits: $limits);
+    expect(array_column($requests->receive('EXV'), 'text') === $commands && $limits->summary() === null,
+        'Allow multiple requests and distinct weather stations in one poll.');
+
+    $duplicates = ['LOGIN', 'START', 'metar eddf', 'CONX', 'HELP'];
+    $http = new FakeHttp(['Hoppie IVAO poll' => ['ok' . implode('', array_map($packet, $duplicates))]]);
+    $requests = new Requests(new Hoppie($http, 'fixture', ['EXC'], network: Hoppie::IVAO),
+        new Vatsim($http, $cache), ['EXV'], $report, $settings, $cache, $log, limits: $limits);
+    expect($requests->poll('EXC') && count($http->calls) === 1 && !$log->history('EXV81', ['EXC']),
+        'Suppress duplicates across networks and stations before storage, presence checks and weather lookups.');
+
+    $http = new FakeHttp([
+        'Hoppie poll' => ['ok {EXV82 telex {DLY 20 WX}} {EXV82 telex {dly   20 wx}} {EXV82 telex {DLY 20 ATC}}'
+            . ' {EXV82 telex {DLY 25 ATC}} {EXV82 telex {HELLO}} {EXV82 telex {HELLO}}'],
+        'Hoppie ping' => ['ok {EXV EXV82}'],
+        'Hoppie telex' => ['ok', 'ok', 'ok'],
+    ]);
+    $requests = new Requests(new Hoppie($http, 'fixture', ['EXV']), new Vatsim($http, $cache),
+        ['EXV'], $report, $settings, $cache, $log, limits: $limits);
+    expect($requests->poll('EXV') && count($log->history('EXV82', ['EXV'])) === 8 && count($http->calls) === 5,
+        'Allow changed delay reasons, changed minutes and repeated manual messages.');
+    expect($limits->summary() === 'Hoppie limits: 0 incoming dropped, 6 repeated commands suppressed, 0 replies limited.',
+        'Summarize all stations without callsigns or message bodies.');
+
+    foreach ([...array_keys(Settings::TELEX_REPLIES), 'FUTURE'] as $command) {
+        $name = $command === 'START' ? 'LOGON' : $command;
+        $suffix = $name === 'DLY' ? hash('sha256', '') : '';
+        $key = "telex-command:EXV83:$name:$suffix";
+        $cache->expire($key);
+        $ttl = in_array($name, ['LOGON', 'METAR', 'DLY', 'STAND', 'TEST'], true) ? 60 : 120;
+        $start = time();
+        expect($limits->claimCommand('EXV83', $command) && !$limits->claimCommand('EXV83', $command),
+            "Apply a cooldown to $command.");
+        $until = $cache->cached($key)['until'];
+        expect($until >= $start + $ttl && $until <= time() + $ttl, "Check $command cooldown duration.");
+        $cache->expire($key);
+        expect($limits->claimCommand('EXV83', $command), 'Restore service after expiry.');
+    }
 }

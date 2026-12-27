@@ -20,6 +20,12 @@ Run `bash tests/web.sh` to check response headers and rate limits. With Apache 2
 
 The regression suites run offline. The configuration check reads your local `.env` and initializes SQLite. Run `php cli.php smoke` against a configured environment when you need to verify provider connectivity.
 
+## Adding pilot commands
+
+Register commands in `Settings::TELEX_REPLIES` and handle them through `Requests::receive()`, `reply()` and `sendReplies()`. This applies the [shared message limits](README.md#incoming-message-limits) and a 120-second cooldown per command and callsign. Keep provider lookups after the limit checks.
+
+Normalize aliases and arguments before claiming a command. Only vary the cooldown by a validated argument when distinct requests need independent replies. Keep message text out of cache keys and logs. Cover duplicates, legitimate changes and expiry in `tests/security.php`.
+
 ## Pull requests
 
 Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the README for changes to setup or usage. Reuse shared code and document constraints in the code where they matter.

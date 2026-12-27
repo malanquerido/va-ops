@@ -12,7 +12,7 @@ final class Requests
     private const CPDLC_LOGON_COOLDOWN = 900;
 
     private TelexLimits $limits;
-    private array $repliedCommands = [];
+    private array $pendingLogons = [];
     private ?array $board = null;
 
     public function __construct(
@@ -28,8 +28,9 @@ final class Requests
         private ?Arrivals $arrivals = null,
         private ?Departures $departures = null,
         private ?Ivao $ivao = null,
+        ?TelexLimits $limits = null,
     ) {
-        $this->limits = new TelexLimits($cache);
+        $this->limits = $limits ?? new TelexLimits($cache);
     }
 
     public function poll(string $station): bool
@@ -65,12 +66,22 @@ final class Requests
                 $airport = icaoCode(trim(substr($command, 5)));
                 $command = 'METAR';
             }
+            $delay = OpsLog::delayMinutes($command);
+            $argument = $delay === null ? ($airport ?? '') : $command;
+            if ($delay !== null) {
+                $command = 'DLY';
+            }
+            $enabled = isset(Settings::TELEX_REPLIES[$command]) && $this->settings->telexEnabled($command)
+                && ($command !== 'DLY' || ($delay !== null && $this->ops !== null));
+            if (($enabled || $delay !== null) && !$this->limits->claimCommand($from, $command, $argument)) {
+                continue;
+            }
             // Reports remain unread, replyable TELEX even when their receipt is acknowledged.
             $automatic = $message['type'] !== 'telex' || ($command !== 'DLY' && isset(Settings::TELEX_REPLIES[$command]));
             $this->ops?->record($station, $from, $automatic ? 'automatic_in' : 'manual_in', $message['text'], 'received',
                 type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt);
-            $requests[] = $message + ['command' => $command, 'airport' => $airport,
-                'logon_reply' => in_array($command, ['LOGON', 'START'], true) && $this->settings->telexEnabled($command)];
+            $requests[] = $message + ['command' => $command, 'airport' => $airport, 'delay' => $delay, 'enabled' => $enabled,
+                'logon_reply' => $enabled && in_array($command, ['LOGON', 'START'], true)];
         }
         return $requests;
     }
@@ -94,7 +105,7 @@ final class Requests
                     continue;
                 }
                 if ($priority === 1) {
-                    $this->repliedCommands[$message['aircraft']]['LOGON:'] = true;
+                    $this->pendingLogons[$message['aircraft']] = true;
                 }
                 retryAutomaticTelex($this->ops, $this->hoppie, $message, $this->report, isReply: true);
             }
@@ -119,7 +130,8 @@ final class Requests
             if ($message['type'] === 'cpdlc'
                 && preg_match('~\A/data2/[0-9]+//Y/REQUEST LOGON\z~i', trim($message['text']))
                 && $this->settings->telexEnabled('LOGON')
-                && $this->cache->claim("cpdlc-logon-notice:{$network}:{$station}:{$from}", self::CPDLC_LOGON_COOLDOWN)) {
+                && $this->cache->claim("cpdlc-logon-notice:{$network}:{$station}:{$from}", self::CPDLC_LOGON_COOLDOWN)
+                && $this->limits->canReply($from, time())) {
                 $this->sendReplies($station, $from, [frameTelex($station, self::CPDLC_LOGON_NOTICE, 'SYSINFO')],
                     $this->replyUnavailableReason($station, $from));
             }
@@ -128,26 +140,18 @@ final class Requests
 
         $command = $message['command'];
         $airport = $message['airport'];
-        if ($command === 'DLY') {
-            return;
-        }
-        $delay = OpsLog::delayMinutes($command);
-        if ($delay !== null && $this->ops !== null) {
-            $command = 'DLY';
-        }
-        if (!isset(Settings::TELEX_REPLIES[$command]) || !$this->settings->telexEnabled($command)) {
+        $delay = $message['delay'];
+        if (!$message['enabled']) {
             return;
         }
         $logonReply = $message['logon_reply'];
-        $replyKey = ($logonReply ? 'LOGON' : $command) . ':' . ($airport ?? $delay ?? '');
-        if (isset($this->repliedCommands[$from][$replyKey])) {
+        if (($logonReply && isset($this->pendingLogons[$from])) || !$this->limits->canReply($from, time())) {
             return;
         }
         $unavailable = $this->replyUnavailableReason($station, $from);
         if ($unavailable !== null && $this->ops === null) {
             return;
         }
-        $this->repliedCommands[$from][$replyKey] = true;
         $target = in_array($command, ['ARRINFO', 'DEPINFO', 'STAND'], true)
             ? RecipientResolver::inbound($this->board, $network, $from) : null;
         if ($target === false) {
