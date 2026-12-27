@@ -144,3 +144,96 @@ function settingsCheckbox(
     }
     echo '<noscript><button type="submit">Save</button></noscript></form>';
 }
+
+function renderPersonalSettings(string $url, string $csrf, array $preferences): void
+{
+    echo '<section><h2>Personal settings</h2><form method="post" class="personal-settings" data-save="inline"',
+        ' data-pending="Saving preferences…" data-success="Preferences saved." action="', escape($url),
+        '"><input type="hidden" name="csrf" value="', escape($csrf),
+        '"><input type="hidden" name="setting" value="personal">',
+        '<div class="settings-fields">',
+        '<label class="checkbox-label"><input type="checkbox" name="alerts" value="1"',
+        $preferences['alerts'] ? ' checked' : '', '> Show unread message count in the browser tab</label>',
+        '<label class="checkbox-label"><input type="checkbox" name="system_alerts" value="1"',
+        $preferences['system_alerts'] ? ' checked' : '', '> Show system notifications for new messages</label>',
+        '<p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',
+        '<button type="button" data-notification-permission>Allow notifications on this device</button>',
+        '<p class="action-status" data-notification-status role="status"></p></div><div class="settings-fields">',
+        '<fieldset><legend>Quiet hours (local device time)</legend><div class="form-pair">',
+        '<label>From<span class="temporal-field"><input type="time" name="quiet_start" value="', escape($preferences['quiet_start']), '"></span></label>',
+        '<label>Until<span class="temporal-field"><input type="time" name="quiet_end" value="', escape($preferences['quiet_end']), '"></span></label>',
+        '</div><p class="muted">Leave both times empty to disable quiet hours.</p></fieldset>',
+        '<div class="form-pair"><label>Results per page<select name="page_size">';
+    $sizes = [];
+    foreach (Settings::PAGE_SIZES as $size) {
+        $sizes[$size] = $size . ' results';
+    }
+    renderOptions($sizes, (string) $preferences['page_size']);
+    echo '</select></label><label>App refresh rate<select name="refresh_seconds">';
+    $rates = [];
+    foreach (Settings::REFRESH_INTERVALS as $seconds) {
+        $rates[$seconds] = $seconds . ' seconds';
+    }
+    renderOptions($rates, (string) $preferences['refresh_seconds']);
+    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button>',
+        '</div></form></section>';
+}
+
+function renderTemplateSettings(string $url, string $csrf, array $templates): void
+{
+    $byId = array_column($templates, null, 'id');
+    $selected = $byId[(int) field($_GET, 'template')] ?? (isset($_GET['template']) ? null : ($templates[0] ?? null));
+    $id = $selected['id'] ?? 0;
+    echo '<section id="telex-templates"><h2>TELEX templates</h2>',
+        '<p class="muted">Templates are shared with OPS staff.</p>',
+        '<form method="post" class="template-editor" data-template-editor data-save="navigate" data-pending="Updating templates…" action="',
+        escape($url), '"><input type="hidden" name="csrf" value="', escape($csrf),
+        '"><input type="hidden" name="template_id" value="', $id, '">',
+        '<label class="template-list">Templates<select data-template-list size="8"><option value="0"',
+        $id === 0 ? ' selected' : '', '>-- Create new template --</option>';
+    foreach ($templates as $template) {
+        echo '<option value="', $template['id'], '" data-text="', escape($template['body']), '"',
+            $id === $template['id'] ? ' selected' : '', '>', escape($template['title']), '</option>';
+    }
+    echo '</select></label><div class="template-fields settings-fields">',
+        '<label>Title<input name="title" maxlength="80" required value="', escape($selected['title'] ?? ''), '"></label>',
+        '<label>Text<textarea class="telex-text" name="body" cols="24" rows="4" maxlength="',
+        OpsLog::manualTelexBodyLimit(false), '" required>',
+        escape($selected['body'] ?? ''), '</textarea></label>',
+        '<div class="button-row"><button name="setting" value="save_template">Save template</button>',
+        '<button class="delete-button" name="setting" value="delete_template" data-delete-template formnovalidate',
+        ' data-confirm="Permanently delete this TELEX template?" title="Delete template"', $id ? '' : ' hidden',
+        '><span class="trash-icon" aria-hidden="true"></span>Delete template</button></div>',
+        '</div></form></section>';
+}
+
+function renderTelexSetting(string $url, string $csrf, Settings $settings, string $name, string $label, ?string $text = null): void
+{
+    $controls = '<input type="hidden" name="csrf" value="' . escape($csrf) . '">';
+    echo '<div class="telex-setting-row" id="telex-', escape($name), '">',
+        '<form method="post" class="setting" data-save="inline" data-pending="Saving…" action="', escape($url), '">',
+        $controls, '<input type="hidden" name="setting" value="telex_toggle">',
+        '<input type="hidden" name="telex_name" value="', escape($name), '">',
+        '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"',
+        $settings->telexEnabled($name) ? ' checked' : '', '> ', escape($label), '</label>',
+        '<noscript><button type="submit">Save</button></noscript></form>';
+    if ($text !== null) {
+        $caption = match ($text) {
+            'HELP' => 'Intro text',
+            'arr_remark', 'dep_remark' => 'Remark',
+            default => 'Reply text',
+        };
+        echo '<form method="post" class="telex-text-setting" data-save="inline" data-pending="Saving…" action="', escape($url), '">',
+            $controls, '<input type="hidden" name="setting" value="telex_text">',
+            '<input type="hidden" name="telex_name" value="', escape($text), '">',
+            '<label>', escape($caption), '<input class="telex-text" type="text" name="telex_text" data-telex-field maxlength="',
+            Settings::TELEX_TEXT[$text]['limit'], '" spellcheck="false" value="', escape($settings->telexText($text)), '"></label>',
+            '<button type="submit">Save</button></form>';
+    }
+    echo '</div>';
+}
+
+function endSettings(): never
+{
+    endPage('ops-disabled.js', 'ops-feedback.js', 'ops-telex.js', 'settings.js', 'ops.js');
+}

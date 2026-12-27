@@ -124,21 +124,6 @@ function renderPageSelect(
     echo '</select> of ', $lastPage, '</label>';
 }
 
-function conversationTarget(OpsLog $log, array $routes, ?array $flights, int $messageId, string $aircraft, array $online = []): ?array
-{
-    $target = $messageId > 0 ? $log->replyTarget($messageId) : null;
-    if ($messageId === 0 && !empty($flights['flights'][$aircraft]['vamsys']['no_live_telex'])) {
-        return null;
-    }
-    $callsign = ActiveFlights::callsign($aircraft);
-    if ($target === null && ($messageId > 0 || (!isset($flights['flights'][$aircraft]) && !($callsign === $aircraft && isset($online[$callsign]))))) {
-        return null;
-    }
-    $aircraft = $target['aircraft'] ?? RecipientResolver::address($aircraft, $flights['flights'][$aircraft] ?? []);
-    $station = Config::stationForCallsign($aircraft, $routes);
-    return $station === null ? null : ['station' => $station, 'aircraft' => $aircraft] + array_intersect_key($target ?? [], ['network' => true]);
-}
-
 function renderOpsPage(
     OpsLog $log,
     string $csrf,
@@ -260,13 +245,6 @@ function hoppiePresence(array $clients, string $station, string $callsign, ?stri
         in_array('offline', $statuses, true) => 'offline',
         default => 'station_offline',
     };
-}
-
-function composerLink(array $target, string $label): void
-{
-    $reply = isset($target['reply']);
-    $query = http_build_query([...($reply ? messageFilterQuery() : flightListQuery()), ...$target]);
-    echo '<a data-composer class="button" href="', $reply ? './acars?' : './flights?', escape($query), '">', escape($label), '</a>';
 }
 
 function opsSayRecipient(Config $config, array $flight): ?array
@@ -859,33 +837,6 @@ function renderMessages(array $messages): void
     echo '</tbody></table></div>';
 }
 
-function composerHistory(
-    OpsLog $log,
-    string $aircraft,
-    array $stations,
-    string $url,
-    int $size,
-    int $page = 1,
-    ?int $through = null,
-    ?string $network = null,
-    ?int $flightId = null,
-): string {
-    $through ??= $log->latestMessageId();
-    $total = $log->countHistory($aircraft, $stations, $through, $network, $flightId);
-    $lastPage = max(1, (int) ceil($total / $size));
-    $page = min($page, $lastPage);
-    $rows = $log->history($aircraft, $stations, $size, ($page - 1) * $size, $through, $network, $flightId);
-    ob_start();
-    renderMessages($rows);
-    if ($total > 0) {
-        echo '<nav class="message-pages" aria-label="Conversation pages">';
-        renderPageSelect($page, $lastPage, 'history_page', $url . '&' . http_build_query(['history_through' => $through]),
-            'Conversation page');
-        echo '</nav>';
-    }
-    return ob_get_clean();
-}
-
 function compactTelexPreview(string $message): ?string
 {
     if (preg_match(
@@ -1081,169 +1032,4 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
         }
         echo '</tr>';
     }
-}
-
-/** A reply stays on its incoming route. Never choose between two unrelated Hoppie sessions. */
-function composerRoutes(array $options, array $target, ?array $sayRecipient, bool $ambiguous): array
-{
-    $networks = array_keys($options, null, true);
-    if (isset($target['network'])) {
-        return array_values(array_intersect($networks, [$target['network']]));
-    }
-    if ($ambiguous || count($networks) > 1) {
-        return [];
-    }
-    if ($sayRecipient !== null) {
-        $networks[] = 'sayintentions';
-    }
-    return $networks;
-}
-
-function renderComposer(
-    OpsLog $log,
-    Settings $settings,
-    array $target,
-    array $stations,
-    string $csrf,
-    string $url,
-    array $networks,
-    int $pageSize,
-    ?array $sayRecipient = null,
-    ?string $historyNetwork = null,
-    string $disabledReason = 'No reachable TELEX route.',
-    int $flightId = 0,
-): void {
-    $aircraft = $target['aircraft'];
-    $via = array_map(static fn (string $network): string => Hoppie::LABELS[$network] ?? 'SayIntentions', $networks);
-    $usesSi = in_array('sayintentions', $networks, true);
-    echo '<dialog class="ops-dialog composer" aria-labelledby="composer-title"',
-        ' data-disabled-context="OPS is waiting for the TELEX network to respond." data-reply="', (int) field($_GET, 'reply'),
-        '"><header><h2 id="composer-title">Send TELEX</h2>',
-        '<button type="button" data-close-dialog>Close</button></header>';
-    renderActionNotice();
-    echo '<form method="post" action="', escape($url), '" data-send-telex>',
-        '<input type="hidden" name="ops_flight" value="', $flightId, '">',
-        '<input type="hidden" name="delivery_routes" value="', escape(implode(',', $networks)), '">',
-        '<input type="hidden" name="recipient" value="', escape($aircraft), '">',
-        $usesSi ? '<input type="hidden" name="say_flight" value="' . (int) $sayRecipient['flight_id'] . '">' : '',
-        '<input type="hidden" name="action" value="send"><input type="hidden" name="csrf" value="', escape($csrf),
-        '"><input type="hidden" name="submission" value="', bin2hex(random_bytes(16)), '">',
-        '<div class="composer-layout"><label class="composer-from">From station<input value="',
-        escape($target['station']), '" disabled></label>',
-        '<label class="composer-to">To callsign<input value="', escape($aircraft), '" disabled></label>',
-        '<div class="form-pair template-insert"><label>Template<select data-template>',
-        '<option value="">Choose a template</option>';
-    foreach ($settings->templates() as $template) {
-        echo '<option data-text="', escape($template['body']), '" value="', $template['id'], '">',
-            escape($template['title']), '</option>';
-    }
-    echo '</select></label><button type="button" data-insert>Insert</button></div>',
-        '<div class="composer-message"><label for="telex-message">Message</label><div class="telex-frame telex-text">',
-        '<div class="telex-fixed">', escape(telexHeading($target['station'])), '</div>',
-        '<textarea class="telex-editor" id="telex-message" name="message" data-framed="true" rows="1"',
-        ' cols="24" spellcheck="false" maxlength="', OpsLog::manualTelexBodyLimit($usesSi, $target['station']),
-        '" required></textarea>',
-        '<div class="telex-fixed">END</div></div></div></div>',
-        '<p class="muted composer-route">', escape($via ? 'Via ' . implode(' · ', $via) : $disabledReason), '</p>',
-        '<div class="button-row"><button class="telex-send" type="submit"', $networks ? '' : ' disabled',
-        ' data-disabled-reason="', $networks ? 'OPS is waiting for the TELEX network to respond.' : escape($disabledReason),
-        '">SEND</button><button type="reset">Reset</button></div>',
-        '</form><h3>Recent messages</h3>';
-    $historyUrl = $url . '&action=composer-history&ops_flight=' . $flightId;
-    echo '<div data-composer-history data-url="', escape($historyUrl), '">',
-        composerHistory($log, $aircraft, $stations, $historyUrl, $pageSize, network: $historyNetwork, flightId: $flightId), '</div>',
-        '</dialog>';
-}
-
-function renderPersonalSettings(string $url, string $csrf, array $preferences): void
-{
-    echo '<section><h2>Personal settings</h2><form method="post" class="personal-settings" data-save="inline"',
-        ' data-pending="Saving preferences…" data-success="Preferences saved." action="', escape($url),
-        '"><input type="hidden" name="csrf" value="', escape($csrf),
-        '"><input type="hidden" name="setting" value="personal">',
-        '<div class="settings-fields">',
-        '<label class="checkbox-label"><input type="checkbox" name="alerts" value="1"',
-        $preferences['alerts'] ? ' checked' : '', '> Show unread message count in the browser tab</label>',
-        '<label class="checkbox-label"><input type="checkbox" name="system_alerts" value="1"',
-        $preferences['system_alerts'] ? ' checked' : '', '> Show system notifications for new messages</label>',
-        '<p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',
-        '<button type="button" data-notification-permission>Allow notifications on this device</button>',
-        '<p class="action-status" data-notification-status role="status"></p></div><div class="settings-fields">',
-        '<fieldset><legend>Quiet hours (local device time)</legend><div class="form-pair">',
-        '<label>From<span class="temporal-field"><input type="time" name="quiet_start" value="', escape($preferences['quiet_start']), '"></span></label>',
-        '<label>Until<span class="temporal-field"><input type="time" name="quiet_end" value="', escape($preferences['quiet_end']), '"></span></label>',
-        '</div><p class="muted">Leave both times empty to disable quiet hours.</p></fieldset>',
-        '<div class="form-pair"><label>Results per page<select name="page_size">';
-    $sizes = [];
-    foreach (Settings::PAGE_SIZES as $size) {
-        $sizes[$size] = $size . ' results';
-    }
-    renderOptions($sizes, (string) $preferences['page_size']);
-    echo '</select></label><label>App refresh rate<select name="refresh_seconds">';
-    $rates = [];
-    foreach (Settings::REFRESH_INTERVALS as $seconds) {
-        $rates[$seconds] = $seconds . ' seconds';
-    }
-    renderOptions($rates, (string) $preferences['refresh_seconds']);
-    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button>',
-        '</div></form></section>';
-}
-
-function renderTemplateSettings(string $url, string $csrf, array $templates): void
-{
-    $byId = array_column($templates, null, 'id');
-    $selected = $byId[(int) field($_GET, 'template')] ?? (isset($_GET['template']) ? null : ($templates[0] ?? null));
-    $id = $selected['id'] ?? 0;
-    echo '<section id="telex-templates"><h2>TELEX templates</h2>',
-        '<p class="muted">Templates are shared with OPS staff.</p>',
-        '<form method="post" class="template-editor" data-template-editor data-save="navigate" data-pending="Updating templates…" action="',
-        escape($url), '"><input type="hidden" name="csrf" value="', escape($csrf),
-        '"><input type="hidden" name="template_id" value="', $id, '">',
-        '<label class="template-list">Templates<select data-template-list size="8"><option value="0"',
-        $id === 0 ? ' selected' : '', '>-- Create new template --</option>';
-    foreach ($templates as $template) {
-        echo '<option value="', $template['id'], '" data-text="', escape($template['body']), '"',
-            $id === $template['id'] ? ' selected' : '', '>', escape($template['title']), '</option>';
-    }
-    echo '</select></label><div class="template-fields settings-fields">',
-        '<label>Title<input name="title" maxlength="80" required value="', escape($selected['title'] ?? ''), '"></label>',
-        '<label>Text<textarea class="telex-text" name="body" cols="24" rows="4" maxlength="',
-        OpsLog::manualTelexBodyLimit(false), '" required>',
-        escape($selected['body'] ?? ''), '</textarea></label>',
-        '<div class="button-row"><button name="setting" value="save_template">Save template</button>',
-        '<button class="delete-button" name="setting" value="delete_template" data-delete-template formnovalidate',
-        ' data-confirm="Permanently delete this TELEX template?" title="Delete template"', $id ? '' : ' hidden',
-        '><span class="trash-icon" aria-hidden="true"></span>Delete template</button></div>',
-        '</div></form></section>';
-}
-
-function renderTelexSetting(string $url, string $csrf, Settings $settings, string $name, string $label, ?string $text = null): void
-{
-    $controls = '<input type="hidden" name="csrf" value="' . escape($csrf) . '">';
-    echo '<div class="telex-setting-row" id="telex-', escape($name), '">',
-        '<form method="post" class="setting" data-save="inline" data-pending="Saving…" action="', escape($url), '">',
-        $controls, '<input type="hidden" name="setting" value="telex_toggle">',
-        '<input type="hidden" name="telex_name" value="', escape($name), '">',
-        '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"',
-        $settings->telexEnabled($name) ? ' checked' : '', '> ', escape($label), '</label>',
-        '<noscript><button type="submit">Save</button></noscript></form>';
-    if ($text !== null) {
-        $caption = match ($text) {
-            'HELP' => 'Intro text',
-            'arr_remark', 'dep_remark' => 'Remark',
-            default => 'Reply text',
-        };
-        echo '<form method="post" class="telex-text-setting" data-save="inline" data-pending="Saving…" action="', escape($url), '">',
-            $controls, '<input type="hidden" name="setting" value="telex_text">',
-            '<input type="hidden" name="telex_name" value="', escape($text), '">',
-            '<label>', escape($caption), '<input class="telex-text" type="text" name="telex_text" data-telex-field maxlength="',
-            Settings::TELEX_TEXT[$text]['limit'], '" spellcheck="false" value="', escape($settings->telexText($text)), '"></label>',
-            '<button type="submit">Save</button></form>';
-    }
-    echo '</div>';
-}
-
-function endSettings(): never
-{
-    endPage('ops-disabled.js', 'ops-feedback.js', 'ops-telex.js', 'settings.js', 'ops.js');
 }
