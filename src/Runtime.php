@@ -12,7 +12,7 @@ function loadRuntime(string $entry): void
     $web = ['WebSecurity', 'OpsWeb', 'OpsPage'];
     $modules = match ($entry) {
         'ops-bootstrap' => $web,
-        'ops' => [...$web, ...$core, 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
+        'ops' => [...$web, ...$core, 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
             'OpsAccess', 'OpsAuthorization', 'OpsRequest', 'OpsDispatch', 'OpsSettingsRequest',
             'OpsDashboard', 'OpsNetworks', 'OpsFlightsView', 'OpsAcarsView', 'OpsComposerView', 'OpsSettingsView',
             'FlightInfo', 'ReleaseUpdates'],

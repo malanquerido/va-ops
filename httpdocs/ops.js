@@ -2,6 +2,7 @@ const board = document.querySelector('#messages-dashboard');
 const composerHost = document.querySelector('#composer-host');
 const activeFlightsPanel = document.querySelector('[data-active-flights]');
 const acarsAlerts = board ?? document.querySelector('[data-acars-alerts]');
+const telexWarning = document.querySelector('[data-telex-warning]');
 const dataHealthWarning = document.querySelector('[data-data-health]');
 const expandAllButton = board?.querySelector('[data-expand-all]');
 const pageActionNotice = document.querySelector('[data-action-notice]');
@@ -658,6 +659,10 @@ async function pollMessages(refresh = false) {
     try {
         const data = await jsonRequest(url);
         if (revision !== readRevision || view !== viewRevision || pendingReads.size > 0) return;
+        if (telexWarning && typeof data.telexWarning === 'string' && telexWarning.textContent !== data.telexWarning) {
+            telexWarning.textContent = data.telexWarning;
+            telexWarning.hidden = !data.telexWarning;
+        }
         if (dataHealthWarning && typeof data.dataOutdated === 'boolean') {
             dataHealthWarning.hidden = !data.dataOutdated;
         }

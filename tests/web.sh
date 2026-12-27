@@ -64,6 +64,7 @@ sid=$(cd "$dir" && php <<'PHP'
 require 'src/Runtime.php';
 VaAcars\loadRuntime('cli');
 (new VaAcars\MigrationRunner(__DIR__ . '/db'))->migrate();
+(new VaAcars\Cache(__DIR__ . '/db'))->store('telex-last-drop', ['at' => 3600], 3600);
 session_start(['save_path' => __DIR__ . '/sessions']);
 $_SESSION = [
     'access' => ['token' => 'fixture', 'expires' => time() + 86400, 'absolute_expiry' => time() + 604800],
@@ -76,9 +77,14 @@ PHP
 cookie="VAOPS=$sid"
 [[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
 grep -q 'Welcome, Example Pilot' "$dir/body"
+grep -q 'Incoming message limit reached at 01:00 UTC' "$dir/body"
+[[ $(request 'index.php?secure&action=message-updates' -b "$cookie") == 200 ]]
+grep -q 'telexWarning.*01:00 UTC' "$dir/body"
+[[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
 grep -q 'id="active-flights"' "$dir/body"
 grep -q 'https://github.com/malanquerido' "$dir/body"
 [[ $(request 'index.php?secure&view=acars' -b "$cookie") == 200 ]]
+grep -q 'Incoming message limit reached at 01:00 UTC' "$dir/body"
 grep -q 'messages-dashboard' "$dir/body"
 [[ $(request 'index.php?secure&action=flight-info&aircraft=EXV1' -b "$cookie") == 404 ]]
 [[ $(request 'index.php?secure' -b "$cookie" -d 'action=logout&csrf=wrong') == 403 ]]

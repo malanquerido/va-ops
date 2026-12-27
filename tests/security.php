@@ -25,7 +25,7 @@ function exerciseTelexLimits(string $directory): void
     $cache = new Cache($directory);
     $limits = new TelexLimits($cache);
     $cache->expire('telex-incoming');
-    $batch = static fn (string $sender, int $size = 15) => array_fill(0, $size, ['from' => $sender]);
+    $batch = static fn (string $sender, int $size = 15) => array_fill(0, $size, ['from' => $sender, 'automatic' => true]);
     expect($limits->summary() === null, 'No limit event on a quiet run.');
     foreach ([0 => 15, 60 => 15, 120 => 10, 599 => 0, 600 => 15, 660 => 15, 720 => 10,
         1200 => 15, 1260 => 5, 3599 => 0, 3600 => 15] as $at => $expected) {
@@ -37,12 +37,16 @@ function exerciseTelexLimits(string $directory): void
         for ($minute = 0; $minute < 4; ++$minute) {
             $at = 600 * $window + 60 * $minute;
             // Each minute uses fresh callsigns to isolate the global limits.
-            $poll = array_map(static fn ($m) => ['from' => $m['from'] . "A$at"], $crowd);
+            $poll = array_map(static fn ($m) => ['from' => $m['from'] . "A$at", 'automatic' => true], $crowd);
             $expected = $window === 3 && $minute === 3 ? 0 : 200;
             expect(count($limits->incoming($poll, $at)) === $expected, "Global minute and hour limits at $at.");
         }
         expect(!$limits->incoming($batch('EXVNEW'), $at + 60), 'Enforce the shared ten-minute or hourly budget.');
     }
+    $manual = ['from' => 'EXVNEW', 'automatic' => false];
+    expect($limits->incoming([$batch('EXVNEW')[0], $manual], 3599) === [$manual],
+        'A full hourly command budget cannot block a later dispatcher message.');
+    expect(str_contains(TelexLimits::warning($cache), '00:59 UTC'), 'Show the most recent drop across worker runs.');
     $next = new TelexLimits(new Cache($directory));
     expect(!$next->incoming($batch('EXVNEW'), 3599) && count($next->incoming($batch('EXVNEW'), 3600)) === 15,
         'Global limits survive a restart and release capacity as messages age out.');
@@ -54,14 +58,16 @@ function exerciseTelexLimits(string $directory): void
     }
     expect(!$next->reserve('EXV99', 1, 119) && $next->reserve('EXV99', 1, 120), 'Reset outbound capacity each minute.');
 
-    // Leave one outbound slot and two inbound slots for a real poll, even across a minute boundary.
+    $cache->expire('telex-last-drop');
+    expect(TelexLimits::warning($cache) === '', 'Hide the warning when the cache entry expires.');
+    // Fill the command allowance and leave one reply for a mixed poll.
     $now = time();
-    $limits->incoming($batch('EXV88', 13), $now);
+    $limits->incoming($batch('EXV88'), $now);
     foreach ([$now, $now + 60] as $at) {
         $limits->reserve('EXV88', 15, $at);
     }
     $http = new FakeHttp([
-        'Hoppie poll' => ['ok {EXV88 telex {DLY 20 WX}} {EXV88 telex {CONX}} {EXV88 telex {DLY 40}}'],
+        'Hoppie poll' => ['ok {EXV88 telex {CONX}} {EXV88 telex {DLY 20 WX}} {EXV88 telex {NEED OPS}} {EXV88 telex {DLY 40}}'],
         'Hoppie ping' => ['ok {EXV EXV88}'],
         'Hoppie telex' => ['ok'],
     ]);
@@ -73,9 +79,15 @@ function exerciseTelexLimits(string $directory): void
         static fn (string $error) => throw new \RuntimeException($error), $settings, $cache, $log);
     $messages = $requests->receive('EXV');
     $requests->respond(['EXV' => $messages]);
-    expect(count($messages) === 2 && count($log->history('EXV88', ['EXV'])) === 3
+    expect(array_column($messages, 'text') === ['DLY 20 WX', 'NEED OPS', 'DLY 40']
+        && count($log->history('EXV88', ['EXV'])) === 4 && TelexLimits::warning($cache) !== ''
         && str_contains(end($http->calls)['form']['packet'], 'DLY 20 MIN RECEIVED'),
-        'DLY and CONX share storage and reply limits.');
+        'Preserve dispatcher traffic in order while limiting automatic replies.');
+    $manual['from'] = 'EXV88';
+    $command = $batch('EXV90')[0];
+    $mixed = [...array_fill(0, 13, $manual), $command];
+    expect($limits->incoming($mixed, $now) === [...array_fill(0, 12, $manual), $command],
+        'DLY and free text share a bounded budget independent of commands.');
 
     foreach ([$now, $now + 60] as $at) {
         $limits->reserve('EXV89', 16, $at);

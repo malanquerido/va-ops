@@ -102,6 +102,7 @@ function runOps(): never
         }
         $unread = $log->unread($actor['id']);
         $latestMessage = $log->latestMessageId();
+        $data['telexWarning'] = TelexLimits::warning($cache);
         $data += ['unread' => $unread['count'], 'latest' => $unread['latest'], 'latestMessage' => $latestMessage, 'notifications' => [
             'systemAlerts' => (bool) $preferences['system_alerts'],
             'quietStart' => $preferences['quiet_start'],
@@ -227,7 +228,7 @@ function runOps(): never
         respond(['composer' => $composer, 'unread' => $log->unread($actor['id'])['count']]);
     }
     renderOpsPage($log, $csrf, $access->redirectUri, $actor, $flights, $routes, $filters, $preferences, $composer, $hoppie,
-        $config, opsDataOutdated($flights, $hoppie), true, $acarsView);
+        $config, opsDataOutdated($flights, $hoppie), true, $acarsView, TelexLimits::warning($cache));
 }
 
 function handleFlightInfoRequest(

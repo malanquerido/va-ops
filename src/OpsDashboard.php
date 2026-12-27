@@ -47,9 +47,14 @@ function renderOpsPage(
     bool $dataOutdated,
     bool $showTelex,
     bool $acarsView,
+    string $telexWarning = '',
 ): never {
     beginPage();
     navigation($home, $csrf, $actor, $dataOutdated, $acarsView ? 'ACARS' : 'Flights', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '');
+    if ($showTelex) {
+        echo '<p class="data-health-warning" role="alert" data-telex-warning', $telexWarning === '' ? ' hidden' : '',
+            '>', escape($telexWarning), '</p>';
+    }
     $unread = $showTelex ? $log->unread($actor['id']) : ['count' => 0, 'latest' => 0];
     if (!$acarsView) {
         echo '<div id="active-flights" data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '"',

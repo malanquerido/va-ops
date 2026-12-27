@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
-/** One budget across all stations and Hoppie networks, including worker restarts. */
+/** Separate command and dispatcher budgets across all stations and Hoppie networks, including worker restarts. */
 final class TelexLimits
 {
     // Window in seconds => [per callsign, overall].
@@ -20,14 +20,37 @@ final class TelexLimits
     {
     }
 
-    /** One transaction per poll. Keep counts by polling time, never individual message bodies. */
+    /** Preserve poll order even when one budget is exhausted. */
     public function incoming(array $messages, int $now): array
     {
-        if (!$messages) {
-            return [];
+        $groups = $accepted = [];
+        foreach ($messages as $index => $message) {
+            $key = $message['automatic'] ? 'telex-incoming' : 'telex-dispatch';
+            $groups[$key][$index] = $message['from'];
         }
+        foreach ($groups as $key => $senders) {
+            $accepted += $this->admit($key, $senders, $now);
+        }
+        $dropped = count($messages) - count($accepted);
+        if ($dropped > 0) {
+            $this->dropped += $dropped;
+            $this->cache->store('telex-last-drop', ['at' => $now], 3600);
+        }
+        return array_values(array_intersect_key($messages, $accepted));
+    }
+
+    public static function warning(Cache $cache): string
+    {
+        $at = $cache->cached('telex-last-drop')['at'] ?? null;
+        return $at === null ? '' : 'Incoming message limit reached at ' . gmdate('H:i', $at)
+            . ' UTC. Some messages were dropped. Ask pilots to resend missing reports.';
+    }
+
+    /** One transaction per active budget. Store counts only. */
+    private function admit(string $key, array $batchSenders, int $now): array
+    {
         $accepted = [];
-        $this->cache->update('telex-incoming', static function (array $history) use ($messages, $now, &$accepted) {
+        $this->cache->update($key, static function (array $history) use ($batchSenders, $now, &$accepted) {
             $totals = $senders = [];
             foreach ($history as $stamp => $batch) {
                 if ($stamp <= $now - 3600) {
@@ -44,8 +67,7 @@ final class TelexLimits
                     }
                 }
             }
-            foreach ($messages as $message) {
-                $sender = $message['from'];
+            foreach ($batchSenders as $index => $sender) {
                 foreach (self::WINDOWS as $seconds => [$perSender, $overall]) {
                     if (($totals[$seconds] ?? 0) >= $overall) {
                         break 2;
@@ -54,7 +76,7 @@ final class TelexLimits
                         continue 2;
                     }
                 }
-                $accepted[] = $message;
+                $accepted[$index] = true;
                 foreach (self::WINDOWS as $seconds => $_) {
                     $totals[$seconds] = ($totals[$seconds] ?? 0) + 1;
                     $senders[$seconds][$sender] = ($senders[$seconds][$sender] ?? 0) + 1;
@@ -63,7 +85,6 @@ final class TelexLimits
             }
             return $history;
         }, static fn () => 3600);
-        $this->dropped += count($messages) - count($accepted);
         return $accepted;
     }
 

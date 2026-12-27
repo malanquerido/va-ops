@@ -117,7 +117,7 @@ After three consecutive cruise observations, during subsequent step climbs or du
 
 ### Incoming message limits
 
-Hoppie does not authenticate sender callsigns. Verify sensitive requests independently. OPS counts incoming messages across all stations and networks using the time of each poll.
+Hoppie does not authenticate sender callsigns. Verify sensitive requests independently. Free text and delay reports share one allowance. Commands and other automatic traffic use a separate allowance. The limits below apply independently to each group across all stations and networks, measured at poll time.
 
 | Rolling window | Per callsign | All callsigns |
 |---|---:|---:|
@@ -135,7 +135,7 @@ Pilots can request different information in one batch. Repeated commands from th
 | 60 seconds each | `STAND`, `TEST` |
 | 120 seconds each | Other commands, including `HELP`, `CONX`, `DEPINFO`, `ARRINFO` and flight lists |
 
-Free text has no cooldown. OPS discards excess incoming messages and repeated enabled commands before storage, without sending a warning. Limits clear automatically. The worker logs one summary per affected run without callsigns or message content.
+Free text has no cooldown. OPS discards excess messages and repeated enabled commands before storage. Flights and ACARS show a warning for one hour after the last incoming limit drop. Ask pilots to resend missing reports. Routine command cooldowns do not trigger this warning. The worker logs one summary per affected run without callsigns or message content.
 
 Automatic pilot replies and retries share a separate limit of 16 packets per callsign and 160 overall per UTC minute. OPS skips new replies over budget. Queued replies keep their original expiry. Manual dispatcher messages are unaffected.
 

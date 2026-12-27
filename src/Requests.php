@@ -55,35 +55,43 @@ final class Requests
         $requests = [];
         $company = array_filter($messages, fn (array $message) =>
             $message['from'] !== 'ACARS' && $this->isCompanyCallsign($message['from']));
-        foreach ($this->limits->incoming($company, $receivedAt) as $message) {
+        foreach ($this->limits->incoming(array_map(self::classify(...), $company), $receivedAt) as $message) {
             $from = $message['from'];
-            $command = $message['type'] === 'telex' ? strtoupper(trim($message['text'])) : '';
-            if ($command === 'LOGIN') {
-                $command = 'LOGON';
-            }
-            $airport = null;
-            if (preg_match('/^METAR\b/', $command)) {
-                $airport = icaoCode(trim(substr($command, 5)));
-                $command = 'METAR';
-            }
-            $delay = OpsLog::delayMinutes($command);
-            $argument = $delay === null ? ($airport ?? '') : $command;
-            if ($delay !== null) {
-                $command = 'DLY';
-            }
+            $command = $message['command'];
+            $delay = $message['delay'];
+            $argument = $delay === null ? ($message['airport'] ?? '') : strtoupper(trim($message['text']));
             $enabled = isset(Settings::TELEX_REPLIES[$command]) && $this->settings->telexEnabled($command)
                 && ($command !== 'DLY' || ($delay !== null && $this->ops !== null));
             if (($enabled || $delay !== null) && !$this->limits->claimCommand($from, $command, $argument)) {
                 continue;
             }
-            // Reports remain unread, replyable TELEX even when their receipt is acknowledged.
-            $automatic = $message['type'] !== 'telex' || ($command !== 'DLY' && isset(Settings::TELEX_REPLIES[$command]));
-            $this->ops?->record($station, $from, $automatic ? 'automatic_in' : 'manual_in', $message['text'], 'received',
+            $this->ops?->record($station, $from, $message['automatic'] ? 'automatic_in' : 'manual_in', $message['text'], 'received',
                 type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt);
-            $requests[] = $message + ['command' => $command, 'airport' => $airport, 'delay' => $delay, 'enabled' => $enabled,
+            $requests[] = $message + ['enabled' => $enabled,
                 'logon_reply' => $enabled && in_array($command, ['LOGON', 'START'], true)];
         }
         return $requests;
+    }
+
+    /** Classify before limiting, without settings reads or provider calls. */
+    private static function classify(array $message): array
+    {
+        $command = $message['type'] === 'telex' ? strtoupper(trim($message['text'])) : '';
+        if ($command === 'LOGIN') {
+            $command = 'LOGON';
+        }
+        $airport = null;
+        if (preg_match('/^METAR\b/', $command)) {
+            $airport = icaoCode(trim(substr($command, 5)));
+            $command = 'METAR';
+        }
+        $delay = OpsLog::delayMinutes($command);
+        if ($delay !== null) {
+            $command = 'DLY';
+        }
+        // Delay reports remain dispatcher messages even when acknowledged automatically.
+        $automatic = $message['type'] !== 'telex' || ($command !== 'DLY' && isset(Settings::TELEX_REPLIES[$command]));
+        return $message + compact('command', 'airport', 'delay', 'automatic');
     }
 
     /** @param array<string, array> $batches Messages from each successfully polled station on this network. */
