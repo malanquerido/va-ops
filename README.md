@@ -213,7 +213,7 @@ OPS admins see a notice when the scheduled worker finds a newer GitHub release. 
 
 Set `MAINTENANCE=1` to deliberately pause OPS, cron and deployment checks.
 
-See [SQLite upgrades and recovery](docs/database-upgrades.md) for version checks, manual backups, migration failures and restore instructions. Use `php cli.php migrate:check` to rehearse without changing live databases. Keep `db/backups/` private and monitor disk usage. The three latest marked migration backups are retained. Manage manual, restore safety and older unmarked backups separately.
+See [SQLite upgrades and recovery](docs/database-upgrades.md) for version checks, manual backups, migration failures and restore instructions. Use `php cli.php migrate:check` to rehearse without changing live databases. Keep `db/backups/` private and monitor disk usage. OPS rotates migration, manual and pre-restore backups separately. Review [backup retention](docs/database-upgrades.md#backup-retention) and remove obsolete unmarked copies manually.
 
 Maintainers publish releases through **Actions → Publish Release**. The workflow verifies the tagged archive, attaches `va-ops.zip` and uses the matching changelog section as release notes. See [Contributing](CONTRIBUTING.md#releases) for versioning and tagging.
 

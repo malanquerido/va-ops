@@ -38,7 +38,11 @@ php cli.php restore BACKUP_ID settings --confirm
 
 Choose one of `settings`, `acars`, `worker`, or `cache` per command. Restore related files from the same backup when necessary. The command creates a safety copy of the current file first. Check the target code's schema versions before resuming. This release refuses newer database versions. Software predating the migration runner has no such guard. Restoring ACARS may lose recent messages or cause duplicate notifications. Review pending deliveries before re-enabling the worker.
 
-After creating a complete pre-migration snapshot, the worker or CLI keeps the newest three marked migration sets in `db/backups/` across all databases. A set can cover only some databases. Manual backups, safety copies created by restore and legacy snapshots without a migration marker remain until an operator removes them. Monitor free space and apply the airline's retention policy. The database backups exclude configuration, sessions and other non-SQLite files.
+## Backup retention
+
+OPS keeps three migration sets overall, three manual sets per combination of databases and three pre-restore copies per database in `db/backups/`. Rotation runs after a successful operation with a verified replacement. A partial manual backup cannot displace a full one.
+
+Retention is count-based. Backups can contain deleted messages indefinitely if no new backups are made. Review disk usage and remove obsolete unmarked or incomplete sets manually. Keep separate backups of your configuration. SQLite snapshots exclude `.env` and sessions.
 
 ## Live data retention
 

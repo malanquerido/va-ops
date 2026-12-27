@@ -12,10 +12,11 @@
 - See both pilots of a confirmed shared cockpit and the original and diverted destinations in Flights and FLT INFO. OPS recalculates arrival advice and connections once a diversion is confirmed.
 - Open FLT INFO from matched ACARS messages. Conversations follow the confirmed flight through callsign changes and stay separate when another flight reuses the callsign.
 - Review estimated and observed runway times, gate times and the forecast source in FLT INFO. OPS uses departure delays and current vIFF targets before cruise, then groundspeed and aircraft-specific speed profiles when available.
-- **Upgrade:** Deploy the included `migrations/` directory. The next cron run backs up affected SQLite databases before applying upgrades in order. OPS keeps the three latest automatic backup sets. See [SQLite upgrades and recovery](docs/database-upgrades.md) for dry runs, manual backups and restoration.
+- **Upgrade:** Deploy the included `migrations/` directory. The next cron run backs up affected SQLite databases before applying upgrades in order. OPS rotates migration, manual and pre-restore backups separately. See [SQLite upgrades and recovery](docs/database-upgrades.md) for dry runs, manual backups and restoration.
 
 ### Changed
 
+- OPS limits sign-in attempts, public API traffic, incoming Hoppie messages and automated replies. Excess incoming messages are discarded before storage.
 - OPS requires a fresh sign-in after seven days. Existing sessions without a fixed deadline require sign-in after the upgrade.
 - ARRINFO reports estimated landing time (ELDT) as cockpit ETA. OPS and connections use estimated gate arrival (EIBT). `ARRIVAL_ETA_BUFFER_MIN` sets the taxi-in allowance between them (default 8 minutes).
 - OPS checks parked aircraft within 10 metres on the selected ATC network. SayIntentions can match related aircraft variants and join a flight already under way. Provisional matches show a yellow question mark and split if later flight plans conflict.

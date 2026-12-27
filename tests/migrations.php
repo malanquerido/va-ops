@@ -100,9 +100,26 @@ function exerciseMigrations(string $root): void
         expect($backups->createMigration([]) === null && $backups->available() === $kept,
             'No rotation without a completed snapshot.');
 
+        $full = $backups->create(['settings', 'acars']);
+        $copies = $manuals = [];
+        for ($i = 0; $i < 4; ++$i) {
+            $manuals[] = $backups->create(['settings']);
+            $copies[] = $backups->restore($full, 'settings');
+        }
+        $kept = $backups->available();
+        expect(count($kept) === 10 && isset($kept[$full])
+            && !array_intersect([$safety, $manual, $manuals[0], $copies[0]], array_keys($kept))
+            && !array_diff([...array_slice($copies, 1), ...array_slice($manuals, 1), ...array_slice($recent, 1)], array_keys($kept)),
+            'Rotate manual and restore copies independently without losing other databases or migration sets.');
+        expect($backups->create([]) === null && $backups->available() === $kept,
+            'No deletion without a new validated backup.');
+
         $db = openDatabase($directory, 'settings.sqlite3');
         $db->exec('PRAGMA user_version = 9999');
         $db->close();
+        $newer = $backups->create(['settings']);
+        expect(!array_diff_key($kept, $backups->available()) && !is_file("$directory/backups/$newer/manual-settings"),
+            'An unsupported backup cannot displace a restorable copy.');
         expectMigrationFailure($runner->check(...), 'Downgrade refused');
         expectMigrationFailure(fn () => new Settings($directory), 'Incompatible');
         $db = openDatabase($directory, 'settings.sqlite3', migrating: true);

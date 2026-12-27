@@ -9,7 +9,7 @@ use SQLite3;
 
 final class DatabaseBackups
 {
-    private const MIGRATION_LIMIT = 3;
+    private const SET_LIMIT = 3;
     private const ID_PATTERN = '/^\d{8}-\d{6}-[a-f0-9]{10}$/D';
     private string $root;
 
@@ -35,6 +35,16 @@ final class DatabaseBackups
 
     /** The caller holds the worker lock and the exclusive schema lock. */
     public function create(array $names): ?string
+    {
+        return $this->snapshot($names, 'manual');
+    }
+
+    public function createMigration(array $names): ?string
+    {
+        return $this->snapshot($names, 'migration');
+    }
+
+    private function snapshot(array $names, string $kind): ?string
     {
         if (array_diff($names, array_keys(Schema::TARGETS))) {
             throw new RuntimeException('Unknown database for backup.');
@@ -71,25 +81,38 @@ final class DatabaseBackups
             || !rename("$folder/versions.tmp", "$folder/versions.json")) {
             throw new RuntimeException('Could not finalize SQLite backups.');
         }
+        foreach ($versions as $name => $version) {
+            if ($version > Schema::TARGETS[$name]) {
+                // A snapshot that this installation cannot restore must not trigger rotation.
+                return $id;
+            }
+        }
+        // A partial manual backup must never displace a complete one.
+        $files = array_keys($versions);
+        sort($files);
+        $marker = $kind === 'migration' ? $kind : $kind . '-' . implode('-', $files);
+        $this->markAndRotate($id, $marker, $kind !== 'restore');
         return $id;
     }
 
-    /** Rotate only verified migration sets under the same exclusive locks as create(). */
-    public function createMigration(array $names): ?string
+    private function markAndRotate(string $current, string $kind, bool $rotate): void
     {
-        $current = $this->create($names);
-        if ($current === null) {
-            return null;
-        }
         // IDs have random suffixes, so retain sub-second ordering for rapid retries.
         $stamp = sprintf('%.0F', microtime(true) * 1000000);
-        if (file_put_contents("$this->root/$current/migration", $stamp) !== strlen($stamp)) {
-            throw new RuntimeException('Cannot mark migration backup.');
+        if (file_put_contents("$this->root/$current/$kind", $stamp) !== strlen($stamp)) {
+            throw new RuntimeException('Cannot mark SQLite backup.');
         }
+        if ($rotate) {
+            $this->rotate($current, $kind);
+        }
+    }
+
+    private function rotate(string $current, string $kind): void
+    {
         $older = [];
         foreach (scandir($this->root) ?: [] as $id) {
             $folder = "$this->root/$id";
-            $marker = "$folder/migration";
+            $marker = "$folder/$kind";
             if ($id === $current || !preg_match(self::ID_PATTERN, $id) || is_link($folder)
                 || is_link($marker) || !is_file($marker) || !is_file("$folder/versions.json")) {
                 continue;
@@ -100,23 +123,22 @@ final class DatabaseBackups
             }
         }
         arsort($older, SORT_STRING);
-        foreach (array_slice(array_keys($older), self::MIGRATION_LIMIT - 1) as $folder) {
-            $this->removeMigration($folder);
+        foreach (array_slice(array_keys($older), self::SET_LIMIT - 1) as $folder) {
+            $this->removeSet($folder, $kind);
         }
-        return $current;
     }
 
-    private function removeMigration(string $folder): void
+    private function removeSet(string $folder, string $kind): void
     {
         $files = array_diff(scandir($folder) ?: [], ['.', '..']);
-        $allowed = ['versions.json', 'migration'];
+        $allowed = ['versions.json', $kind];
         foreach (array_keys(Schema::TARGETS) as $name) {
             $allowed[] = "$name.sqlite3";
         }
         // Never recurse into an unexpected directory or follow a link.
         foreach ($files as $file) {
             if (!in_array($file, $allowed, true) || is_link("$folder/$file") || !is_file("$folder/$file")) {
-                error_log('Skipping unexpected migration backup contents in ' . basename($folder));
+                error_log('Skipping unexpected SQLite backup contents in ' . basename($folder));
                 return;
             }
         }
@@ -151,7 +173,7 @@ final class DatabaseBackups
         if ($source->querySingle('PRAGMA user_version') !== $version) {
             throw new RuntimeException('Backup version mismatch.');
         }
-        $safety = $this->create([$name]);
+        $safety = $this->snapshot([$name], 'restore');
         $target = new SQLite3("$this->directory/$name.sqlite3");
         $target->enableExceptions(true);
         try {
@@ -162,6 +184,10 @@ final class DatabaseBackups
         } finally {
             $target->close();
             $source->close();
+        }
+        // Finish reading the restore source before rotating any safety copies.
+        if ($safety !== null && is_file("$this->root/$safety/restore-$name")) {
+            $this->rotate($safety, 'restore-' . $name);
         }
         return $safety ?? 'No previous file';
     }
