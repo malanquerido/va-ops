@@ -12,7 +12,7 @@
 - See both pilots of a confirmed shared cockpit and the original and diverted destinations in Flights and FLT INFO. OPS recalculates arrival advice and connections once a diversion is confirmed.
 - Open FLT INFO from matched ACARS messages. Conversations follow the confirmed flight through callsign changes and stay separate when another flight reuses the callsign.
 - Review estimated and observed runway times, gate times and the forecast source in FLT INFO. OPS uses departure delays and current vIFF targets before cruise, then groundspeed and aircraft-specific speed profiles when available.
-- **Upgrade:** Deploy the included `migrations/` directory. The next cron run backs up affected SQLite databases before applying upgrades in order. OPS rotates migration, manual and pre-restore backups separately. See [SQLite upgrades and recovery](docs/database-upgrades.md) for dry runs, manual backups and restoration.
+- **Upgrade:** Deploy the full release, including `httpdocs/`, `src/` and `migrations/` together. The next cron run backs up affected SQLite databases before applying upgrades in order. OPS rotates migration, manual and pre-restore backups separately. See [SQLite upgrades and recovery](docs/database-upgrades.md) for dry runs, manual backups and restoration.
 
 ### Changed
 

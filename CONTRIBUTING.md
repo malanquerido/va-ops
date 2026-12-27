@@ -31,6 +31,12 @@ bash .github/quality/check.sh
 
 PHPStan targets PHP 8.2. ESLint checks the browser scripts and Node tests. The baselines in `.github/quality/` record existing findings. Fix new findings and remove obsolete exceptions when touching affected code. Avoid regenerating the baselines to make CI pass.
 
+## Working on OPS
+
+Keep `httpdocs/index.php` as the entry point. Register new PHP modules in `src/Runtime.php`. The lightweight `ops-bootstrap` group must render maintenance responses without the database or integrations.
+
+Keep session and CSRF checks in `OpsAuthorization.php`. Route requests through `OpsRequest.php` or `OpsSettingsRequest.php`. Put view-specific HTML in the corresponding `Ops*View.php` file and shared dashboard controls in `OpsDashboard.php`. Preserve the linked footer credit in `OpsPage.php`.
+
 ## Adding pilot commands
 
 Register commands in `Settings::TELEX_REPLIES` and handle them through `Requests::receive()`, `reply()` and `sendReplies()`. This applies the [shared message limits](README.md#incoming-message-limits) and a 120-second cooldown per command and callsign. Keep provider lookups after the limit checks.
