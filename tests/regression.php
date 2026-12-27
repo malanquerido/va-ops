@@ -3345,6 +3345,7 @@ function runRegressionTests(): void
     try {
         exercise($directory);
         exerciseWebLimits($directory);
+        exerciseTelexLimits($directory);
         echo "Offline regression checks passed.\n";
     } finally {
         foreach (glob($directory . '/backups/*') ?: [] as $backup) {

@@ -111,6 +111,10 @@ After three consecutive cruise observations, during subsequent step climbs or du
 
 **Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX combines vAMSYS live flights and current bookings with visible scheduled routes from the Operations API. FLT INFO labels unbooked services as Timetable. The worker checks operating days and validity at departure in UTC, including connections after midnight. Booked departures take precedence. Routes are cached for six hours per arrival airport. Each run loads at most one route page, one origin lookup and two destination lookups for the timetable. Results can be partial while data loads or a feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
 
+### Incoming message limits
+
+Hoppie sender callsigns are unauthenticated. Verify sensitive requests independently. Across all stations and networks, OPS accepts up to 20 incoming messages per callsign and 200 overall per UTC minute. Excess messages are discarded before storage. Automatic pilot replies, including `CONX`, `DLY` and retries, share a separate budget of 16 packets per callsign and 160 overall per minute. New replies over budget are skipped. Existing queued replies keep their original expiry.
+
 ### Delay reports and turnarounds
 
 Send `DLY 20 WX` by TELEX to report 20 minutes of delay due to weather. Use 1–999 minutes and an optional short reason. In **ACARS**, select **Type → Open delays**. **Claim** takes responsibility, **Release** hands the report back and **Resolve** closes it. Admins can release another dispatcher's report. Reading or closing a report does not contact the aircraft. The original TELEX remains in the log and can be answered separately. Delay reports do not change the schedule or add minutes to the ETA.

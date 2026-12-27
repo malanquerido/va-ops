@@ -11,6 +11,7 @@ final class Requests
     private const CPDLC_LOGON_NOTICE = "CPDLC LOGON TO COMPANY\nNOT POSSIBLE. INSTEAD\nSEND *START* VIA TELEX";
     private const CPDLC_LOGON_COOLDOWN = 900;
 
+    private TelexLimits $limits;
     private array $repliedCommands = [];
     private ?array $board = null;
 
@@ -28,6 +29,7 @@ final class Requests
         private ?Departures $departures = null,
         private ?Ivao $ivao = null,
     ) {
+        $this->limits = new TelexLimits($cache);
     }
 
     public function poll(string $station): bool
@@ -50,11 +52,10 @@ final class Requests
         }
         $receivedAt = time();
         $requests = [];
-        foreach ($messages as $message) {
+        $company = array_filter($messages, fn (array $message) =>
+            $message['from'] !== 'ACARS' && $this->isCompanyCallsign($message['from']));
+        foreach ($this->limits->incoming($company, $receivedAt) as $message) {
             $from = $message['from'];
-            if ($from === 'ACARS' || !$this->isCompanyCallsign($from)) {
-                continue;
-            }
             $command = $message['type'] === 'telex' ? strtoupper(trim($message['text'])) : '';
             if ($command === 'LOGIN') {
                 $command = 'LOGON';
@@ -89,6 +90,9 @@ final class Requests
         }
         foreach ([1, 0] as $priority) {
             foreach ($pending[$priority] ?? [] as $message) {
+                if (!$this->limits->reserve($message['aircraft'], 1, time())) {
+                    continue;
+                }
                 if ($priority === 1) {
                     $this->repliedCommands[$message['aircraft']]['LOGON:'] = true;
                 }
@@ -181,6 +185,9 @@ final class Requests
     private function sendReplies(string $station, string $recipient, array $parts, ?string $unavailable,
         bool $logonReply = false, bool $defer = true): void
     {
+        if (($unavailable !== null && !$defer) || !$this->limits->reserve($recipient, count($parts), time())) {
+            return;
+        }
         $key = $logonReply ? OpsLog::LOGON_KEY_PREFIX . $this->hoppie->network() . ':' . $recipient : null;
         foreach ($parts as $part) {
             if ($unavailable !== null) {
