@@ -33,7 +33,7 @@ final class WebSecurity
         $now ??= time();
         $minute = intdiv($now, 60);
         // One bounded file per endpoint. Never trust client-supplied forwarding headers.
-        if ($endpoint === 'login' && filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
             // Group temporary addresses on one /64. Treat mapped IPv4 like native IPv4.
             $packed = inet_pton($address);
             $address = str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")

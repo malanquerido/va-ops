@@ -23,6 +23,13 @@ function exerciseWebLimits(string $directory): void
         }
         expect($retry(999, 119) === 1 && $retry(0, 120) === 0, 'Enforce the total and reset at the minute boundary.');
     }
+    $api = static fn (string $ip, int $at = 181) => WebSecurity::retryAfter($directory, 'api', $ip, $at);
+    for ($i = 1; $i <= 120; ++$i) {
+        expect($api("2001:db8::$i") === 0 && $api('192.0.2.1') === 0, 'Admit up to 120 requests per API client.');
+    }
+    expect($api('2001:0db8:0:0:ffff::1') === 59 && $api('2001:db8:0:1::1') === 0
+        && $api('::ffff:c000:201') === 59 && $api('192.0.2.2') === 0
+        && $api('2001:db8::1', 240) === 0, 'Group API IPv6 /64s and mapped IPv4 addresses until the minute resets.');
     $login = static fn (string $ip) => WebSecurity::retryAfter($directory, 'login', $ip, 181);
     for ($i = 1; $i <= 10; ++$i) {
         expect($login("2001:db8::$i") === 0 && $login('192.0.2.1') === 0, 'Allow normal sign-in attempts.');
