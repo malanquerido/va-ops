@@ -36,6 +36,7 @@
 
 ### Fixed
 
+- A damaged backup manifest no longer prevents listing or restoring other backups.
 - Block web access to `tests/` if the project directory is accidentally served.
 - Reserve sign-in capacity for new clients when other addresses retry repeatedly.
 - Command floods no longer consume the allowance for free text and delay reports. Flights and ACARS warn dispatchers when incoming limits cause message loss.

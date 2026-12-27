@@ -20,7 +20,7 @@ For a supervised upgrade, set `MAINTENANCE=1` before deploying. Run the followin
 | `php cli.php migrate:check` | Rehearse on private temporary SQLite copies. No live schema or backup changes. Allow temporary disk space for the largest database. |
 | `php cli.php migrate` | Back up affected existing files and apply pending steps. |
 | `php cli.php backup` | Save all existing SQLite databases under one backup ID. |
-| `php cli.php backup:list` | List completed backup sets and their database versions. |
+| `php cli.php backup:list` | List completed backup sets and their database versions. Invalid manifests are reported and skipped. |
 
 Both `check` and `smoke` initialize or upgrade the installation. Use `migrate:check` for a dry run. After manual work, leave the deployment marker in place and set `MAINTENANCE=0` so cron can complete the smoke checks.
 

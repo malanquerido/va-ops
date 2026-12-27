@@ -132,7 +132,7 @@ function databaseCommand(Config $config, string $command, array $argv): int
     $runner = new MigrationRunner($directory);
     $backups = new DatabaseBackups($directory);
     if ($command === 'backup:list') {
-        foreach ($backups->available() as $id => $versions) {
+        foreach ($backups->available(logLine(...)) as $id => $versions) {
             echo $id . ' ' . json_encode($versions) . PHP_EOL;
         }
         return 0;

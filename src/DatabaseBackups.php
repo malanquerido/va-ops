@@ -150,11 +150,37 @@ final class DatabaseBackups
         rmdir($folder);
     }
 
-    public function available(): array
+    private function manifest(string $id): array
+    {
+        $path = "$this->root/$id/versions.json";
+        $json = is_readable($path) ? file_get_contents($path) : false;
+        $versions = $json === false ? null : json_decode($json, true);
+        if (!is_array($versions) || !$versions) {
+            throw new RuntimeException("Invalid backup manifest for $id.");
+        }
+        foreach ($versions as $name => $version) {
+            if (!isset(Schema::TARGETS[$name]) || !is_int($version) || $version < 0) {
+                throw new RuntimeException("Invalid backup manifest for $id.");
+            }
+        }
+        return $versions;
+    }
+
+    public function available(?callable $warn = null): array
     {
         $sets = [];
         foreach (glob($this->root . '/*/versions.json') ?: [] as $file) {
-            $sets[basename(dirname($file))] = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+            $id = basename(dirname($file));
+            if (!preg_match(self::ID_PATTERN, $id)) {
+                continue;
+            }
+            try {
+                $sets[$id] = $this->manifest($id);
+            } catch (RuntimeException $error) {
+                if ($warn !== null) {
+                    $warn($error->getMessage());
+                }
+            }
         }
         return $sets;
     }
@@ -164,7 +190,7 @@ final class DatabaseBackups
         if (!preg_match(self::ID_PATTERN, $id) || !isset(Schema::TARGETS[$name])) {
             throw new RuntimeException('Invalid backup ID or database.');
         }
-        $version = $this->available()[$id][$name] ?? null;
+        $version = $this->manifest($id)[$name] ?? null;
         if (!is_int($version) || $version > Schema::TARGETS[$name]) {
             throw new RuntimeException('Backup missing or newer than this application.');
         }

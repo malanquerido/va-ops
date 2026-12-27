@@ -78,7 +78,24 @@ function exerciseMigrations(string $root): void
         unset($settings);
         expectMigrationFailure(fn () => $backups->restore('../invalid', 'settings'), 'Invalid backup');
         $exclusive = Schema::lock($directory, true);
+        $damaged = $backups->create(['settings']);
+        $manifest = "$directory/backups/$damaged/versions.json";
+        file_put_contents($manifest, '{"settings":');
         $safety = $backups->restore($snapshot, 'settings');
+        $warnings = [];
+        $listed = $backups->available(static function (string $warning) use (&$warnings): void {
+            $warnings[] = $warning;
+        });
+        expect(isset($listed[$snapshot], $listed[$safety]) && !isset($listed[$damaged])
+            && count($warnings) === 1 && str_contains($warnings[0], $damaged),
+            'An unreadable manifest must not hide valid sets or prevent restoring one.');
+        $restored = hash_file('sha256', $path);
+        foreach (['{"settings":', 'null', '{"settings":"0"}', '{"settings":-1}'] as $invalid) {
+            file_put_contents($manifest, $invalid);
+            expectMigrationFailure(fn () => $backups->restore($damaged, 'settings'), 'Invalid backup manifest');
+            expect(hash_file('sha256', $path) === $restored, 'Reject invalid manifests before replacing live data.');
+        }
+        unlink($manifest);
         fclose($exclusive);
         expect(isset($backups->available()[$safety]) && $runner->versions()['settings'] === 0, 'Restore with a safety copy.');
         $runner->migrate();
