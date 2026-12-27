@@ -15,23 +15,36 @@ final class Ukcp
 
     public function stand(string $icao, string $callsign): string
     {
+        return $this->lookup($icao, $callsign)['stand'] ?? 'BY ATC';
+    }
+
+    /** Null means unsupported. Only a successful lookup can report a missing assignment.
+     * @return array{stand: ?string, source: ?string}|null
+     */
+    public function lookup(string $icao, string $callsign): ?array
+    {
         $catalog = $this->catalog ??= $this->loadCatalog();
         $stands = $catalog[$icao] ?? [];
         if ($stands === []) {
-            return 'BY ATC';
+            return null;
         }
         $assignments = $this->assignments ??= $this->loadAssignments();
         if ($assignments instanceof ApiFailure) {
             throw $assignments;
         }
-        foreach ($stands as $stand) {
-            if (isset($stand['id'], $stand['identifier'], $assignments[$callsign])
-                && (string) $stand['id'] === $assignments[$callsign]
-                && is_string($stand['identifier'])) {
-                return $stand['identifier'];
+        $assignment = $assignments[$callsign] ?? null;
+        if ($assignment !== null) {
+            foreach ($stands as $stand) {
+                if ((string) $stand['id'] === $assignment['id']) {
+                    $name = strtoupper(trim($stand['identifier']));
+                    if (!preg_match('/^[A-Z0-9-]{1,12}$/D', $name)) {
+                        throw new ApiFailure('UKCP: invalid stand identifier.', service: 'UKCP stand catalog');
+                    }
+                    return ['stand' => $name, 'source' => $assignment['source']];
+                }
             }
         }
-        return 'BY ATC';
+        return ['stand' => null, 'source' => null];
     }
 
     public function refreshIfKnown(bool $retry = false): void
@@ -92,15 +105,26 @@ final class Ukcp
     {
         try {
             $url = 'https://ukcp.vatsim.uk/api/stand/assignment';
-            $data = jsonResponse($this->http->request('UKCP assignments', $url), 'UKCP assignments');
-            if (!array_is_list($data)) {
+            $body = $this->http->request('UKCP assignments', $url);
+            $data = jsonResponse($body, 'UKCP assignments');
+            if (!str_starts_with(ltrim($body), '[') || !array_is_list($data)) {
                 throw new ApiFailure('UKCP assignments: invalid list.', service: 'UKCP assignments');
             }
             $map = [];
             foreach ($data as $entry) {
-                if (is_string($entry['callsign'] ?? null) && is_numeric($entry['stand_id'] ?? null)) {
-                    $map[strtoupper($entry['callsign'])] = (string) $entry['stand_id'];
+                $callsign = $entry['callsign'] ?? null;
+                $id = $entry['stand_id'] ?? null;
+                if (!is_string($callsign) || trim($callsign) === '' || !(is_int($id) || is_string($id))
+                    || !ctype_digit((string) $id) || (int) $id <= 0 || isset($map[strtoupper($callsign)])) {
+                    throw new ApiFailure('UKCP assignments: invalid or duplicate entry.', service: 'UKCP assignments');
                 }
+                $map[strtoupper($callsign)] = ['id' => (string) $id, 'source' => match ($entry['assignment_source'] ?? null) {
+                    'user' => 'USER',
+                    'system_auto' => 'AUTO',
+                    'reservation_allocator' => 'RESERVATION',
+                    'vaa_allocator' => 'VAA',
+                    default => null,
+                }];
             }
             return $map;
         } catch (ApiFailure $error) {

@@ -39,6 +39,29 @@ function noticeHarness() {
     };
 }
 
+test('touch titles use the current notice region and leave links and desktop clicks alone', () => {
+    const tapped = vm.runInNewContext(feedbackScript + '\nshowTappedTitle', { window: { matchMedia: () => ({ matches: false }) } });
+    const view = noticeHarness();
+    view.notice.querySelector = () => view.notice.children.find(child => child.dataset.state === 'tooltip');
+    const item = { getAttribute: () => 'VATSIM: Online – No flight plan available', closest: () => null };
+    const target = { closest: selector => selector === '[title]' ? item : null };
+    tapped({ target, pointerType: 'mouse' }, view.notice);
+    assert.equal(view.notice.children.length, 0);
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    assert.equal(view.notice.children.length, 1);
+    assert.equal(view.textContent, item.getAttribute());
+    const dialog = noticeHarness();
+    dialog.notice.querySelector = () => null;
+    item.closest = () => ({ querySelector: () => dialog.notice });
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    assert.equal(dialog.state, 'tooltip');
+    target.closest = selector => selector === '[title]' ? item : { href: '/tracker' };
+    item.getAttribute = () => 'Tracker';
+    tapped({ target, pointerType: 'touch' }, view.notice);
+    assert.notEqual(dialog.textContent, 'Tracker');
+});
+
 test('notices stack and dismiss independently with the configured lifetimes', () => {
     const { beginActionFeedback } = vm.runInNewContext(feedbackScript + '\n({ beginActionFeedback })');
     const view = noticeHarness();
@@ -194,15 +217,16 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
     let insertTemplate;
     let input;
     const editor = {
-        disabled: false, value, selectionStart: value.length, maxLength: 189, dataset: { framed: 'true' },
+        disabled: false, value, selectionStart: value.length, maxLength: networks.includes('sayintentions') ? 97 : 189, dataset: { framed: 'true' },
         addEventListener(event, listener) { input = listener; },
+        closest: () => ({ addEventListener() {} }),
         setSelectionRange(start) { this.selectionStart = start; }, focus() {},
     };
     const locations = [];
     const alerts = [];
     const form = {
         action: { name: 'action', value: 'send' },
-        dataset: { hoppieLimit: '189', sayintentionsLimit: '97' },
+        dataset: {},
         elements: { message: editor, submission: { value: 'initial' } },
         getAttribute: name => attributes.get(name),
         setAttribute: (name, value) => attributes.set(name, value),
@@ -235,7 +259,6 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
         URL,
         FormData: class extends Map {
             constructor() { super(); }
-            getAll() { return networks; }
         },
         fetch,
     };
@@ -379,13 +402,22 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     let failComposer = true;
     const composer = { addEventListener() {} };
     const notice = noticeHarness();
+    const loading = {};
+    const errorText = {};
+    const retry = { addEventListener(event, callback) { this.click = callback; } };
+    let content;
     const dialog = {
         dataset: { flightCallsign: 'DLH123' },
+        querySelectorAll: () => [],
         open: false,
         addEventListener(event, listener) { if (event === 'close') close = listener; },
         showModal() { modalOpened = this.open = true; },
         close() { this.open = false; close(); },
-        querySelector() { return notice.notice; },
+        querySelector(selector) {
+            return ({ '[role="status"]': loading, '[role="alert"]': errorText,
+                'button[type="button"]': retry, h2: { focus() {} } })[selector] ?? notice.notice;
+        },
+        replaceChildren(html) { content = html; },
         remove() {},
     };
     const host = {
@@ -397,11 +429,15 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     };
     const globals = {
         document: {
+            createElement() {
+                const template = { content: { querySelector: () => ({ dataset: dialog.dataset, childNodes: [template.innerHTML] }) } };
+                return template;
+            },
             querySelector: selector => ({ '#composer-host': host, '[data-action-notice]': notice.notice })[selector],
             querySelectorAll: () => [], addEventListener(event, listener) { if (event === 'click') click = listener; },
         },
         window: { location: new URL('https://ops.example.com/?station=DLHOPS'), addEventListener() {} },
-        URL,
+        URL, AbortController, setTimeout, clearTimeout,
         fetch: async (url, options) => {
             request = { url, options };
             if (url.searchParams.get('action') === 'composer') {
@@ -417,14 +453,48 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
         dataset: { flightInfo: 'DLH123' }, isConnected: true,
         setAttribute() {}, removeAttribute() {}, focus() { focusRestored = true; },
     };
+    const originalFetch = globals.fetch;
+    let finish;
+    globals.fetch = () => new Promise(resolve => { finish = resolve; });
+    const slow = globals.openFlightInfo({ ...button, dataset: { flightInfo: 'DLH999' } });
+    assert.equal(dialog.open, true);
+    assert.equal(loading.hidden, false);
+    assert.match(host.innerHTML, /flight-placeholder/);
+    dialog.close();
+    finish({ ok: true, json: async () => ({ flightInfo: 'obsolete' }) });
+    await slow;
+    assert.equal(dialog.open, false);
+    assert.equal(content, undefined);
+    globals.fetch = async () => { throw new Error('Temporary outage'); };
+    button.dataset.flightId = '42';
     await globals.openFlightInfo(button);
+    assert.equal(errorText.textContent, 'Temporary outage');
+    assert.equal(retry.hidden, false);
+    let expire;
+    globals.setTimeout = callback => { expire = callback; };
+    globals.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('Aborted')));
+    });
+    const stalled = retry.click();
+    expire();
+    await stalled;
+    assert.equal(dialog.open, true);
+    assert.equal(errorText.textContent, 'Flight info timed out.');
+    assert.equal(retry.hidden, false);
+    globals.setTimeout = setTimeout;
+    globals.fetch = originalFetch;
+    await retry.click();
+    assert.equal(content, '<dialog>Flight briefing</dialog>');
+    assert.equal(request.url.searchParams.get('flight_id'), '42');
     assert.equal(request.url.searchParams.get('action'), 'flight-info');
     assert.equal(request.url.searchParams.get('aircraft'), 'DLH123');
     assert.equal(request.options.headers.Accept, 'application/json');
     assert.equal(modalOpened, true);
     dialog.close();
     assert.equal(focusRestored, true);
+    button.dataset.flightMessage = '713';
     await globals.openFlightInfo(button);
+    assert.equal(request.url.searchParams.get('flight_message'), '713');
     focusRestored = false;
     const link = { href: 'https://ops.example.com/?aircraft=DLH123', textContent: 'TELEX', setAttribute() {}, removeAttribute() {} };
     const event = { target: { closest: selector => selector === '[data-composer]' ? link : null }, preventDefault() {} };
@@ -439,7 +509,7 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     assert.equal(focusRestored, false);
 });
 
-test('the composer enforces the available body length for the chosen network', async () => {
+test('the composer enforces the server-provided limit for automatic dual delivery', async () => {
     const view = composerHarness(() => assert.fail('The overlong draft must not be sent.'), {
         networks: ['hoppie', 'sayintentions'],
         value: 'A'.repeat(100),
@@ -846,6 +916,7 @@ test('message filters debounce callsign input and replace the listing without na
     assert.equal(readToggle.textContent, 'Mark unread');
     respondToResend({ ok: true, json: async () => ({ unread: 0 }) });
     await read;
+    assert.equal(notice.hidden, true);
     assert.equal(readRow.dataset.unreadId, undefined);
     assert.equal(unreadLabel.hidden, true);
     assert.equal(readToggle.textContent, 'Mark unread');
@@ -857,6 +928,8 @@ test('message filters debounce callsign input and replace the listing without na
     response = { ...response, unread: 1 };
     respondToResend({ ok: true, json: async () => ({ unread: 1 }) });
     await unread;
+    assert.equal(notice.textContent, '1 unread message across all pages');
+    assert.equal(notice.hidden, false);
     assert.equal(readRow.dataset.unreadId, '25');
     assert.equal(unreadLabel.hidden, false);
     assert.equal(readToggle.textContent, 'Mark read');

@@ -7,6 +7,7 @@ namespace VaAcars;
 final class Ivao
 {
     private array|ApiFailure|null $snapshot = null;
+    private array $controllerAtis = [];
 
     public function __construct(private Http $http)
     {
@@ -15,6 +16,40 @@ final class Ivao
     public static function trackingUrl(string $callsign): string
     {
         return 'https://webeye.ivao.aero/?callsign=' . rawurlencode($callsign);
+    }
+
+    public function runways(string $icao, string $direction): string
+    {
+        $positions = match ($direction) {
+            'arr' => ['A_ATIS', 'ATIS', 'TWR', 'APP'],
+            'dep' => ['D_ATIS', 'ATIS', 'TWR', 'DEP', 'GND', 'DEL'],
+            default => throw new \InvalidArgumentException('ATIS direction must be arr or dep.'),
+        };
+        $this->flights();
+        $available = [];
+        foreach ($this->controllerAtis as $callsign => $text) {
+            if (!str_starts_with($callsign, $icao . '_')) {
+                continue;
+            }
+            $position = substr($callsign, strlen($icao) + 1);
+            if (!in_array($position, ['A_ATIS', 'D_ATIS', 'ATIS'], true) && ($suffix = strrchr($position, '_')) !== false) {
+                $position = substr($suffix, 1);
+            }
+            if (!in_array($position, $positions, true)) {
+                continue;
+            }
+            $runways = atisRunways($text, $direction);
+            if ($runways !== 'BY ATC') {
+                $available[$position][$runways] = true;
+            }
+        }
+        foreach ($positions as $position) {
+            if (isset($available[$position])) {
+                // Leave conflicting runway assignments to the controller.
+                return count($available[$position]) === 1 ? (string) array_key_first($available[$position]) : 'BY ATC';
+            }
+        }
+        return 'BY ATC';
     }
 
     public function flights(): array
@@ -31,6 +66,14 @@ final class Ivao
             $pilots = $data['clients']['pilots'] ?? null;
             if (!is_array($pilots) || !array_is_list($pilots)) {
                 throw new ApiFailure('IVAO feed: missing pilot list.', service: $service);
+            }
+            $controllers = $data['clients']['atcs'] ?? null;
+            foreach (is_array($controllers) ? $controllers : [] as $controller) {
+                $callsign = $controller['callsign'] ?? null;
+                $lines = $controller['atis']['lines'] ?? null;
+                if (is_string($callsign) && is_array($lines)) {
+                    $this->controllerAtis[strtoupper($callsign)] = implode("\n", array_filter($lines, 'is_string'));
+                }
             }
             $flights = [];
             foreach ($pilots as $pilot) {

@@ -1,3 +1,14 @@
+function showTappedTitle(event, pageNotice) {
+    const item = event.target.closest('[title]');
+    if (!item || event.target.closest('a, button, input, select, textarea, label, [role="button"], [role="link"]')) return;
+    if (event.pointerType !== 'touch' && !window.matchMedia('(hover: none)').matches) return;
+    const message = item.getAttribute('title').trim();
+    const notice = item.closest('dialog')?.querySelector('[data-action-notice]') ?? pageNotice;
+    if (!message || !notice) return;
+    notice.querySelector('.action-toast[data-state="tooltip"]')?.remove();
+    showActionToast(notice, 'tooltip', message);
+}
+
 function beginActionFeedback(notice, pending = '') {
     if (!notice) return () => {};
     const pendingToast = pending ? showActionToast(notice, 'pending', pending) : null;

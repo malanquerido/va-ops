@@ -59,7 +59,7 @@ final class CronHealth implements Http
 
     public function report(string $message, ?ApiFailure $error = null, ?string $service = null): void
     {
-        $key = $service ?? $error?->service ?? 'Cron worker';
+        $key = $service ?? $error->service ?? 'Cron worker';
         $this->outcomes[$key] ??= trim(preg_replace('/[\r\n\x00]+/', ' ', $message));
     }
 

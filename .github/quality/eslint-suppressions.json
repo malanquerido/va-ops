@@ -1,0 +1,12 @@
+{
+  "httpdocs/ops-feedback.js": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "httpdocs/ops-telex.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  }
+}

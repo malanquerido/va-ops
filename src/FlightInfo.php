@@ -7,21 +7,45 @@ namespace VaAcars;
 /** @return array{label: string, tone: string, basis: string}|null */
 function flightInfoSchedule(array $vamsys, ?array $timing): ?array
 {
-    $arrival = in_array($timing['label'] ?? '', ['ETA', 'ATA'], true);
-    $scheduled = $vamsys[$arrival ? 'sta' : 'std'] ?? null;
-    $observed = $arrival ? $timing['value'] : ($vamsys['atd'] ?? $timing['value'] ?? null);
-    $difference = FlightPhase::scheduleDifference($scheduled, $observed);
+    if (in_array($timing['label'] ?? '', ['ELDT', 'ALDT'], true)) {
+        return null; // Runway times cannot be compared directly to a gate schedule.
+    }
+    $difference = FlightForecast::opsDeviation($vamsys, $timing ?? ['value' => $vamsys['atd'] ?? null]);
     if ($difference === null) {
         return null;
     }
 
     $label = match (true) {
-        $difference > 15 => $difference . ' min late',
-        $difference < -15 => abs($difference) . ' min early',
+        $difference > 0 => $difference . ' min late',
+        $difference < 0 => abs($difference) . ' min early',
         default => 'On time',
     };
-    return ['label' => $label, 'tone' => $difference > 15 ? 'pending' : 'success',
-        'basis' => $arrival ? 'Compared with scheduled arrival (STA)' : 'Compared with scheduled departure (STD)'];
+    return ['label' => $label, 'tone' => $difference > 0 ? 'pending' : 'success',
+        'basis' => match ($timing['label'] ?? '') {
+            'ETA', 'ATA' => 'Compared with scheduled arrival (STA)',
+            'CTOT' => 'Compared with planned take-off (STD plus taxi-out)',
+            default => 'Compared with scheduled departure (STD)',
+        }];
+}
+
+function flightDestination(array $leg, string $arrival, bool $info = false): string
+{
+    if (empty($leg['original_arrival'])) {
+        return escape($arrival);
+    }
+    return '<s class="muted">' . escape($leg['original_arrival']) . '</s><br><span class="diversion">'
+        . ($info ? 'Diverted to ' : '↳ ') . escape($arrival) . '</span>';
+}
+
+function crewLinks(array $leg): string
+{
+    $links = [];
+    foreach ([$leg, $leg['crew']] as $member) {
+        [$name, $profile] = activeFlightPilot(['vamsys' => $member], ['vamsys' => true], $member['callsign']);
+        $links[] = $profile === null ? escape($name) : '<a target="_blank" rel="noopener noreferrer" href="'
+            . escape($profile) . '">' . escape($name) . '</a>';
+    }
+    return '<span class="crew-links">' . implode('<br>', $links) . '</span>';
 }
 
 function flightInfoSquawk(mixed $value): ?string
@@ -43,20 +67,25 @@ function renderFlightInfo(
     ?string $telexDisabledReason = null,
     bool $showHoppie = true,
 ): string {
-    $fresh = array_intersect_key($flight, array_filter($sources));
-    $vamsys = $fresh['vamsys'] ?? [];
+    $model = Flight::fresh($flight, $sources);
+    $fresh = $model->row;
+    $vamsys = $model->booking;
     $vatsim = $fresh['vatsim'] ?? [];
-    $live = $fresh['vatsim'] ?? $fresh['ivao'] ?? [];
-    $si = $fresh['sayintentions'] ?? [];
-    $timing = ActiveFlights::timing($fresh, $sources);
-    $schedule = flightInfoSchedule($vamsys, $timing);
-    $departure = $live['departure'] ?? $vamsys['departure'] ?? $si['departure'] ?? '—';
-    $arrival = $live['arrival'] ?? $vamsys['arrival'] ?? $si['arrival'] ?? '—';
+    $live = $model->atc;
+    $si = $model->si;
+    $times = new FlightTimes($model, details: true);
+    $schedule = flightInfoSchedule($vamsys, $times->primary);
+    $departure = $model->departure ?? '—';
+    $arrival = $model->arrival ?? '—';
     $progress = $live['sample']['route_progress'] ?? null;
     if ($departure === ($vamsys['departure'] ?? null) && $arrival === ($vamsys['arrival'] ?? null)) {
-        $progress = !empty($vamsys['landed']) ? 100 : ($progress ?? $vamsys['route_progress'] ?? null);
+        $progress ??= $vamsys['route_progress'] ?? null;
     }
-    $phase = $vamsys['phase'] ?? $live['sample']['phase'] ?? $si['sample']['phase'] ?? null;
+    if ($times->landed) {
+        $progress = 100;
+    }
+    $phase = $model->phase;
+    $scheduled = $phase === 'Scheduled';
     $squawk = flightInfoSquawk($live['squawk'] ?? null);
     $assignedSquawk = flightInfoSquawk($live['assigned_squawk'] ?? null);
     $formatNumber = static fn (mixed $value, string $unit): ?string => is_numeric($value) && is_finite((float) $value)
@@ -69,28 +98,34 @@ function renderFlightInfo(
     ob_start();
     echo '<dialog class="ops-dialog flight-info" aria-labelledby="flight-info-title" data-flight-callsign="', escape($flightKey ?? $callsign), '">',
         '<div class="action-notice-region" role="log" aria-label="Notifications" data-action-notice></div>',
-        '<header><h2 id="flight-info-title">FLT INFO · ', escape($callsign), '</h2><div class="flight-actions">';
+        '<header><h2 id="flight-info-title" tabindex="-1" autofocus>FLT INFO · ', escape($callsign), '</h2><div class="flight-actions">';
     if ($canTelex) {
         composerLink(['aircraft' => $flightKey ?? $callsign], 'TELEX');
     } elseif ($telexDisabledReason !== null) {
         echo '<button type="button" disabled title="', escape($telexDisabledReason), '" data-disabled-reason="',
             escape($telexDisabledReason), '">TELEX</button>';
     }
-    echo '<form method="dialog"><button autofocus>Close</button></form></div></header>',
+    echo '<form method="dialog"><button>Close</button></form></div></header>',
         '<div class="flight-info-route"><div><small>Origin</small><strong>', escape($departure), '</strong></div>',
         '<span aria-hidden="true">→</span><div class="flight-info-destination"><small>Destination</small><strong>',
-        escape($arrival), '</strong></div>';
-    if ($progress !== null) {
+        flightDestination($vamsys, $arrival, true), '</strong></div>';
+    if ($scheduled) {
+        echo '<progress class="flight-route-progress" max="100" value="0" aria-label="Route progress"></progress>';
+    } elseif ($progress !== null) {
         echo '<progress class="flight-route-progress" max="100" value="', (int) $progress,
             '" aria-label="Estimated route progress" title="Estimated route progress: ', (int) $progress, '%"></progress>';
-    } else {
-        echo '<small class="flight-route-unavailable">Progress unavailable</small>';
+    }
+    if ($times->progressText !== null) {
+        echo '<small class="flight-route-caption">', escape($times->progressText), '</small>';
     }
     echo '</div><div class="flight-info-status">';
     if ($phase !== null) {
         echo '<span class="message-delivery">', escape($phase), '</span>';
     }
-    if ($schedule !== null) {
+    if (!empty($vamsys['diversion_pending'])) {
+        echo '<span class="message-delivery" data-state="pending">Diversion pending</span>';
+    }
+    if ($schedule !== null && !($times->airborne && $times->progressText !== null)) {
         echo '<span class="message-delivery" data-state="', $schedule['tone'], '" title="', escape($schedule['basis']),
             '">', escape($schedule['label']), '</span>';
     }
@@ -100,37 +135,56 @@ function renderFlightInfo(
     if ($fresh === []) {
         echo '<span class="message-delivery" data-state="pending">Live flight details unavailable</span>';
     }
+    echo '</div><div class="flight-info-grid flight-weather">';
+    foreach (['WX origin' => $departure, 'WX destination' => $arrival] as $heading => $icao) {
+        echo '<div class="flight-info-card"><h3>', $heading, '</h3>';
+        if (Vatsim::weatherStation($icao)) {
+            echo '<p data-metar="', escape($icao), '" aria-live="polite" aria-busy="true" aria-label="METAR ',
+                escape($icao), '"></p>';
+        } else {
+            echo '<p>WX UNAVAIL</p>';
+        }
+        echo '</div>';
+    }
     echo '</div><div class="flight-info-grid">';
+    if (isset($vamsys['crew'])) {
+        echo '<div class="flight-info-card"><h3>Shared cockpit</h3>', crewLinks($vamsys), '</div>';
+    }
     renderFlightInfoFields('Flight plan', [
-        'PIC' => $name,
-        'Aircraft' => ($vamsys['aircraft'] ?? '') ?: (($live['aircraft'] ?? '') ?: ($si['aircraft'] ?? null)),
+        'PIC' => isset($vamsys['crew']) ? null : $name,
+        'Booked C/S' => ($vamsys['callsign'] ?? $callsign) !== $callsign ? $vamsys['callsign'] : null,
+        'Hoppie C/S' => $vamsys['hoppie_callsign'] ?? null,
+        'ATC type' => isset($live['aircraft'], $vamsys['aircraft']) && $live['aircraft'] !== $vamsys['aircraft'] ? $live['aircraft'] : null,
+        'Aircraft' => $model->aircraft,
         'Registration' => ($vamsys['registration'] ?? '') ?: ($si['registration'] ?? null),
         'Flight rules' => match ($rules) { 'I' => 'IFR', 'V' => 'VFR', default => $rules },
         'Alternate' => $live['alternate'] ?? null,
         'OPS station' => $station,
     ]);
-    $times = ['STD' => $vamsys['std'] ?? null, 'EOBT' => $live['eobt'] ?? $vamsys['eobt'] ?? null, 'TOBT' => $vatsim['tobt'] ?? null,
-        'ATD' => $vamsys['atd'] ?? null, 'STA' => $vamsys['sta'] ?? null];
-    if ($timing !== null && $timing['label'] !== 'OBT' && $timing['value'] !== '—') {
-        $times[$timing['estimated'] ? 'ATA (observed)' : $timing['label']] = $timing['value'];
-    }
-    renderFlightInfoFields('Time', $times);
+    renderFlightInfoFields('Time', array_column($times->details, 'value', 'label'),
+        array_column($times->details, 'description', 'label'));
     echo '</div><div class="flight-info-grid">';
-    renderFlightInfoFields('Flight data', [
-        'Altitude' => $formatNumber($live['altitude'] ?? $vamsys['altitude'] ?? $si['altitude'] ?? null, 'ft'),
-        'Groundspeed' => $formatNumber($speed, 'kt'),
-        'Airspeed' => $speed === null ? $formatNumber($si['airspeed'] ?? null, 'kt') : null,
-        'Heading' => $formatNumber($live['heading'] ?? $si['heading'] ?? null, '°'),
-        'Dist. to dest.' => $formatNumber($vamsys['distance'] ?? $live['sample']['distance'] ?? null, 'NM'),
-        'Current squawk' => $squawk,
-        'Assigned squawk' => $assignedSquawk,
-        'Assigned squawk (SI)' => $assignedSquawk === null ? flightInfoSquawk($si['assigned_squawk'] ?? null) : null,
-    ]);
+    if ($scheduled) {
+        echo '<div class="flight-info-card"><h3>Flight data</h3><p class="muted">Flight is scheduled. No live data available.</p></div>';
+    } else {
+        renderFlightInfoFields('Flight data', [
+            'Altitude' => $formatNumber($live['altitude'] ?? $vamsys['altitude'] ?? $si['altitude'] ?? null, 'ft'),
+            'Groundspeed' => $formatNumber($speed, 'kt'),
+            'Airspeed' => $speed === null ? $formatNumber($si['airspeed'] ?? null, 'kt') : null,
+            'Heading' => $formatNumber($live['heading'] ?? $si['heading'] ?? null, '°'),
+            'Dist. to dest.' => $formatNumber($vamsys['distance'] ?? $live['sample']['distance'] ?? null, 'NM'),
+            'Arrival stand' => isset($vatsim['ukcp']['stand'])
+                ? $vatsim['ukcp']['stand'] . ' (UKCP' . (isset($vatsim['ukcp']['source']) ? ' ' . $vatsim['ukcp']['source'] : '') . ')' : null,
+            'Current squawk' => $squawk,
+            'Assigned squawk' => $assignedSquawk,
+            'Assigned squawk (SI)' => $assignedSquawk === null ? flightInfoSquawk($si['assigned_squawk'] ?? null) : null,
+        ]);
+    }
     echo '<div class="flight-info-communications">';
     renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute, $showHoppie);
     renderFlightRadio($callsign, $vatsim['frequencies'] ?? [], isset($fresh['sayintentions']));
     echo '</div></div>';
-    $flightPlanText = ['Filed route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
+    $flightPlanText = ['Route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
     foreach ($flightPlanText as $heading => $value) {
         $text = is_string($value) ? trim($value) : '';
         if ($text !== '') {
@@ -138,7 +192,23 @@ function renderFlightInfo(
                 escape(substr($text, 0, 1024)), '</p></div>';
         }
     }
-    echo '<p class="muted flight-info-updated">Flight data updated ', escape(gmdate('H:i', $updated)), ' UTC</p></dialog>';
+    if (isset($vamsys['connections'])) {
+        $conx = $vamsys['connections'];
+        if (!$conx['options']) {
+            echo '<div class="flight-info-card flight-info-empty"><h3>Connecting flights</h3><p class="muted">No flights found within 3 hours.</p>';
+        } else {
+            echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
+                '<p class="muted"><span title="', escape($times->inBlockHint ?? 'Estimated In-Block Time'), '">EIBT</span> <span class="flight-value">', gmdate('Hi', $conx['eta']),
+                'Z</span> · Off-block times in UTC · Tight below ', (int) $conx['minimum'], ' min',
+                $conx['partial'] ? ' · Partial data' : '', '</p>';
+        }
+        foreach ($conx['options'] as $out) {
+            echo '<p>', gmdate('Hi', $out['at']), 'Z · ', escape($out['callsign']), ' → ', escape($out['to']), ' · ',
+                (int) $out['minutes'], ' min', !empty($out['timetable']) ? ' · Timetable' : '', $out['tight'] ? ' <strong class="tight-conx">Tight</strong>' : '', '</p>';
+        }
+        echo '</div>';
+    }
+    echo '<p class="muted flight-info-updated">Flight data updated <span class="flight-value">', escape(gmdate('H:i', $updated)), ' UTC</span></p></dialog>';
     return ob_get_clean();
 }
 
@@ -154,7 +224,7 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
         'ivao' => Ivao::trackingUrl($callsign),
         'sayintentions' => 'https://tracker.sayintentions.ai/',
         'hoppie' => $hoppieRoute === null ? null : 'https://www.hoppie.nl/acars/system/callsign.html?' . http_build_query([
-            'network' => $hoppieRoute === Hoppie::IVAO ? 'IVAO' : 'VATSIM', 'callsign' => $callsign,
+            'network' => $hoppieRoute === Hoppie::IVAO ? 'IVAO' : 'VATSIM', 'callsign' => $vamsys['hoppie_callsign'] ?? $callsign,
         ]),
     ];
 
@@ -162,13 +232,17 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
     foreach (flightNetworks($flight, $sources, $hoppie, $showHoppie, combineAtcNetworks: false) as $key => $network) {
         $status = $network['status'];
         $url = $status === 'Online' ? ($links[$key] ?? null) : null;
-        $tag = $url === null ? 'span' : 'a';
-        echo '<', $tag, ' class="flight-connection', $url === null ? '' : ' button', '" data-state="', escape(strtolower($status)), '"';
+        $tag = $url === null ? 'button' : 'a';
+        echo '<', $tag, ' class="flight-connection button" data-state="', escape(strtolower($status)), '"';
         if ($url !== null) {
             echo ' href="', escape($url), '" target="_blank" rel="noopener noreferrer"';
+        } else {
+            $reason = $status === 'Online' ? ($network['tooltip'] ?? $network['label'] . ': Online') . '. Tracking link unavailable.'
+                : ($network['tooltip'] ?? ($network['label'] . ': ' . $status));
+            echo ' type="button" disabled title="', escape($reason), '" data-disabled-reason="', escape($reason), '"';
         }
         echo '>';
-        renderFlightNetwork($network['label'], $network['status'], $network['tooltip'] ?? null, $network['active'] ?? null);
+        renderFlightNetwork(...$network);
         echo '</', $tag, '>';
     }
     echo '</div></div>';
@@ -183,7 +257,7 @@ function renderFlightRadio(string $callsign, array $frequencies, bool $sayIntent
     }
     echo '<div class="flight-radio-actions">';
     if ($frequencies !== []) {
-        echo '<a class="button flight-connection" data-state="online" href="https://listen.vatsim.net/live/', rawurlencode($callsign),
+        echo '<a class="button flight-connection" href="https://listen.vatsim.net/live/', rawurlencode($callsign),
             '" target="_blank" rel="noopener noreferrer" title="Open this flight in VATSIM Listen">',
             'VATSIM · ', escape(implode(' / ', $frequencies)), ' MHz <span class="radio-available" aria-hidden="true">✓</span></a>';
     }
@@ -194,7 +268,7 @@ function renderFlightRadio(string $callsign, array $frequencies, bool $sayIntent
     echo '</div></div>';
 }
 
-function renderFlightInfoFields(string $heading, array $fields): void
+function renderFlightInfoFields(string $heading, array $fields, array $hints = []): void
 {
     $fields = array_filter($fields, static fn (mixed $value): bool => (is_string($value) && $value !== '') || is_int($value));
     if ($fields === []) {
@@ -202,7 +276,10 @@ function renderFlightInfoFields(string $heading, array $fields): void
     }
     echo '<div class="flight-info-card"><h3>', escape($heading), '</h3><dl>';
     foreach ($fields as $label => $value) {
-        echo '<dt>', escape($label), '</dt><dd>', escape($value), '</dd>';
+        $hint = $hints[$label] ?? null;
+        echo '<dt>', $hint === null ? escape($label) : '<span title="' . escape($hint) . '">' . escape($label) . '</span>',
+            '</dt>', $label === 'PIC' ? '<dd class="flight-text">' : '<dd>',
+            escape($value), '</dd>';
     }
     echo '</dl></div>';
 }

@@ -25,15 +25,24 @@ runCli(static function (): int {
     }
     if (is_file(__DIR__ . '/.maintenance')) {
         try {
-            return checkPendingDeployment(__DIR__, static fn (): int => checkInstallation($config, smoke: true));
+            return checkPendingDeployment(__DIR__, static function () use ($directory, $config): int {
+                requireExtension('sqlite3');
+                $runner = new MigrationRunner($directory);
+                $runner->verifyFiles();
+                $runner->migrate(automatic: true);
+                return checkInstallation($config, smoke: true);
+            });
         } finally {
             fclose($lock);
         }
     }
 
     try {
+        $taxiOut = $config->taxiOutMinutes();
+        $taxiIn = $config->taxiInMinutes();
         requireExtension('curl');
         requireExtension('sqlite3');
+        (new MigrationRunner($directory))->migrate(automatic: true);
         $routes = $config->routes();
         $stations = array_values(array_unique($routes));
         $worker = new WorkerState($directory);
@@ -53,10 +62,11 @@ runCli(static function (): int {
         $vamsys = configuredVamsys($config, $http, $cache);
         $ops = $config->opsReady() ? $log : null;
         $viff = $networks['vatsim'] ? new Viff($http, $cache, $config->get('VIFF_API_KEY')) : null;
-        $flightMapSnapshot = null;
-        $vamsysFlights = $vamsys === null ? null : static function () use ($vamsys, &$flightMapSnapshot): array {
+        $flightMapSnapshot = $mapChecked = null;
+        $vamsysFlights = $vamsys === null ? null : static function () use ($vamsys, &$flightMapSnapshot, &$mapChecked): array {
             if ($flightMapSnapshot === null) {
                 try {
+                    $mapChecked = time();
                     $flightMapSnapshot = $vamsys->flights();
                 } catch (ApiFailure $error) {
                     $flightMapSnapshot = $error;
@@ -91,6 +101,7 @@ runCli(static function (): int {
             return 0;
         }
         $log->expireAutomatic(time());
+        $limits = new TelexLimits($cache);
         $dispatchers = [];
         $lastPollStarted = null;
         foreach ($hoppie as $network => $client) {
@@ -107,19 +118,20 @@ runCli(static function (): int {
             }
             $isVatsim = $network === Hoppie::VATSIM;
             $arrivals = new Arrivals($vamsys, $vatsim, $client, $settings, $delivery, $config, $routes,
-                $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao);
+                $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao, $cache);
             $departures = new Departures($vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log,
                 $isVatsim ? $viff : null, $ivao);
             $requests = new Requests($client, $vatsim, array_keys($routes), $report, $settings, $cache, $log,
-                $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao);
-            $availableStations = [];
+                $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao, $limits);
+            $batches = [];
             foreach ($stations as $station) {
                 $lastPollStarted = hrtime(true);
-                if ($requests->poll($station)) {
-                    $availableStations[] = $station;
+                $messages = $requests->receive($station);
+                if ($messages !== null) {
+                    $batches[$station] = $messages;
                 }
             }
-            $dispatchers[$network] = [$availableStations, $arrivals, $departures];
+            $dispatchers[$network] = [$batches, $arrivals, $departures, $requests];
         }
         try {
             $vatsim->data();
@@ -149,50 +161,68 @@ runCli(static function (): int {
                 $report($error->getMessage(), $error, 'IVAO feed');
             }
         }
+        $pegasus = $vamsys !== null && $dispatchers !== [] && $settings->telexEnabled('pegasus_reminder')
+            && $settings->aircraftPolicy()['active'];
         $boardFlights = [];
         $boardSnapshot = null;
         $matches = [];
         if (($ops !== null || $dispatchers !== []) && $vamsys !== null) {
-            $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
-            $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report, $sayFlights,
-                SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null);
+            $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds(), $delivery);
+            $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report,
+                $taxiOut, $taxiIn, $sayFlights, SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null || $pegasus,
+                ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
+                connections: $ops !== null ? new Connections($config, $delivery,
+                    new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
+                registry: $log->registry());
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
+            if (!empty($boardSnapshot['sources']['vatsim'])) {
+                $sessions = array_column(array_column($boardFlights, 'vatsim'), 'viff_session');
+                $delivery->touchViffSessions(array_filter($sessions), time());
+            }
         }
-        $departureFlightMap = is_array($flightMap) ? $flightMap : [];
+        $departureFlightMap = Flight::operationalMap(is_array($flightMap) ? $flightMap : [], $boardFlights);
         $trackerAliases = FlightMatching::dispatchBookings($departureFlightMap, $matches['sayintentions'] ?? []);
-        foreach ($dispatchers as $network => [$availableStations, $arrivals, $departures]) {
+        foreach ($dispatchers as $network => [$batches, $arrivals, $departures, $requests]) {
+            $client = $hoppie[$network];
+            $opsWorker = new OpsWorker($log, $client, $vatsim, $routes, $report);
+            $tracks = $vamsys === null ? $opsWorker->standaloneTracks($cache, $airports, $ivao) : $boardFlights;
+            $opsWorker->syncContacts($tracks, $batches, $cache);
+            $availableStations = array_keys($batches);
             if ($availableStations === []) {
                 continue;
             }
-            $client = $hoppie[$network];
+            $arrivals->useBoardFlights($tracks);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
-            $previousLegs = $boardSnapshot['previous_legs'][$source] ?? [];
+            if ($ops !== null || $pegasus || $networkMatches !== []) {
+                $opsWorker->refreshOnline($availableStations,
+                    RecipientResolver::knownCallsigns($boardFlights, $networkMatches, $network));
+            }
+            [$networkMatches, $decisions] = $opsWorker->recipients($networkMatches, $boardFlights, $cache, $settings, time());
             $matchedBookings = FlightMatching::dispatchBookings($departureFlightMap, $networkMatches);
-            if ($ops !== null) {
-                $knownFlights = [];
-                foreach ($boardFlights as $key => $flight) {
-                    $flightRoute = ActiveFlights::hoppieRoute($flight);
-                    if ($flightRoute === null || $flightRoute === $network) {
-                        $knownFlights[] = ActiveFlights::callsign($key);
-                    }
-                }
-                array_push($knownFlights, ...array_keys($matchedBookings));
-                foreach ($matchedBookings as $matched) {
-                    $knownFlights[] = $matched['flight']['booking']['callsign'];
-                }
-                (new OpsWorker($ops, $client, $vatsim, $routes, $report))->refreshOnline($availableStations, $knownFlights);
+            $requestBoard = RecipientResolver::requestBoard($boardSnapshot, $source, $decisions);
+            if ($vamsys === null) {
+                $log->registry()->sync($tracks, [$source => true], time());
+                $log->useFlights(['flights' => $tracks, 'sources' => [$source => true]], $network);
+            } else {
+                $log->useFlights($requestBoard, $network);
             }
+            $previousLegs = $requestBoard['previous_legs'][$source] ?? [];
+            $requests->respond($batches, $requestBoard);
             if (is_array($flightMap)) {
-                $arrivals->run($availableStations, $flightMap, $networkMatches, $previousLegs);
+                $arrivals->run($availableStations, $departureFlightMap, $networkMatches, $previousLegs, $boardFlights);
             }
+            $reminder = $pegasus && $boardSnapshot !== null
+                ? new PegasusReminder($cache, $client, $log, $report, $boardSnapshot, $mapChecked) : null;
             $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights,
-                matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs);
+                matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs,
+                reminder: $reminder);
             if ($network === Hoppie::VATSIM && $viff !== null) {
                 (new ViffUpdates($viff, $vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log))
                     ->run($availableStations, $departureFlightMap, departureNotices: $departureNotices,
-                        matchedBookings: $matchedBookings, previousLegs: $previousLegs);
+                        matchedBookings: $matchedBookings, previousLegs: $previousLegs,
+                        boardRefreshed: !empty($boardSnapshot['sources']['vatsim']));
             }
         }
         foreach (array_filter(['OurAirports catalogue' => $airports, 'UKCP stand catalog' => $ukcp]) as $service => $catalogue) {
@@ -225,10 +255,13 @@ runCli(static function (): int {
         if (!isset($http)) {
             throw $error;
         }
-        $report(sprintf('Command failed (%s at %s:%d).', $error::class, basename($error->getFile()), $error->getLine()),
+        $http->report(sprintf('Command failed (%s at %s:%d).', $error::class, basename($error->getFile()), $error->getLine()),
             null, 'Cron worker');
     } finally {
         try {
+            if (isset($limits) && ($summary = $limits->summary()) !== null) {
+                logLine($summary);
+            }
             $exitCode = isset($http) ? $http->notify(logLine(...), time()) : 1;
         } finally {
             fclose($lock);

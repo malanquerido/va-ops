@@ -1,48 +1,106 @@
 # Changelog
 
-## Unreleased
+## v1.0.2
+
+### Before upgrading
+
+- **Taxi times** — Set both `TAXI_OUT_MIN` and `TAXI_IN_MIN` in `.env` to whole minutes from 0 to 30.
+- **Deployment** — Back up your data and deploy the full release, including `migrations/`. Preserve `.env`, `db/` and `sessions/`.
+- **SQLite** — The next cron run backs up affected databases and applies pending migrations. See [upgrades and recovery](docs/database-upgrades.md).
+- **Sign-in** — Sign in again after upgrading if your session has no fixed expiry. Sessions now last at most seven days.
+
+### New
+
+- **Flight Watch** — Find tight connections and projected delays of 15 minutes or more.
+- **Flight filters** — Show scheduled flights, airborne flights or tight connections.
+- **Delay reports** — Dispatchers can claim, hand over and resolve `DLY` reports in ACARS.
+- **Connections** — `CONX` and FLT INFO show booked and timetabled departures within three hours of gate arrival.
+- **Short transfers** — Set `CONX_MIN_TRANSFER_MIN` to adjust the warning threshold, which defaults to 45 minutes.
+- **Stand assignments** — Request `STANDINFO` at supported VATSIM airports or enable UKCP updates after ARRINFO.
+- **Weather** — FLT INFO loads both airport METARs separately and marks cached reports up to 30 minutes old.
+- **Shared cockpit** — Flights and FLT INFO show both pilots once the crew is confirmed.
+- **Diversions** — See both destinations and get updated arrival advice and connections after confirmation.
+- **Flight history** — Open FLT INFO from ACARS. Messages follow the flight even when a callsign changes or gets reused.
+- **Pegasus reminders** — With vAMSYS, OPS waits two minutes before reminding a parked pilot to start tracking. Enabled by default.
+
+### Changed
+
+- **Flight matching** — A yellow question mark groups likely matches on one card while message histories stay separate.
+- **Ground matching** — OPS can link flights at the stand, during pushback and while taxiing, including stops.
+- **Airborne matching** — Three observations within 10 NM over two minutes can confirm a match. See [matching rules](docs/flight-matching.md).
+- **SayIntentions** — Flights can match without a destination or matching registration. A confirmed ATC destination takes priority.
+- **Scheduled flights** — FLT INFO shows pending Pegasus tracking. Unmatched bookings disappear two hours after off-block time.
+- **Flight times** — Flights and widgets show gate times. Tap or hover over a time in OPS to see its source and calculation.
+- **Arrival estimates** — ARRINFO uses landing time. Connections use gate arrival. In cruise, forecasts use groundspeed and aircraft type.
+- **Delay indicators** — Flights and FLT INFO show deviations from five minutes. The public widget shows delays over 15 minutes.
+- **FLT INFO** — Open the briefing immediately, retry failed loads and see time remaining to take-off or landing.
+- **Mobile controls** — Sort by destination and use compact sorting and unread filters.
+- **ACARS timestamps** — See the last refresh, message status changes and actual send and receive times.
+- **Pilot requests** — `LOGON` and `START` share the LOGON switch and reply text.
+- **TELEX routing** — OPS selects the delivery route automatically and replies on the incoming network.
+- **Callsigns** — Flight Watch flags Hoppie conflicts. OPS can send a reminder and prioritizes sign-in replies.
+- **After landing** — Pending automatic messages expire. Delivery waits for fresh contact or expiry of the 24-hour hold.
+- **Arrival advice** — Queued ARRINFO refreshes weather and runway details. UKCP works without arrival ATIS.
+- **IVAO** — Departure and arrival advice use controller ATIS.
+- **vIFF** — Off-block targets disappear at pushback. The last assigned CTOT remains visible after take-off.
+- **Traffic limits** — OPS limits sign-in attempts, API traffic, incoming Hoppie messages and automated replies.
+- **Data retention** — OPS keeps delivery state for up to 48 hours, cron events for 30 days and messages for up to 365 days.
+
+### Removed
+
+- **SLOTINFO** — Removed the generic ATC reminder.
+
+### Fixed
+
+- **Taxi delays** — Estimates use the vIFF take-off slot or observed off-block time once the aircraft leaves the gate.
+- **Flight status** — Flights, FLT INFO and the public feed use the same live data. Missing flight plans show a yellow question mark.
+- **FLT INFO** — Refreshing the list keeps the selected flight open. Offline network controls are disabled.
+- **Keyboard navigation** — TELEX opens with focus on the heading. Tab moves to Close.
+- **Pilot requests** — OPS rejects ambiguous Hoppie addresses on the receiving network.
+- **Message floods** — Commands have a separate allowance from free text and delay reports. Dispatchers see a warning when messages are dropped.
+- **Hoppie polling** — A malformed message no longer discards valid messages that can be isolated safely.
+- **Sign-in** — Repeated attempts from a few addresses leave capacity for other clients.
+- **Backups** — A damaged manifest no longer blocks access to other backups.
+- **Web access** — Apache blocks access to `tests/` if the project directory is served accidentally.
+- **PHP 8.5** — Fixed warnings during landing detection and message linking with incomplete data.
 
 ## v1.0.1
 
 ### New
 
-- OPS admins see an update notice for newer GitHub releases, with a manual update link and a 24-hour snooze.
-- Match parked company flights across vAMSYS, VATSIM, IVAO and SayIntentions even when the callsigns differ.
-- Show current vAMSYS bookings as **Scheduled** before live tracking and **Arrived** after a recorded arrival. TELEX stays visible and is disabled for scheduled flights and unreachable arrivals.
+- **Update notices** — Admins can open the latest GitHub release or snooze the notice for 24 hours.
+- **Stand matching** — OPS can match parked flights across networks even when callsigns differ.
+- **Booking status** — OPS and the public widget show scheduled and arrived vAMSYS bookings.
 
 ### Changed
 
-- Automatic Hoppie TELEX uses a confirmed live callsign only when it is reachable and the booked callsign is offline.
-- Restore a confirmed network match for the same booking and pilot within 24 hours. Each new booking needs a fresh match.
-- Sort flights in OPS and the public widget by flight status and time. OPS also supports sorting by callsign, pilot and origin.
-- Use arrow controls to sort flights and the message log. Messages can be sorted by time or callsign.
-- Give **Flights** and **ACARS** separate pages, with shared settings for results per page and refresh rate.
-- Open **Flights**, **ACARS** and **Settings** at `/flights`, `/acars` and `/settings`.
-- Keep the Flights and ACARS page selectors visible and disable them when all results fit on one page.
-- Include current **Scheduled** and **Arrived** bookings in the public flights widget.
-- Hide VATSIM and IVAO flights without a filed flight plan in OPS and the public widget.
-- Show matching ground traffic alongside scheduled vAMSYS bookings in OPS and the widget, then verify the link against live Pegasus positions.
+- **Navigation** — Flights, ACARS and Settings have separate pages with shared display preferences.
+- **Sorting** — Sort flights by status, time, callsign, pilot or origin. Sort messages by time or callsign.
+- **Scheduled flights** — OPS previews matching ground traffic and verifies it against live Pegasus positions.
+- **Reconnects** — OPS can restore a confirmed match for the same booking and pilot within 24 hours.
+- **Automatic TELEX** — OPS can use a reachable live callsign when the booked callsign is offline.
+- **Flight plans** — OPS and the public widget hide standalone VATSIM and IVAO flights without a flight plan.
 
 ### Removed
 
-- Remove the external vAMSYS shortcut from the main navigation.
+- **Navigation** — Removed the external vAMSYS shortcut.
 
 ### Fixed
 
-- Keep desktop flight details, network badges and actions on one line, with a second line for a different booked callsign.
-- Show ACARS callsign details for matched booking aliases and resolve duplicate callsigns using the message network.
-- Automatic TELEX is marked **Expired** when retries end or the message no longer applies to the flight. DEPINFO expires on leaving the gate or two hours after scheduled departure. The message log explains the reason.
+- **Desktop layout** — Flight details, badges and actions stay on one line, with booked aliases below.
+- **ACARS** — Callsign details include matched aliases and use the message network to resolve duplicates.
+- **Expired messages** — The log explains why automatic TELEX retries stopped.
 
 ## v1.0.0
 
-The first release of ACARS & OPS, a self-hosted dispatch application for virtual airlines using vAMSYS.
+First release of ACARS & OPS for virtual airlines using vAMSYS.
 
 ### New
 
-- **OPS dashboard** with active flights, network status, flight briefings, tracking links and access to VATSIM Listen or the SayIntentions Radio Scanner where available.
-- **Hoppie TELEX** on VATSIM and IVAO, with a searchable message log, conversation history, dispatch templates and manual replies.
-- **Automatic flight messages** including DEPINFO while parked, ARRINFO with arrival details, and vIFF SLOTINFO updates. Pilots can also request METAR, flight information and other ACARS commands.
-- **Live flight tracking** from vAMSYS, VATSIM, IVAO and SayIntentions, with configurable callsign prefixes and optional network feeds.
-- **vAMSYS sign-in** with separate dispatcher and administrator access, personal preferences and configurable aircraft eligibility.
-- **Website widgets** for live airline flights and upcoming events, with styleable embeds.
-- **Self-hosted deployment** using PHP, SQLite and a scheduled worker, with installation checks and a tested release ZIP.
+- **OPS dashboard** — Monitor flights, network status, briefings, tracking links and radio feeds.
+- **Hoppie TELEX** — Send messages on VATSIM and IVAO with templates, replies and searchable history.
+- **Automatic messages** — Send DEPINFO, ARRINFO and vIFF SLOTINFO. Pilots can request weather and flight information.
+- **Flight tracking** — Combine vAMSYS, VATSIM, IVAO and SayIntentions feeds.
+- **Access** — Sign in with vAMSYS and manage dispatcher roles, preferences and aircraft eligibility.
+- **Website widgets** — Embed live flights and upcoming events.
+- **Self-hosting** — Deploy the tested ZIP with PHP, SQLite and a scheduled worker.

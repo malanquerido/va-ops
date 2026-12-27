@@ -11,25 +11,33 @@ use SQLite3;
 final class Settings
 {
     public const TELEX_REPLIES = [
-        'HELP' => 'Available commands',
-        'LOGON' => 'Confirm ACARS sign-in',
-        'START' => 'Confirm ACARS sign-in',
-        'VATSIM' => 'Company flights on VATSIM',
-        'IVAO' => 'Company flights on IVAO',
-        'FRIENDS' => 'Company flights on all sources',
-        'ARRINFO' => 'Arrival information',
-        'DEPINFO' => 'Departure information',
-        'TEST' => 'Check the ACARS link',
-        'METAR' => 'Airport weather',
+        'LOGON' => 'LOGON/START · ACARS sign-in',
+        'METAR' => 'METAR ICAO · Airport weather',
+        'VATSIM' => 'VATSIM · Company flights list',
+        'IVAO' => 'IVAO · Company flights list',
+        'FRIENDS' => 'FRIENDS · Company flights list',
+        'DEPINFO' => 'DEPINFO · Departure info',
+        'ARRINFO' => 'ARRINFO · Arrival info',
+        'STANDINFO' => 'STANDINFO · Arrival stand info',
+        'DLY' => 'DLY m REASON · Send delay report',
+        'CONX' => 'CONX · Possible conn. flights',
+        'TEST' => 'TEST · Check ACARS link',
+        'HELP' => 'HELP · List of commands',
     ];
     public const TELEX_TEXT = [
         'HELP' => ['text' => '', 'limit' => 24],
         'LOGON' => ['text' => 'LOGON ACCEPTED.', 'limit' => 24],
-        'START' => ['text' => 'LOGON ACCEPTED.', 'limit' => 24],
         'arr_remark' => ['text' => 'THX FOR YOUR FLT', 'limit' => 48],
         'dep_remark' => ['text' => 'PLS TRACK FLT', 'limit' => 48],
     ];
-    public const AUTOMATIC_TELEX = ['arrival_info' => 'Arrival Info', 'departure_info' => 'Departure Info', 'viff' => 'vIFF updates'];
+    public const AUTOMATIC_TELEX = [
+        'callsign_notice' => 'callsign mismatch notice',
+        'pegasus_reminder' => 'Pegasus tracking reminder',
+        'departure_info' => 'DEPINFO (departure info)',
+        'viff' => 'SLOTINFO (if vIFF updates)',
+        'arrival_info' => 'ARRINFO (arrival info)',
+        'stand_updates' => 'stand updates after ARRINFO',
+    ];
 
     public const DEFAULT_PAGE_SIZE = 20;
     public const PAGE_SIZES = [10, 20, 30, 40, 50];
@@ -41,79 +49,6 @@ final class Settings
     public function __construct(string $directory)
     {
         $this->db = openDatabase($directory, 'settings.sqlite3');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS departure_info_settings (
-            id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS telex_settings (
-            name TEXT PRIMARY KEY, enabled INTEGER, text TEXT
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS fleet_filter (
-            id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS automatic_acars (
-            id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS aircraft_options (
-            registration TEXT PRIMARY KEY, selected INTEGER NOT NULL DEFAULT 0,
-            single_line INTEGER NOT NULL DEFAULT 0
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS notification_preferences (
-            actor TEXT PRIMARY KEY, alerts INTEGER NOT NULL, system_alerts INTEGER NOT NULL,
-            quiet_start TEXT NOT NULL, quiet_end TEXT NOT NULL
-        )');
-        $this->initializeMessageViewPreferences();
-        $this->db->exec('CREATE TABLE IF NOT EXISTS telex_templates (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL
-        )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS ops_initialization (name TEXT PRIMARY KEY)');
-        if ($this->db->querySingle("SELECT 1 FROM ops_initialization WHERE name = 'telex_templates'")) {
-            return;
-        }
-        $this->db->exec('BEGIN IMMEDIATE');
-        try {
-            $this->db->exec("INSERT OR IGNORE INTO ops_initialization VALUES ('telex_templates')");
-            if ($this->db->changes() === 1) {
-                foreach ([
-                    'Contact dispatch' => "PLEASE CONTACT COMPANY\nDISPATCH.",
-                    'Request ETA' => "PLEASE ADVISE CURRENT\nETA.",
-                    'Confirm arrival' => "PLEASE CONFIRM ARRIVAL\nON STAND.",
-                ] as $title => $body) {
-                    $this->saveTemplate(0, $title, $body);
-                }
-            }
-            $this->db->exec('COMMIT');
-        } catch (\Throwable $error) {
-            $this->db->exec('ROLLBACK');
-            throw $error;
-        }
-    }
-
-    private function initializeMessageViewPreferences(): void
-    {
-        $sizes = implode(', ', self::PAGE_SIZES);
-        $create = "CREATE TABLE IF NOT EXISTS message_view_preferences (
-            actor TEXT PRIMARY KEY, page_size INTEGER NOT NULL CHECK (page_size IN ({$sizes})),
-            refresh_seconds INTEGER NOT NULL DEFAULT 60 CHECK (refresh_seconds IN (30, 60, 120, 180, 240, 300))
-        )";
-        $this->db->exec($create);
-        $sql = "SELECT sql FROM sqlite_master WHERE name = 'message_view_preferences'";
-        if (str_contains($this->db->querySingle($sql), "page_size IN ({$sizes})")) {
-            return;
-        }
-        $this->db->exec('BEGIN IMMEDIATE');
-        try {
-            if (!str_contains($this->db->querySingle($sql), "page_size IN ({$sizes})")) {
-                $this->db->exec('ALTER TABLE message_view_preferences RENAME TO previous_message_view_preferences');
-                $this->db->exec($create);
-                $this->db->exec('INSERT INTO message_view_preferences (actor, page_size, refresh_seconds)
-                    SELECT actor, page_size, refresh_seconds FROM previous_message_view_preferences');
-                $this->db->exec('DROP TABLE previous_message_view_preferences');
-            }
-            $this->db->exec('COMMIT');
-        } catch (\Throwable $error) {
-            $this->db->exec('ROLLBACK');
-            throw $error;
-        }
     }
 
     public function departureInfoEnabled(): bool
@@ -138,7 +73,7 @@ final class Settings
             return false;
         }
         $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
-        return (bool) ($result['enabled'] ?? true);
+        return (bool) ($result['enabled'] ?? ($name !== 'stand_updates'));
     }
 
     public function setTelexEnabled(string $name, bool $enabled): void
@@ -165,7 +100,7 @@ final class Settings
         $option = self::TELEX_TEXT[$name] ?? null;
         $text = normalizeTelex(trim($text, ' '));
         if ($option === null || strlen($text) > $option['limit'] || preg_match('/[^\x20-\x7e]/', $text)
-            || ($text === '' && in_array($name, ['LOGON', 'START'], true))) {
+            || ($text === '' && $name === 'LOGON')) {
             throw new \InvalidArgumentException('Enter a single line of plain ASCII within the field limit.');
         }
         $this->query('INSERT INTO telex_settings (name, text) VALUES (?, ?)

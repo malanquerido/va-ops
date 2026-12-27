@@ -8,13 +8,17 @@ use RuntimeException;
 
 function loadRuntime(string $entry): void
 {
-    $core = ['Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightMatching', 'ActiveFlights'];
+    $core = ['Schema', 'Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightForecast', 'MatchRules', 'MatchState', 'FlightDestination', 'FlightMatching', 'FlightRegistry', 'Flight', 'FlightTimes', 'RecipientResolver', 'ActiveFlights'];
+    $web = ['WebSecurity', 'OpsWeb', 'OpsPage'];
     $modules = match ($entry) {
-        'ops' => [...$core, 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
-            'OpsAccess', 'OpsDispatch', 'OpsDashboard', 'FlightInfo', 'ReleaseUpdates'],
-        'cli' => [...$core, 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
-            'Requests', 'Airports', 'Arrivals', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
-            'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck', 'ReleaseUpdates', 'BookingBoard'],
+        'ops-bootstrap' => $web,
+        'ops' => [...$web, ...$core, 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
+            'OpsAccess', 'OpsAuthorization', 'OpsRequest', 'OpsDispatch', 'OpsSettingsRequest',
+            'OpsDashboard', 'OpsNetworks', 'OpsFlightsView', 'OpsAcarsView', 'OpsComposerView', 'OpsSettingsView',
+            'FlightInfo', 'ReleaseUpdates'],
+        'cli' => [...$core, 'DatabaseBackups', 'MigrationRunner', 'AircraftSpeeds', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
+            'TelexLimits', 'Requests', 'Airports', 'Arrivals', 'PegasusReminder', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
+            'FlightFeeds', 'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck', 'ReleaseUpdates', 'BookingBoard', 'Timetable', 'Connections'],
         'public-flights' => [...$core, 'PublicFlights'],
         'public-events' => ['PublicEvents'],
         default => throw new RuntimeException('Unknown application entry point.'),

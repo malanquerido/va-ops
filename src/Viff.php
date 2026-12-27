@@ -26,7 +26,7 @@ final class Viff
         if ($airport === null || !$logon) {
             return null;
         }
-        return implode(':', [strtoupper((string) $pilot['callsign']), (int) ($pilot['cid'] ?? 0), $logon, $airport]);
+        return implode(':', [strtoupper((string) $pilot['callsign']), (int) ($pilot['cid'] ?? 0), $logon, $airport, icaoCode($pilot['arrival'] ?? null) ?? 'ZZZZ']);
     }
 
     public function departure(string $callsign, string $airport, array $pilot): array

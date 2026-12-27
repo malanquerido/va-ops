@@ -23,8 +23,8 @@ function matchedTelexBlock(
         return 'The booked callsign has no Hoppie station.';
     }
     try {
-        return $recipient === $booked ? $hoppie->unavailableReason($station, $recipient)
-            : $hoppie->matchedRecipientUnavailableReason($station, $recipient, $bookedStation, $booked);
+        // The resolver already chose one address. Recheck that exact station and recipient before sending.
+        return $hoppie->unavailableReason($station, $recipient);
     } catch (ApiFailure $error) {
         $report($error->getMessage(), $error);
         return 'Waiting for Hoppie to confirm the recipient.';
@@ -49,6 +49,10 @@ function retryAutomaticTelex(
         $log->expireAutomatic($now);
         return 'expired';
     }
+    if ($log->belongsToAnotherFlight($message)) {
+        $log->setStatus($id, 'pending', 'Waiting for the original flight to be confirmed.');
+        return 'pending';
+    }
     $station = $message['station'];
     $aircraft = $message['aircraft'];
     try {
@@ -66,15 +70,16 @@ function retryAutomaticTelex(
         $log->refreshPendingBody($id, $body);
     }
     // A worker interruption after handing off to Hoppie must never repeat an unconfirmed send.
-    $log->setStatus($id, 'unknown', 'No acknowledgement was recorded.');
+    $attempt = time();
+    $log->setStatus($id, 'unknown', 'No acknowledgement was recorded.', $attempt);
     try {
-        $sent = $hoppie->send($station, $aircraft, $body, automatic: true);
+        $sent = $hoppie->send($station, $aircraft, $body, automatic: true, logonReply: !empty($message['logon_reply']));
     } catch (ApiFailure $error) {
         $log->setStatus($id, 'unknown', $error->getMessage());
         $report($error->getMessage(), $error);
         return 'unknown';
     }
     $status = $sent ? 'sent' : ($hoppie->wasBlockedBeforeSend() ? 'pending' : 'rejected');
-    $log->setStatus($id, $status, $hoppie->rejection());
+    $log->setStatus($id, $status, $hoppie->rejection(), $status === 'pending' ? $message['stamp'] : null);
     return $status;
 }

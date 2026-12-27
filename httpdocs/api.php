@@ -18,10 +18,25 @@ function publicApiResponse(int $status, array $data, string $cacheControl = 'no-
     }
 }
 
+umask(0077);
 ini_set('display_errors', '0');
+require_once dirname(__DIR__) . '/src/WebSecurity.php';
+WebSecurity::transportHeaders();
 header('Content-Type: application/json; charset=UTF-8');
 header('X-Content-Type-Options: nosniff');
 header('Access-Control-Allow-Origin: *');
+
+try {
+    $retry = WebSecurity::retryAfter(dirname(__DIR__) . '/db', 'api', $_SERVER['REMOTE_ADDR'] ?? '');
+} catch (Throwable) {
+    publicApiResponse(503, ['message' => 'Data temporarily unavailable.']);
+    return;
+}
+if ($retry) {
+    header("Retry-After: $retry");
+    publicApiResponse(429, ['message' => 'Too many requests.']);
+    return;
+}
 
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
     header('Allow: GET, HEAD');
@@ -47,7 +62,7 @@ try {
         publicApiResponse(404, ['message' => 'Resource not found.']);
         return;
     }
-    $available = !$config->manualMaintenance() && !is_file($root . '/.maintenance');
+    $available = !is_file($config->databaseDirectory() . '/migration.pending') && !$config->manualMaintenance() && !is_file($root . '/.maintenance');
     $directory = $config->databaseDirectory();
     require_once $root . '/src/Runtime.php';
     loadRuntime('public-' . $resource);

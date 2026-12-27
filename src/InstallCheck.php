@@ -38,7 +38,7 @@ function deploymentFingerprint(string $root): array
         throw new RuntimeException('Deployment maintenance marker changed during the smoke test.');
     }
     $files = [$root . '/.maintenance', $root . '/.env', $root . '/VERSION', $root . '/cli.php', $root . '/cron.php'];
-    foreach (['src/*.php', 'httpdocs/*.php', 'httpdocs/*.js', 'httpdocs/*.css', 'httpdocs/widgets/*.js', 'tests/*.php'] as $pattern) {
+    foreach (['migrations/*/*.php', 'src/*.php', 'httpdocs/*.php', 'httpdocs/*.js', 'httpdocs/*.css', 'httpdocs/widgets/*.js', 'tests/*.php'] as $pattern) {
         array_push($files, ...(glob($root . '/' . $pattern) ?: []));
     }
     $contents = [];
@@ -55,6 +55,8 @@ function checkInstallation(Config $config, bool $smoke): int
 {
     requireExtension('curl');
     requireExtension('sqlite3');
+    $config->taxiOutMinutes();
+    $config->taxiInMinutes();
     $http = new CurlHttp();
     $stations = array_values(array_unique($config->routes()));
     $directory = $config->databaseDirectory();
@@ -74,6 +76,7 @@ function checkInstallation(Config $config, bool $smoke): int
     $networks = $config->flightNetworks();
     $vatsim = new Vatsim($http, $cache, $config->liveDataMaxAgeSeconds(), enabled: $networks['vatsim']);
     $ivao = $networks['ivao'] ? new Ivao($http) : null;
+    new Connections($config);
     foreach ($hoppie as $client) {
         new Arrivals($vamsys, $vatsim, $client, $settings, $delivery, $config, [], null, logLine(...));
     }
