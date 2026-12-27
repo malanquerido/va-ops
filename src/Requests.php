@@ -143,9 +143,6 @@ final class Requests
         if (isset($this->repliedCommands[$from][$replyKey])) {
             return;
         }
-        if ($logonReply) {
-            $this->hoppie->waitForLogonReply($from, time() + OpsLog::AUTOMATIC_WAIT_SECONDS);
-        }
         $unavailable = $this->replyUnavailableReason($station, $from);
         if ($unavailable !== null && $this->ops === null) {
             return;
@@ -187,6 +184,9 @@ final class Requests
     {
         if (($unavailable !== null && !$defer) || !$this->limits->reserve($recipient, count($parts), time())) {
             return;
+        }
+        if ($logonReply) {
+            $this->hoppie->waitForLogonReply($recipient, time() + OpsLog::AUTOMATIC_WAIT_SECONDS);
         }
         $key = $logonReply ? OpsLog::LOGON_KEY_PREFIX . $this->hoppie->network() . ':' . $recipient : null;
         foreach ($parts as $part) {

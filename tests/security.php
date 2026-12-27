@@ -59,4 +59,16 @@ function exerciseTelexLimits(string $directory): void
     expect(count($messages) === 2 && count($log->history('EXV88', ['EXV'])) === 3
         && str_contains(end($http->calls)['form']['packet'], 'DLY 20 MIN RECEIVED'),
         'DLY and CONX share storage and reply limits.');
+
+    foreach ([$now, $now + 60] as $at) {
+        $limits->reserve('EXV89', 16, $at);
+    }
+    $settings->setTelexEnabled('LOGON', true);
+    $http = new FakeHttp(['Hoppie poll' => ['ok {EXV89 telex {LOGON}}'], 'Hoppie ping' => ['ok {EXV EXV89}']]);
+    $client = new Hoppie($http, 'fixture', ['EXV'], $cache);
+    $requests = new Requests($client, new Vatsim($http, $cache), ['EXV'],
+        static fn (string $error) => throw new \RuntimeException($error), $settings, $cache, $log);
+    $requests->poll('EXV');
+    expect(!$cache->has('hoppie-logon-reply:' . $client->network() . ':EXV89'),
+        'A skipped logon receipt must not block other automatic traffic.');
 }
