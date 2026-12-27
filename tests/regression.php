@@ -96,6 +96,18 @@ function exercise(string $directory): void
     $workerState = new WorkerState($directory);
     $cache = new Cache($directory);
     fclose($lock);
+    ob_start();
+    renderPersonalSettings('./settings', 'fixture', $settings->preferences('sample'));
+    $personal = ob_get_clean();
+    expect(str_contains($personal, 'Personal settings') && !str_contains($personal, 'telex-templates'),
+        'Personal settings do not include admin forms.');
+    ob_start();
+    renderAdminSettings('./settings', 'fixture', $settings, new Vamsys(new FakeHttp([]), $cache, '', '', ''),
+        ['active' => false], ['STAND' => 'VATSIM disabled']);
+    $admin = ob_get_clean();
+    expect(str_contains($admin, 'telex-templates') && str_contains($admin, 'VATSIM disabled')
+        && str_contains($admin, 'name="csrf" value="fixture"') && str_contains($admin, 'Enable automatic TELEX'),
+        'Admin settings render templates, network restrictions and protected controls without loading a disabled fleet.');
     exerciseBriefingWeather($cache);
     exerciseRouting($directory);
     exerciseCronHealth($directory, $workerState);
