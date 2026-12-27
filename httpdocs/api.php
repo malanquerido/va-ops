@@ -18,10 +18,24 @@ function publicApiResponse(int $status, array $data, string $cacheControl = 'no-
     }
 }
 
+umask(0077);
 ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=UTF-8');
 header('X-Content-Type-Options: nosniff');
 header('Access-Control-Allow-Origin: *');
+
+require_once dirname(__DIR__) . '/src/WebSecurity.php';
+try {
+    $retry = WebSecurity::retryAfter(dirname(__DIR__) . '/db', 'api', $_SERVER['REMOTE_ADDR'] ?? '');
+} catch (Throwable) {
+    publicApiResponse(503, ['message' => 'Data temporarily unavailable.']);
+    return;
+}
+if ($retry) {
+    header("Retry-After: $retry");
+    publicApiResponse(429, ['message' => 'Too many requests.']);
+    return;
+}
 
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
     header('Allow: GET, HEAD');

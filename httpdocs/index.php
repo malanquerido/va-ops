@@ -210,6 +210,14 @@ function runOps(): never
     }
 
     $directory = $config->databaseDirectory();
+    if ($method === 'GET' && $action === 'login') {
+        require_once dirname(__DIR__) . '/src/WebSecurity.php';
+        $retry = WebSecurity::retryAfter($directory, 'login', $_SERVER['REMOTE_ADDR'] ?? '');
+        if ($retry) {
+            header("Retry-After: $retry");
+            page(429, 'Too many sign-in requests. Try again in a minute.');
+        }
+    }
     $http = new CurlHttp();
     $operations = static function () use ($http, $config): Vamsys {
         static $operations;

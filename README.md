@@ -32,6 +32,8 @@ location ~* ^/(?:\.env(?:\.|/|$)|(?:db|sessions|src|migrations|\.git)(?:/|$)) {
 }
 ```
 
+OPS limits sign-in starts to 10 per client IP and 120 overall per minute. The public API allows 120 per IP and 1,200 overall per minute. Clients receiving HTTP 429 should wait for `Retry-After`. Behind a reverse proxy, configure the web server to set `REMOTE_ADDR` from trusted proxies only.
+
 ### Schedule the worker
 
 Create one scheduled task that runs `cron.php` every minute with PHP 8.2 or newer and no arguments. Use the script in the project root, outside `httpdocs/`. With one Hoppie route configured, polling starts after a random delay of 0–15 seconds. With both routes configured, VATSIM starts after 0–10 seconds and IVAO is scheduled 3–5 seconds after the last VATSIM station poll starts. If processing VATSIM already took that long, IVAO starts without an additional wait. [Hoppie polling guidance](https://www.hoppie.nl/acars/system/tech.html)

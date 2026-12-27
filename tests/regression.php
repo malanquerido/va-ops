@@ -19,6 +19,7 @@ expect(flightInfoSchedule(['std' => '1200Z', 'atd' => '1220Z'], null)['label'] =
 loadRuntime('cli');
 loadRuntime('public-flights');
 require_once __DIR__ . '/migrations.php';
+require_once __DIR__ . '/security.php';
 
 // Rendering fixtures use the same primitives as the OPS entry point without running its request handler.
 function escape(mixed $value): string
@@ -3343,6 +3344,7 @@ function runRegressionTests(): void
     $directory = sys_get_temp_dir() . '/va-acars-test-' . bin2hex(random_bytes(6));
     try {
         exercise($directory);
+        exerciseWebLimits($directory);
         echo "Offline regression checks passed.\n";
     } finally {
         foreach (glob($directory . '/backups/*') ?: [] as $backup) {
@@ -3354,7 +3356,7 @@ function runRegressionTests(): void
         if (is_dir($directory . '/backups')) {
             rmdir($directory . '/backups');
         }
-        foreach (['schema.lock', 'migration.pending', 'worker.lock', 'settings.sqlite3', 'acars.sqlite3', 'worker.sqlite3', 'cache.sqlite3', 'events.json', '.env'] as $name) {
+        foreach (['api.limit', 'login.limit', 'schema.lock', 'migration.pending', 'worker.lock', 'settings.sqlite3', 'acars.sqlite3', 'worker.sqlite3', 'cache.sqlite3', 'events.json', '.env'] as $name) {
             if (is_file($directory . '/' . $name)) {
                 unlink($directory . '/' . $name);
             }
