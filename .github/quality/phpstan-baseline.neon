@@ -10,13 +10,13 @@ parameters:
 			message: '#^Cannot unset offset ''access'' on array\<mixed, mixed\>\.$#'
 			identifier: unset.offset
 			count: 1
-			path: ../../httpdocs/index.php
+			path: ../../src/OpsAuthorization.php
 
 		-
 			message: '#^Cannot unset offset ''verified_actor'' on array\<mixed, mixed\>\.$#'
 			identifier: unset.offset
 			count: 1
-			path: ../../httpdocs/index.php
+			path: ../../src/OpsAuthorization.php
 
 		-
 			message: '#^Method VaAcars\\Config\:\:sayIntentionsRecipients\(\) should return array\<int, string\> but returns array\<string, string\>\.$#'
