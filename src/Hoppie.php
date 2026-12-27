@@ -128,18 +128,57 @@ final class Hoppie
         $pattern = '/\G\s*\{(?:\d+\s+)?([A-Za-z0-9_-]+)\s+([a-z]+)\s+(?<packet>\{(?:[^{}]++|(?&packet))*\})\s*\}/i';
         $messages = [];
         $offset = 2;
-        while (preg_match($pattern, $body, $match, 0, $offset) === 1) {
-            $offset += strlen($match[0]);
-            $messages[] = [
-                'from' => strtoupper($match[1]),
-                'type' => strtolower($match[2]),
-                'text' => substr($match['packet'], 1, -1),
-            ];
+        $skipped = 0;
+        $length = strlen($body);
+        while ($offset < $length) {
+            if (preg_match($pattern, $body, $match, 0, $offset) === 1) {
+                $offset += strlen($match[0]);
+                $messages[] = [
+                    'from' => strtoupper($match[1]),
+                    'type' => strtolower($match[2]),
+                    'text' => substr($match['packet'], 1, -1),
+                ];
+                continue;
+            }
+
+            // Only resume at a proven outer boundary. A payload can itself look like a command.
+            $next = self::afterMalformedFrame($body, $offset);
+            if ($next === null) {
+                break;
+            }
+            ++$skipped;
+            $offset = $next;
         }
-        if ($offset !== strlen($body)) {
+        if (!$messages) {
             throw new ApiFailure("Hoppie poll at {$station}: invalid message framing.", service: $this->service('poll') . ' ' . $station);
         }
+        if ($skipped || $offset < $length) {
+            error_log(sprintf('%s at %s: kept %d messages, skipped %d malformed frames%s.',
+                $this->service('poll'), $station, count($messages), $skipped,
+                $offset < $length ? ', discarded ambiguous remainder' : ''));
+        }
         return $messages;
+    }
+
+    private static function afterMalformedFrame(string $body, int $offset): ?int
+    {
+        $offset += strspn($body, " \t\n\r\v\f", $offset);
+        if (($body[$offset] ?? null) !== '{') {
+            return null;
+        }
+        $depth = 1;
+        $length = strlen($body);
+        while (++$offset < $length) {
+            if ($body[$offset] === '{') {
+                ++$depth;
+            } elseif ($body[$offset] === '}') {
+                --$depth;
+                if ($depth === 0) {
+                    return $offset + 1;
+                }
+            }
+        }
+        return null;
     }
 
     /**

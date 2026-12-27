@@ -40,6 +40,8 @@ OPS limits sign-in starts to 10 per client IP and 120 overall per minute. The pu
 
 Create one scheduled task that runs `cron.php` every minute with PHP 8.2 or newer and no arguments. Use the script in the project root, outside `httpdocs/`. With one Hoppie route configured, polling starts after a random delay of 0–15 seconds. With both routes configured, VATSIM starts after 0–10 seconds and IVAO is scheduled 3–5 seconds after the last VATSIM station poll starts. If processing VATSIM already took that long, IVAO starts without an additional wait. [Hoppie polling guidance](https://www.hoppie.nl/acars/system/tech.html)
 
+If a Hoppie poll contains malformed messages, OPS keeps messages it can safely separate and logs the station and message counts without message content. If a message boundary is unclear, OPS discards the rest of that response. Hoppie’s documentation gives no redelivery guarantee. Ask the sender to resend a missing message if needed.
+
 In **Plesk → Scheduled Tasks**, select **Run a PHP script**, enter the path to `cron.php` as shown by your hosting panel, and set the schedule to every minute (`* * * * *`). Select a supported PHP version if prompted. [Plesk scheduled tasks](https://docs.plesk.com/en/administrator-documentation/website-management/customer-account-administration/scheduling-tasks/)
 
 For a host managed through a crontab, use the appropriate PHP binary and script paths.

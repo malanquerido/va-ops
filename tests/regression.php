@@ -1462,6 +1462,68 @@ function exerciseFlightPhases(Cache $cache): void
     expect($trackerLanded['landing_at'] === $now + 120, 'Use an observed SI landing when the tracker reports a landing rate.');
 }
 
+function exerciseHoppiePollRecovery(string $directory): void
+{
+    $file = $directory . '/poll-warning.log';
+    $previous = ini_set('error_log', $file);
+    try {
+        $http = new FakeHttp([
+            'Hoppie poll' => [
+                'ok',
+                "ok {bad PRIVATE}\n{12 exv9pa TELEX {TEST}} {invalid {EXV999 telex {LOGON}}}"
+                    . '{EXV9PB telex {KEEP {NESTED} TEXT}} {EXV998 telex PRIVATE}',
+                'ok {EXV922 telex {FIRST}} {EXV998 telex {PRIVATE {EXV999 telex {TEST}}',
+                'ok {EXV923 telex {SECOND}} PRIVATE {EXV999 telex {TEST}}',
+                'ok {bad PRIVATE} {also malformed}',
+                'ok {EXV998 telex {PRIVATE {EXV999 telex {TEST}}',
+                'error PRIVATE {EXV999 telex {TEST}}',
+            ],
+            'Hoppie ping' => ['ok {EXV EXV9PA}'],
+            'Hoppie telex' => ['ok'],
+        ]);
+        $client = new Hoppie($http, 'fixture', ['EXV']);
+        expect($client->poll('EXV') === [] && !is_file($file), 'An empty poll is a normal success.');
+        $cache = new Cache($directory);
+        $log = new OpsLog($directory);
+        $settings = new Settings($directory);
+        $settings->setTelexEnabled('TEST', true);
+        $requests = new Requests($client, new Vatsim($http, $cache), ['EXV'],
+            static fn (string $message) => throw new RuntimeException($message), $settings, $cache, $log);
+        $batch = $requests->receive('EXV');
+        expect(array_column($batch, 'from') === ['EXV9PA', 'EXV9PB']
+            && array_column($batch, 'text') === ['TEST', 'KEEP {NESTED} TEXT'],
+            'Recover only complete top-level packets, in order, with or without a message ID.');
+        $requests->respond(['EXV' => $batch]);
+        expect(count($http->calls) === 4 && end($http->calls)['form']['to'] === 'EXV9PA'
+            && count($log->history('EXV9PB', ['EXV'])) === 1 && !$log->history('EXV999', ['EXV']),
+            'Process recovered mail once without storing or replying to nested commands.');
+        foreach (['FIRST', 'SECOND'] as $text) {
+            expect(array_column($client->poll('EXV'), 'text') === [$text],
+                'Keep the valid prefix but never guess a boundary after truncation or stray text.');
+        }
+        foreach (range(1, 3) as $attempt) {
+            try {
+                $client->poll('EXV');
+                throw new RuntimeException('An unusable poll must still fail.');
+            } catch (ApiFailure $error) {
+                expect($error->service === 'Hoppie poll EXV' && !str_contains($error->getMessage(), 'PRIVATE'),
+                    'Keep the existing station failure path without response data.');
+            }
+        }
+        $warnings = file_get_contents($file);
+        expect(substr_count($warnings, 'Hoppie poll at EXV:') === 3
+            && str_contains($warnings, 'kept 2 messages, skipped 3 malformed frames')
+            && substr_count($warnings, 'discarded ambiguous remainder') === 2
+            && !preg_match('/PRIVATE|EXV9|NESTED|LOGON|TEST|fixture/', $warnings),
+            'Log one content-free warning per partial poll.');
+    } finally {
+        ini_set('error_log', (string) $previous);
+        if (is_file($file)) {
+            unlink($file);
+        }
+    }
+}
+
 function exerciseHoppiePresenceCache(Cache $cache): void
 {
     $http = new FakeHttp([
@@ -3350,6 +3412,7 @@ function runRegressionTests(): void
         exerciseWebLimits($directory);
         exerciseTelexLimits($directory);
         exerciseCommandCooldowns($directory);
+        exerciseHoppiePollRecovery($directory);
         echo "Offline regression checks passed.\n";
     } finally {
         foreach (glob($directory . '/backups/*') ?: [] as $backup) {
