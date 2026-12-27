@@ -91,7 +91,14 @@ When only an uncontested booked callsign is reachable on Hoppie, OPS can use it 
 
 On mobile, select **Show unread** next to **Show filters**. On desktop, select the unread count above the ACARS filters to see all incoming manual messages you have not marked as read. The total includes other pages and messages outside the current filters. Resolving a delay and marking its message as read are separate actions. Select **Reset filters** on mobile or clear the desktop filters to leave the unread view.
 
-![Example Air OPS dashboard showing active flights and the TELEX message log](docs/images/ops-dashboard.png)
+![Example Air Flights dashboard with Flight Watch, delays and network status](docs/images/ops-dashboard.png)
+
+<details>
+<summary>View ACARS messages and delay reports</summary>
+
+![Example Air ACARS inbox with an open delay report and TELEX replies](docs/images/ops-acars.png)
+
+</details>
 
 <details>
 <summary>View personal and admin settings</summary>
