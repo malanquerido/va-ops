@@ -13,6 +13,11 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
 }
 
 require_once __DIR__ . '/../src/Runtime.php';
+loadRuntime('ops-bootstrap');
+expect(!class_exists(Hoppie::class, false) || realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__,
+    'Maintenance and manifest responses do not need providers.');
+expect(opsAsset('ops.css?theme=dark&v=old#example') === 'ops.css?theme=dark&v='
+    . filemtime(__DIR__ . '/../httpdocs/ops.css') . '#example', 'Resolve assets from the public document root.');
 loadRuntime('ops');
 expect(flightInfoSchedule(['std' => '1200Z', 'atd' => '1220Z'], null)['label'] === '20 min late',
     'The OPS entry point loads the dependencies for the flight briefing.');
@@ -20,17 +25,6 @@ loadRuntime('cli');
 loadRuntime('public-flights');
 require_once __DIR__ . '/migrations.php';
 require_once __DIR__ . '/security.php';
-
-// Rendering fixtures use the same primitives as the OPS entry point without running its request handler.
-function escape(mixed $value): string
-{
-    return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-}
-
-function field(array $source, string $name): string
-{
-    return is_string($source[$name] ?? null) ? $source[$name] : '';
-}
 
 final class FakeHttp implements Http
 {

@@ -9,8 +9,10 @@ use RuntimeException;
 function loadRuntime(string $entry): void
 {
     $core = ['Schema', 'Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightForecast', 'FlightMatching', 'FlightRegistry', 'Flight', 'RecipientResolver', 'ActiveFlights'];
+    $web = ['WebSecurity', 'OpsWeb', 'OpsPage'];
     $modules = match ($entry) {
-        'ops' => [...$core, 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
+        'ops-bootstrap' => $web,
+        'ops' => [...$web, ...$core, 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
             'OpsAccess', 'OpsDispatch', 'OpsDashboard', 'FlightInfo', 'ReleaseUpdates'],
         'cli' => [...$core, 'DatabaseBackups', 'MigrationRunner', 'AircraftSpeeds', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
             'TelexLimits', 'Requests', 'Airports', 'Arrivals', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
