@@ -48,6 +48,7 @@ final class Vamsys
         }
     }
 
+    /** @param 'pilot'|'airport'|'fleet' $kind */
     public function bookingReference(string $kind, string $id): array
     {
         if ($kind === 'pilot') {

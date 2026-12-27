@@ -149,7 +149,7 @@ final class Requests
         $command = $message['command'];
         $airport = $message['airport'];
         $delay = $message['delay'];
-        if (!$message['enabled']) {
+        if (!$message['enabled'] || !isset(Settings::TELEX_REPLIES[$command])) {
             return;
         }
         $logonReply = $message['logon_reply'];
@@ -339,6 +339,7 @@ final class Requests
         return frameTelex($station, $body . "\nSUBJECT TO ATC", 'STAND');
     }
 
+    /** @param 'ARRINFO'|'DEPINFO' $command */
     private function flightInfo(string $station, string $command, string $callsign, ?Flight $flight): string
     {
         if ($flight !== null) {
@@ -436,8 +437,7 @@ final class Requests
                 if ($source === 'IVAO' && isset($flights[$callsign])) {
                     continue;
                 }
-                $entry = &$flights[$callsign];
-                $entry['source'] ??= $source;
+                $entry = $flights[$callsign] ?? ['source' => $source];
                 if ($source === 'VATSIM' || $source === 'IVAO') {
                     $entry['network_session'] = $row['logon_time'] ?? null;
                 }
@@ -461,7 +461,7 @@ final class Requests
                 if ($source === 'VAMSYS' && $entry['departure'] === $departure && $entry['arrival'] === $arrival) {
                     $entry['booking'] ??= $row;
                 }
-                unset($entry);
+                $flights[$callsign] = $entry;
             }
         }
         ksort($flights, SORT_NATURAL);

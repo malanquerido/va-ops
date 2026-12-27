@@ -102,14 +102,6 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
     return $rows;
 }
 
-function mobileSortLabel(string $field): string
-{
-    return match ($field) {
-        'callsign' => 'C/S', 'pilot' => 'PIC', 'origin' => 'DEP',
-        'destination' => 'ARR', 'time' => 'UTC', 'status' => 'STS',
-    };
-}
-
 function renderActiveFlightSortLink(string $field, string $label, string $column, string $order, array $query, bool $mobile = false): void
 {
     $selected = $field === $column;

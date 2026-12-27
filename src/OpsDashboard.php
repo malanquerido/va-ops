@@ -4,6 +4,15 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
+/** @param 'callsign'|'pilot'|'origin'|'destination'|'time'|'status' $field */
+function mobileSortLabel(string $field): string
+{
+    return match ($field) {
+        'callsign' => 'C/S', 'pilot' => 'PIC', 'origin' => 'DEP',
+        'destination' => 'ARR', 'time' => 'UTC', 'status' => 'STS',
+    };
+}
+
 function opsPageNumber(string $name): int
 {
     return (int) (filter_var(field($_GET, $name), FILTER_VALIDATE_INT, [

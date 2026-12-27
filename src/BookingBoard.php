@@ -106,6 +106,7 @@ final class BookingBoard
         return $rows;
     }
 
+    /** @param 'pilot'|'airport'|'fleet' $kind */
     private function reference(string $kind, mixed $id, Closure $report): array
     {
         if (!validBookingId($id)) {

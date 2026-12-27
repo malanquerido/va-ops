@@ -210,8 +210,11 @@ final class FlightRegistry
             }
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             if (!empty($snapshot['previous_legs'][$source][ActiveFlights::callsign($key)])
-                || $id !== null || !empty($row['vamsys']['no_live_telex'])
-                || ($id = self::rowId($row, $snapshot['sources'])) === null) {
+                || $id !== null || !empty($row['vamsys']['no_live_telex'])) {
+                return null;
+            }
+            $id = self::rowId($row, $snapshot['sources']);
+            if ($id === null) {
                 return null;
             }
         }

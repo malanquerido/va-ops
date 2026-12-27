@@ -247,7 +247,7 @@ runCli(static function (): int {
         if (!isset($http)) {
             throw $error;
         }
-        $report(sprintf('Command failed (%s at %s:%d).', $error::class, basename($error->getFile()), $error->getLine()),
+        $http->report(sprintf('Command failed (%s at %s:%d).', $error::class, basename($error->getFile()), $error->getLine()),
             null, 'Cron worker');
     } finally {
         try {

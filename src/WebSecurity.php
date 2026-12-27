@@ -20,7 +20,10 @@ final class WebSecurity
         }
     }
 
-    /** Return seconds until the next UTC minute, or zero when admitted. */
+    /**
+     * Return seconds until the next UTC minute, or zero when admitted.
+     * @param 'api'|'login' $endpoint
+     */
     public static function retryAfter(string $directory, string $endpoint, string $address, ?int $now = null): int
     {
         [$perAddress, $total, $reserved] = match ($endpoint) {

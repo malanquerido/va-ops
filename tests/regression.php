@@ -358,7 +358,10 @@ function exercise(string $directory): void
 function exerciseFlightMatching(): void
 {
     $now = time();
-    $report = static fn (string $message) => throw new RuntimeException($message);
+    $errors = [];
+    $report = static function (string $message) use (&$errors): void {
+        $errors[] = $message;
+    };
     foreach (['vatsim' => 'EXV14C', 'ivao' => 'EXV14C:ivao'] as $source => $key) {
         $booking = ['callsign' => 'EXV14C3', 'network' => strtoupper($source), 'parked' => true,
             'departure' => 'EDLW', 'arrival' => 'EDDF', 'aircraft' => 'A319', 'position' => [51.52, 7.61]];
@@ -422,7 +425,7 @@ function exerciseFlightMatching(): void
         $http = new FakeHttp(['Hoppie ping' => ['ok {' . $online . '}']]);
         $client = new Hoppie($http, 'matching-test-logon', ['EXV']);
         $reason = matchedTelexBlock($client, ['EXV' => 'EXV'], 'EXV', 'EXV14C', 'EXV14C3', true, $report);
-        expect(($reason === null) === in_array('EXV14C', explode(' ', $online), true),
+        expect(!$errors && ($reason === null) === in_array('EXV14C', explode(' ', $online), true),
             'Prefer the live callsign even when both callsigns are reachable.');
     }
 }
@@ -635,11 +638,13 @@ function exerciseFlightModel(): void
     $model = new Flight($row);
     $map = [['bookingId' => 102], ['bookingId' => 101, 'booking' => ['network' => 'IVAO'],
         'arrivalAirport' => ['icao' => 'EDDM'], 'progress' => ['sta' => '1600Z', 'eta' => '1610Z']]];
+    $original = $map;
     $actual = Flight::operationalMap($map, [$row]);
     $briefing = $model->briefing($map);
     expect(count($actual) === 1 && $briefing['booking'] === ($actual[1] + ['aircraft' => ['code' => 'A320', 'registration' => null]]) && $briefing['arrival'] === 'EDDF'
         && $actual[1]['arrivalAirport']['icao'] === 'EDDF' && $actual[1]['booking']['network'] === 'VATSIM'
-        && $actual[1]['progress'] === ['distanceRemaining' => 85] && isset($map[1]['progress']['sta']),
+        && $actual[1]['progress'] === ['distanceRemaining' => 85]
+        && Flight::operationalMap($map, []) === $original,
         'Shared crew, revised network and diversion are identical in pilot and worker data. Keep inputs intact.');
 
     $board['sources']['vatsim'] = true;
@@ -1277,7 +1282,8 @@ function exerciseCpdlcLogonNotice(Settings $settings, Cache $cache, OpsLog $log,
     $poll = static fn (): bool => (new Requests(new Hoppie($http, 'cpdlc-fixture', ['EXVOPS'], $cache),
         new Vatsim($http, $cache), ['EXV'], $report, $settings, $cache, $log))->poll('EXVOPS');
     $settings->setTelexEnabled('LOGON', true);
-    expect($poll() && $poll(), 'Poll CPDLC packets across separate worker instances.');
+    expect($poll(), 'Poll the first CPDLC packet.');
+    expect($poll(), 'Poll the next CPDLC packet from another worker instance.');
     $cache->expire('cpdlc-logon-notice:' . Hoppie::VATSIM . ':EXVOPS:EXV350');
     expect($poll(), 'A multi-digit CPDLC message number can trigger a notice after the cooldown.');
     $settings->setTelexEnabled('LOGON', false);
@@ -1374,9 +1380,8 @@ function exerciseDeploymentMaintenance(string $directory): void
     try {
         file_put_contents($marker, 'Pending');
         file_put_contents($root . '/.env', "MAINTENANCE=1\n");
-        $unexpected = static function (): int {
-            throw new RuntimeException('Unexpected smoke test.');
-        };
+        // A nonzero smoke result would throw if maintenance or a missing marker failed to skip it.
+        $unexpected = static fn (): int => 1;
         expect(checkPendingDeployment($root, $unexpected, useEnvironment: false) === 0 && is_file($marker),
             'Manual maintenance leaves the deployment marker in place and skips the smoke test.');
         file_put_contents($root . '/.env', "MAINTENANCE=0\n");
@@ -3282,25 +3287,22 @@ function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report
         ['booking' => ['callsign' => 'EXV403'], 'departureAirport' => ['icao' => 'EGLL'], 'arrivalAirport' => ['icao' => 'EDDM'],
             'progress' => ['eobt' => '1015']],
     ];
-    $trackerPlan = false;
-    $tracker = static function () use (&$trackerPlan): array {
-        return [
-            ['flight_id' => 51, 'flight_icao' => 'EXV401', 'origin' => 'EGLL', 'airspeed' => 0, 'altitude_agl' => 0,
-                'aircraft_icao' => 'B744'],
-            ['flight_id' => 52, 'flight_icao' => 'EXV403', 'origin' => 'EGLL', 'airspeed' => 0, 'altitude_agl' => 0,
-                'lat' => 51.47, 'lon' => -0.4619, 'altitude' => 83, 'aircraft_icao' => 'A321'],
-            ['flight_id' => 53, 'flight_icao' => 'EXV404', 'origin' => 'EDDH', 'airspeed' => 0, 'altitude_agl' => 0,
-                'lat' => 53.6304, 'lon' => 9.9882, 'altitude' => 53, 'aircraft_icao' => 'A359',
-                'flight_plan_origin' => 'EDDH', 'flight_plan_destination' => $trackerPlan ? 'EDDK' : ''],
-        ];
-    };
-    $notified = $departures->run(['EXV'], $booking, $tracker, $now);
+    $trackerFor = static fn (string $destination) => static fn (): array => [
+        ['flight_id' => 51, 'flight_icao' => 'EXV401', 'origin' => 'EGLL', 'airspeed' => 0, 'altitude_agl' => 0,
+            'aircraft_icao' => 'B744'],
+        ['flight_id' => 52, 'flight_icao' => 'EXV403', 'origin' => 'EGLL', 'airspeed' => 0, 'altitude_agl' => 0,
+            'lat' => 51.47, 'lon' => -0.4619, 'altitude' => 83, 'aircraft_icao' => 'A321'],
+        ['flight_id' => 53, 'flight_icao' => 'EXV404', 'origin' => 'EDDH', 'airspeed' => 0, 'altitude_agl' => 0,
+            'lat' => 53.6304, 'lon' => 9.9882, 'altitude' => 53, 'aircraft_icao' => 'A359',
+            'flight_plan_origin' => 'EDDH', 'flight_plan_destination' => $destination],
+    ];
+    $notified = $departures->run(['EXV'], $booking, $trackerFor(''), $now);
     expect(count(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'Hoppie telex')) === 1,
         'Send immediately with a complete plan and Hoppie presence, but wait for an origin-only flight.');
     $viff->run(['EXV'], $booking, $now, $notified);
     expect($notified === ['EXV401' => true] && array_column($viffHttp->calls, 'service') === ['vIFF flight lookup'],
         'Look up the vIFF clearance for DEPINFO and skip a separate SLOTINFO in the same worker run.');
-    $trackerPlan = true;
+    $tracker = $trackerFor('EDDK');
     $notified = $departures->run(['EXV'], $booking, $tracker, $now + 120);
     $viff->run(['EXV'], $booking, $now + 120, $notified);
     expect(array_column($viffHttp->calls, 'service') === ['vIFF flight lookup', 'Hoppie ping', 'vIFF flight lookup'],

@@ -10,6 +10,12 @@ function denyStaff(): never
     page(403, 'This vAMSYS pilot account is not authorized to use OPS.');
 }
 
+function rejectOpsSession(OpsAccess $access): never
+{
+    unset($_SESSION['access'], $_SESSION['verified_actor']);
+    page(401, 'Your vAMSYS session is no longer valid.', $access->redirectUri . '?action=login');
+}
+
 function writeOpsSessionCookie(string $value, int $expires): void
 {
     $options = session_get_cookie_params();
@@ -98,8 +104,7 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
     try {
         $renewed = $access->maintainSession($session);
         if ($renewed === null) {
-            unset($_SESSION['access'], $_SESSION['verified_actor']);
-            page(401, 'Your vAMSYS session is no longer valid.', $access->redirectUri . '?action=login');
+            rejectOpsSession($access);
         }
         if ($renewed !== $session) {
             $_SESSION['access'] = $renewed;
@@ -111,8 +116,7 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
         $actor = $canReuseActor ? $cachedActor['actor'] : $access->actor($renewed['token']);
     } catch (ApiFailure $error) {
         if (in_array($error->status, [401, 403], true)) {
-            unset($_SESSION['access'], $_SESSION['verified_actor']);
-            page(401, 'Your vAMSYS session is no longer valid.', $access->redirectUri . '?action=login');
+            rejectOpsSession($access);
         }
         throw $error;
     }

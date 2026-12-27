@@ -1,48 +1,6 @@
 parameters:
 	ignoreErrors:
 		-
-			message: '#^Variable \$report might not be defined\.$#'
-			identifier: variable.undefined
-			count: 1
-			path: ../../cron.php
-
-		-
-			message: '#^Cannot unset offset ''access'' on array\<mixed, mixed\>\.$#'
-			identifier: unset.offset
-			count: 1
-			path: ../../src/OpsAuthorization.php
-
-		-
-			message: '#^Cannot unset offset ''verified_actor'' on array\<mixed, mixed\>\.$#'
-			identifier: unset.offset
-			count: 1
-			path: ../../src/OpsAuthorization.php
-
-		-
-			message: '#^Method VaAcars\\Config\:\:sayIntentionsRecipients\(\) should return array\<int, string\> but returns array\<string, string\>\.$#'
-			identifier: return.type
-			count: 1
-			path: ../../src/Config.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>service" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: ../../src/CronHealth.php
-
-		-
-			message: '#^Method VaAcars\\FlightRegistry\:\:resolve\(\) never returns int so it can be removed from the return type\.$#'
-			identifier: return.unusedType
-			count: 1
-			path: ../../src/FlightRegistry.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between null and null will always evaluate to false\.$#'
-			identifier: notIdentical.alwaysFalse
-			count: 1
-			path: ../../src/FlightRegistry.php
-
-		-
 			message: '#^Left side of && is always false\.$#'
 			identifier: booleanAnd.leftAlwaysFalse
 			count: 1
@@ -67,12 +25,6 @@ parameters:
 			path: ../../src/OpsNetworks.php
 
 		-
-			message: '#^Match expression does not handle remaining value\: string$#'
-			identifier: match.unhandled
-			count: 1
-			path: ../../src/OpsFlightsView.php
-
-		-
 			message: '#^Result of && is always false\.$#'
 			identifier: booleanAnd.alwaysFalse
 			count: 3
@@ -89,63 +41,3 @@ parameters:
 			identifier: ternary.alwaysFalse
 			count: 1
 			path: ../../src/OpsNetworks.php
-
-		-
-			message: '#^Match expression does not handle remaining value\: mixed$#'
-			identifier: match.unhandled
-			count: 1
-			path: ../../src/Requests.php
-
-		-
-			message: '#^Match expression does not handle remaining value\: string$#'
-			identifier: match.unhandled
-			count: 1
-			path: ../../src/Requests.php
-
-		-
-			message: '#^Offset string on array\{\} in isset\(\) does not exist\.$#'
-			identifier: isset.offset
-			count: 1
-			path: ../../src/Requests.php
-
-		-
-			message: '#^Result of && is always false\.$#'
-			identifier: booleanAnd.alwaysFalse
-			count: 1
-			path: ../../src/Requests.php
-
-		-
-			message: '#^Match expression does not handle remaining value\: string$#'
-			identifier: match.unhandled
-			count: 1
-			path: ../../src/Vamsys.php
-
-		-
-			message: '#^Match expression does not handle remaining value\: string$#'
-			identifier: match.unhandled
-			count: 1
-			path: ../../src/WebSecurity.php
-
-		-
-			message: '#^Offset ''sta'' on array\{sta\: ''1600Z'', eta\: ''1610Z''\} in isset\(\) always exists and is not nullable\.$#'
-			identifier: isset.offset
-			count: 1
-			path: ../../tests/regression.php
-
-		-
-			message: '#^Right side of && is always true\.$#'
-			identifier: booleanAnd.rightAlwaysTrue
-			count: 1
-			path: ../../tests/regression.php
-
-		-
-			message: '#^Ternary operator condition is always false\.$#'
-			identifier: ternary.alwaysFalse
-			count: 1
-			path: ../../tests/regression.php
-
-		-
-			message: '#^Unreachable statement \- code above always terminates\.$#'
-			identifier: deadCode.unreachable
-			count: 2
-			path: ../../tests/regression.php

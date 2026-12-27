@@ -86,7 +86,7 @@ final class Config
         ];
     }
 
-    /** @return array<int, string> SayIntentions account ID to opted-in pilot API key. */
+    /** @return array<int|string, string> SayIntentions account ID to opted-in pilot API key. */
     public function sayIntentionsRecipients(): array
     {
         $value = $this->get('SAYINTENTIONS_TELEX_PILOTS');
