@@ -52,12 +52,7 @@ final class Config
 
     public function number(string $key, int $default, int $min, int $max): int
     {
-        return self::parseNumber($key, $this->get($key, (string) $default), $min, $max);
-    }
-
-    private static function parseNumber(string $key, string $raw, int $min, int $max): int
-    {
-        $value = filter_var($raw, FILTER_VALIDATE_INT);
+        $value = filter_var($this->get($key, (string) $default), FILTER_VALIDATE_INT);
         if ($value === false || $value < $min || $value > $max) {
             throw new RuntimeException("Invalid number for {$key}.");
         }
@@ -66,14 +61,12 @@ final class Config
 
     public function taxiOutMinutes(): int
     {
-        $value = $this->get('TAXI_OUT_MIN');
-        return $value === '' ? self::DEFAULT_TAXI_OUT : self::parseNumber('TAXI_OUT_MIN', $value, 0, 120);
+        return $this->number('TAXI_OUT_MIN', self::DEFAULT_TAXI_OUT, 0, 120);
     }
 
     public function taxiInMinutes(): int
     {
-        $value = $this->get('TAXI_IN_MIN');
-        return $value === '' ? self::DEFAULT_TAXI_IN : self::parseNumber('TAXI_IN_MIN', $value, 0, 120);
+        return $this->number('TAXI_IN_MIN', self::DEFAULT_TAXI_IN, 0, 120);
     }
 
     public function databaseDirectory(): string

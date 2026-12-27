@@ -277,8 +277,8 @@ OPS uses each local stylesheet and script’s modification time as its URL versi
 | `VAMSYS_PILOT_SCOPE` | For OPS | `"identity:basic pilot:read"` | Space-separated permissions requested at sign-in. These two scopes cover the current OPS login. |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Optional | `10000` | Initially trigger Arrival Info above this altitude in feet. Defaults to 10,000. |
 | `ARRIVAL_MAX_DISTANCE_NM` | Optional | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles. Defaults to 150. |
-| `TAXI_OUT_MIN` | Optional | `10` | Estimated minutes from gate departure to take-off (0–120). Blank defaults to 10. |
-| `TAXI_IN_MIN` | Optional | `8` | Estimated minutes from landing to gate arrival (0–120). Blank defaults to 8. |
+| `TAXI_OUT_MIN` | Optional | `10` | Estimated minutes from gate departure to take-off (0–120). Blank values are invalid. |
+| `TAXI_IN_MIN` | Optional | `8` | Estimated minutes from landing to gate arrival (0–120). Blank values are invalid. |
 | `CONX_MIN_TRANSFER_MIN` | Optional | `45` | Flag shorter connections as tight (1–180 minutes). |
 
 ## Diagnostics and tests

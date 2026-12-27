@@ -70,14 +70,14 @@ function exercise(string $directory): void
 
     $lock = openWorkerLock($directory);
     expect(is_resource($lock) && openWorkerLock($directory) === null, 'Overlapping workers must be skipped.');
-    foreach (['' => [10, 8], "TAXI_OUT_MIN=\nTAXI_IN_MIN=" => [10, 8],
+    foreach (['' => [10, 8], 'TAXI_OUT_MIN=14' => [14, 8],
         'TAXI_IN_MIN=12' => [10, 12],
         "TAXI_OUT_MIN=0\nTAXI_IN_MIN=120" => [0, 120]] as $env => $expected) {
         file_put_contents($directory . '/.env', $env);
         $config = Config::load($directory, useEnvironment: false);
         expect([$config->taxiOutMinutes(), $config->taxiInMinutes()] === $expected, 'Apply taxi defaults and overrides.');
     }
-    foreach (['TAXI_OUT_MIN=-1', 'TAXI_IN_MIN=121', 'TAXI_OUT_MIN=invalid'] as $env) {
+    foreach (['TAXI_OUT_MIN=', 'TAXI_IN_MIN=', 'TAXI_IN_MIN="   "', 'TAXI_OUT_MIN=-1', 'TAXI_IN_MIN=121', 'TAXI_OUT_MIN=invalid'] as $env) {
         file_put_contents($directory . '/.env', $env);
         $config = Config::load($directory, useEnvironment: false);
         try {
@@ -85,7 +85,7 @@ function exercise(string $directory): void
             $config->taxiInMinutes();
             throw new \LogicException('An invalid taxi setting must fail validation.');
         } catch (RuntimeException $error) {
-            expect(str_contains($error->getMessage(), 'TAXI_'), 'Identify invalid taxi settings.');
+            expect(str_contains($error->getMessage(), explode('=', $env)[0]), 'Identify invalid taxi settings.');
         }
     }
     unlink($directory . '/.env');
