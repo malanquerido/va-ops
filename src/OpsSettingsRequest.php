@@ -22,7 +22,7 @@ function fleetSettings(
         }
     }
     if (isset($disabledPilotRequests['VATSIM'])) {
-        $disabledPilotRequests['STAND'] = $disabledPilotRequests['VATSIM'];
+        $disabledPilotRequests['STANDINFO'] = $disabledPilotRequests['VATSIM'];
     }
     $option = field($_POST, 'setting');
     $enabled = field($_POST, 'enabled') === '1';

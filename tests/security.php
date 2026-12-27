@@ -125,7 +125,7 @@ function exerciseCommandCooldowns(string $directory): void
     $cache = new Cache($directory);
     $limits = new TelexLimits($cache);
     $settings = new Settings($directory);
-    foreach (['LOGON', 'START', 'DEPINFO', 'CONX', 'HELP', 'DLY'] as $name) {
+    foreach (['LOGON', 'DEPINFO', 'CONX', 'HELP', 'DLY'] as $name) {
         $settings->setTelexEnabled($name, true);
     }
     $log = new OpsLog($directory);
@@ -158,18 +158,17 @@ function exerciseCommandCooldowns(string $directory): void
     expect($limits->summary() === 'Hoppie limits: 0 incoming dropped, 6 repeated commands suppressed, 0 replies limited.',
         'Summarize all stations without callsigns or message bodies.');
 
-    foreach ([...array_keys(Settings::TELEX_REPLIES), 'FUTURE'] as $command) {
-        $name = $command === 'START' ? 'LOGON' : $command;
+    foreach ([...array_keys(Settings::TELEX_REPLIES), 'FUTURE'] as $name) {
         $suffix = $name === 'DLY' ? hash('sha256', '') : '';
         $key = "telex-command:EXV83:$name:$suffix";
         $cache->expire($key);
-        $ttl = in_array($name, ['LOGON', 'METAR', 'DLY', 'STAND', 'TEST'], true) ? 60 : 120;
+        $ttl = in_array($name, ['LOGON', 'METAR', 'DLY', 'STANDINFO', 'TEST'], true) ? 60 : 120;
         $start = time();
-        expect($limits->claimCommand('EXV83', $command) && !$limits->claimCommand('EXV83', $command),
-            "Apply a cooldown to $command.");
+        expect($limits->claimCommand('EXV83', $name) && !$limits->claimCommand('EXV83', $name),
+            "Apply a cooldown to $name.");
         $until = $cache->cached($key)['until'];
-        expect($until >= $start + $ttl && $until <= time() + $ttl, "Check $command cooldown duration.");
+        expect($until >= $start + $ttl && $until <= time() + $ttl, "Check $name cooldown duration.");
         $cache->expire($key);
-        expect($limits->claimCommand('EXV83', $command), 'Restore service after expiry.');
+        expect($limits->claimCommand('EXV83', $name), 'Restore service after expiry.');
     }
 }

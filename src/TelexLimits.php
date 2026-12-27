@@ -91,12 +91,8 @@ final class TelexLimits
     /** Every enabled command gets a cooldown, including future commands. */
     public function claimCommand(string $sender, string $command, string $argument = ''): bool
     {
-        $command = match ($command) {
-            'START', 'LOGIN' => 'LOGON',
-            default => $command,
-        };
         $seconds = match ($command) {
-            'LOGON', 'METAR', 'DLY', 'STAND', 'TEST' => 60,
+            'LOGON', 'METAR', 'DLY', 'STANDINFO', 'TEST' => 60,
             default => 120,
         };
         $scope = match ($command) {

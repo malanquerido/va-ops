@@ -124,11 +124,19 @@ function exercise(string $directory): void
         'Personal settings do not include admin forms.');
     ob_start();
     renderAdminSettings('./settings', 'fixture', $settings, new Vamsys(new FakeHttp([]), $cache, '', '', ''),
-        ['active' => false], ['STAND' => 'VATSIM disabled']);
+        ['active' => false], ['STANDINFO' => 'VATSIM disabled']);
     $admin = ob_get_clean();
     expect(str_contains($admin, 'telex-templates') && str_contains($admin, 'VATSIM disabled')
         && str_contains($admin, 'name="csrf" value="fixture"') && str_contains($admin, 'Enable automatic TELEX'),
         'Admin settings render templates, network restrictions and protected controls without loading a disabled fleet.');
+    $last = strpos($admin, 'Pilot requests');
+    foreach (Settings::TELEX_REPLIES as $label) {
+        $position = strpos($admin, $label, $last);
+        expect($position !== false, "Show $label in pilot request order, including disabled commands.");
+        $last = $position;
+    }
+    expect(!str_contains($admin, 'id="telex-START"') && !str_contains(strip_tags($admin), 'Always available'),
+        'Show a single sign-in control and omit the extra METAR note.');
     exerciseBriefingWeather($cache);
     exerciseRouting($directory);
     file_put_contents($directory . '/.env', "TAXI_OUT_MIN=10\nTAXI_IN_MIN=8\n");
@@ -1946,13 +1954,13 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     $settings->setTelexEnabled('arrival_info', false);
     $settings->setTelexEnabled('departure_info', false);
     $settings->saveTelexText('HELP', 'Ops guide');
-    $settings->saveTelexText('START', 'Grüße an Bord');
+    $settings->saveTelexText('LOGON', 'Grüße an Bord');
     $settings->saveTelexText('dep_remark', 'Check the company briefing');
     $now = gmdate('dHi') . 'Z';
     $http = new FakeHttp([
         'Hoppie poll' => ['ok {EXV401 telex {HELP}} {EXV401 telex {LOGON}} {EXV401 telex {LOGIN}} {EXV401 telex {START}} '
-            . '{EXV401 telex {VATSIM}} {EXV401 telex {FRIENDS}} {EXV401 telex {ARRINFO}} {EXV401 telex {STAND}} {EXV401 telex {STAND}} '
-            . '{EXV401 telex {DEPINFO}} {EXV401 telex {METAR EDDF}}', 'ok {EXV401 telex {HELP}}'],
+            . '{EXV401 telex {VATSIM}} {EXV401 telex {FRIENDS}} {EXV401 telex {ARRINFO}} {EXV401 telex {STANDINFO}} {EXV401 telex {STANDINFO}} '
+            . '{EXV401 telex {DEPINFO}} {EXV401 telex {METAR EDDF}}', 'ok {EXV401 telex {HELP}} {EXV401 telex {START}}'],
         'Hoppie ping' => ['ok {EXV EXV401}'],
         'Hoppie telex' => array_fill(0, 15, 'ok'),
         'VATSIM feed' => [[
@@ -1990,7 +1998,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     $help = implode("\n", array_filter($packets, static fn (string $packet): bool =>
         str_starts_with($packet, "SYSINFO FROM EXV\n\nACARS COMMANDS")));
     expect(str_contains($help, 'OPS GUIDE') && str_contains($help, 'METAR ICAO') && !str_contains($help, 'LOGON')
-        && !str_contains($help, 'ONLINE') && in_array("SYSINFO FROM EXV\n\nGRUESSE AN BORD\n\nEND", $packets, true)
+        && !str_contains($help, 'ONLINE') && !in_array("SYSINFO FROM EXV\n\nGRUESSE AN BORD\n\nEND", $packets, true)
         && !in_array("SYSINFO FROM EXV\n\nLOGON ACCEPTED.\n\nEND", $packets, true),
         'HELP and request handling honor the enabled commands and their custom text.');
     expect(str_contains($all, "FLTINFO FROM EXV\n\nFLIGHT  DEP  ARR  NAME\nEXV401  EDDH EGLL MUELLE\nEXV401A EDDH EGLL\n")
@@ -1998,20 +2006,20 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         && str_contains($all, "PAGE 2/2\nFLIGHT  DEP  ARR  NETW")
         && !str_contains($all, '1234567') && !str_contains($all, 'OTHER1') && !str_contains($all, 'LEBL'),
         'Use names or source labels, preserve aligned routes and repeat the column headers on subsequent pages.');
-    expect(substr_count($all, "STAND FROM EXV\n\nEGLL EXPECT 512A\nUKCP AUTO\nSUBJECT TO ATC") === 1
+    expect(substr_count($all, "STANDINFO FROM EXV\n\nEGLL EXPECT 512A\nUKCP AUTO\nSUBJECT TO ATC") === 1
         && str_contains($all, 'GATE  512A') && array_count_values(array_column($http->calls, 'service'))['UKCP assignments'] === 1,
-        'Share one UKCP lookup across ARRINFO without ATIS and duplicate STAND requests.');
+        'Share one UKCP lookup across ARRINFO without ATIS and duplicate STANDINFO requests.');
     expect($arrivals->assignedStand('EGLL', 'EXV401A') === null && $arrivals->assignedStand('EDDH', 'EXV401') === null,
         'Ignore assignments for another callsign or airport.');
-    $cache->expire('telex-command:EXV401:STAND:');
+    $cache->expire('telex-command:EXV401:STANDINFO:');
     $ivaoHttp = new FakeHttp([
-        'Hoppie IVAO poll' => ['ok {EXV401 telex {STAND}}'],
+        'Hoppie IVAO poll' => ['ok {EXV401 telex {STANDINFO}}'],
         'Hoppie IVAO ping' => ['ok {EXV EXV401}'],
         'Hoppie IVAO telex' => ['ok'],
     ]);
     $ivaoClient = new Hoppie($ivaoHttp, 'fixture-ivao', ['EXV'], network: Hoppie::IVAO);
     (new Requests($ivaoClient, $vatsim, ['EXV'], $report, $settings, $cache, arrivals: $arrivals))->poll('EXV');
-    expect(in_array(frameTelex('EXV', 'VATSIM UK ONLY', 'STAND'), array_column(array_column($ivaoHttp->calls, 'form'), 'packet'), true),
+    expect(in_array(frameTelex('EXV', 'VATSIM UK ONLY', 'STANDINFO'), array_column(array_column($ivaoHttp->calls, 'form'), 'packet'), true),
         'Never forward VATSIM stands to the same callsign on IVAO.');
     $cache->expire('ukcp-stands');
     $cache->expire('ukcp-stands-daily-refresh');
@@ -2038,15 +2046,17 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     (new Requests($hoppie, $vatsim, ['EXV'], $report, $settings, $cache, null, $map, $tracker, $arrivals, $departures))->poll('EXV');
     $helpPages = array_column(array_column(array_filter(array_slice($http->calls, $firstCall),
         static fn (array $call): bool => $call['service'] === 'Hoppie telex'), 'form'), 'packet');
+    expect(array_shift($helpPages) === "SYSINFO FROM EXV\n\nGRUESSE AN BORD\n\nEND",
+        'START uses the combined LOGON switch and reply text.');
     expect(count($helpPages) === 2
         && str_starts_with($helpPages[0], "SYSINFO FROM EXV\n\nACARS COMMANDS 1/2\n")
         && str_starts_with($helpPages[1], "SYSINFO FROM EXV\n\nACARS COMMANDS 2/2\n"),
         'Number the HELP pages directly in the title.');
     preg_match_all('/^([A-Z]+(?:\/[A-Z]+)?)(?: ICAO)? - /m', implode("\n", $helpPages), $listed);
-    expect($listed[1] === ['ARRINFO', 'DEPINFO', 'FRIENDS', 'HELP', 'LOGON/START', 'METAR', 'STAND', 'TEST', 'VATSIM']
+    expect($listed[1] === ['ARRINFO', 'DEPINFO', 'FRIENDS', 'HELP', 'LOGON/START', 'METAR', 'STANDINFO', 'TEST', 'VATSIM']
         && max(array_map('strlen', $helpPages)) <= Hoppie::TELEX_MAX_LENGTH,
         'List enabled commands alphabetically, combine LOGON and START, and omit LOGIN.');
-    foreach (['HELP', 'START', 'dep_remark'] as $name) {
+    foreach (['HELP', 'LOGON', 'dep_remark'] as $name) {
         $settings->saveTelexText($name, Settings::TELEX_TEXT[$name]['text']);
     }
     $cache->expire('vatsim');

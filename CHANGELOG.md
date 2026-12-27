@@ -9,7 +9,7 @@
 - Filter the Flights dashboard by scheduled flights, airborne flights or tight connections. Flight Watch highlights tight connections and projected delays of at least 15 minutes. Flights and FLT INFO show flights running at least five minutes early or late. The public widget shows delays over 15 minutes.
 - Track `DLY` reports in a shared ACARS queue. Dispatchers can take ownership, hand reports over and mark them resolved. Automatic acknowledgements are enabled by default and respect existing opt-outs.
 - Request onward flights with `CONX` or review them in FLT INFO. OPS checks bookings and the vAMSYS timetable for the three hours after estimated gate arrival, including departures after midnight. Set `CONX_MIN_TRANSFER_MIN` to flag short transfers (default 45 minutes).
-- Request an assigned stand with `STAND` at supported VATSIM airports. FLT INFO and replies show the UKCP assignment source when available. Operators can enable notifications for assignments, changes and withdrawals after Arrival Info.
+- Request an assigned stand with `STANDINFO` at supported VATSIM airports. FLT INFO and replies show the UKCP assignment source when available. Operators can enable notifications for assignments, changes and withdrawals after Arrival Info.
 - View origin and destination METARs in FLT INFO while the rest of the briefing remains available. If a refresh fails, OPS marks the cached report and keeps it for up to 30 minutes.
 - See both pilots of a confirmed shared cockpit and the original and diverted destinations in Flights and FLT INFO. OPS recalculates arrival advice and connections once a diversion is confirmed.
 - Open FLT INFO from matched ACARS messages. Conversations follow the confirmed flight through callsign changes and stay separate when another flight reuses the callsign.
@@ -17,6 +17,8 @@
 - **Upgrade:** Deploy the full release, including `httpdocs/`, `src/` and `migrations/` together. The next cron run backs up affected SQLite databases before applying upgrades in order. OPS rotates migration, manual and pre-restore backups separately. See [SQLite upgrades and recovery](docs/database-upgrades.md) for dry runs, manual backups and restoration.
 
 ### Changed
+
+- LOGON and START share one switch and reply text in Pilot requests. Both use the LOGON settings.
 
 - FLT INFO opens immediately with loading placeholders and an option to retry failed requests. The route panel shows flight status or minutes to take-off or landing when available.
 

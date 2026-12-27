@@ -11,24 +11,22 @@ use SQLite3;
 final class Settings
 {
     public const TELEX_REPLIES = [
-        'HELP' => 'Available commands',
-        'LOGON' => 'Confirm ACARS sign-in',
-        'START' => 'Confirm ACARS sign-in',
-        'VATSIM' => 'Company flights on VATSIM',
-        'IVAO' => 'Company flights on IVAO',
-        'FRIENDS' => 'Company flights on all sources',
-        'CONX' => 'Possible onward flights',
-        'ARRINFO' => 'Arrival information',
-        'DEPINFO' => 'Departure information',
-        'DLY' => 'Acknowledge delay reports',
-        'STAND' => 'Arrival stand (VATSIM UK)',
-        'TEST' => 'Check the ACARS link',
-        'METAR' => 'Airport weather',
+        'LOGON' => 'LOGON/START · ACARS sign-in',
+        'METAR' => 'METAR ICAO · Airport weather',
+        'VATSIM' => 'VATSIM · Company flights list',
+        'IVAO' => 'IVAO · Company flights list',
+        'FRIENDS' => 'FRIENDS · Company flights list',
+        'DEPINFO' => 'DEPINFO · Departure info',
+        'ARRINFO' => 'ARRINFO · Arrival info',
+        'STANDINFO' => 'STANDINFO · Arrival stand info',
+        'DLY' => 'DLY m REASON · Send delay report',
+        'CONX' => 'CONX · Possible conn. flights',
+        'TEST' => 'TEST · Check ACARS link',
+        'HELP' => 'HELP · List of commands',
     ];
     public const TELEX_TEXT = [
         'HELP' => ['text' => '', 'limit' => 24],
         'LOGON' => ['text' => 'LOGON ACCEPTED.', 'limit' => 24],
-        'START' => ['text' => 'LOGON ACCEPTED.', 'limit' => 24],
         'arr_remark' => ['text' => 'THX FOR YOUR FLT', 'limit' => 48],
         'dep_remark' => ['text' => 'PLS TRACK FLT', 'limit' => 48],
     ];
@@ -102,7 +100,7 @@ final class Settings
         $option = self::TELEX_TEXT[$name] ?? null;
         $text = normalizeTelex(trim($text, ' '));
         if ($option === null || strlen($text) > $option['limit'] || preg_match('/[^\x20-\x7e]/', $text)
-            || ($text === '' && in_array($name, ['LOGON', 'START'], true))) {
+            || ($text === '' && $name === 'LOGON')) {
             throw new \InvalidArgumentException('Enter a single line of plain ASCII within the field limit.');
         }
         $this->query('INSERT INTO telex_settings (name, text) VALUES (?, ?)

@@ -23,13 +23,13 @@ function renderAdminSettings(
         if (isset($disabledPilotRequests[$name])) {
             $reason = escape($disabledPilotRequests[$name]);
             echo '<label class="filter-toggle"><input type="checkbox" disabled title="', $reason,
-                '" data-disabled-reason="', $reason, '"> ', escape($name . ' · ' . $description), '</label>';
+                '" data-disabled-reason="', $reason, '"> ', escape($description), '</label>';
             continue;
         }
         if ($name === 'METAR') {
             echo '<label class="filter-toggle"><input type="checkbox" checked disabled aria-label="METAR requests"',
                 ' data-disabled-reason="METAR requests are always available and cannot be disabled.">',
-                'METAR ICAO · Airport weather <span class="muted">Always available</span></label>';
+                escape($description), '</label>';
             continue;
         }
         $text = match ($name) {
@@ -37,7 +37,7 @@ function renderAdminSettings(
             'DEPINFO' => 'dep_remark',
             default => isset(Settings::TELEX_TEXT[$name]) ? $name : null,
         };
-        renderTelexSetting($url, $csrf, $settings, $name, $name . ' · ' . $description, $text);
+        renderTelexSetting($url, $csrf, $settings, $name, $description, $text);
     }
     echo '</div></section>';
     echo '<section><h2>Automatic TELEX</h2>';

@@ -68,7 +68,7 @@ final class Requests
             $this->ops?->record($station, $from, $message['automatic'] ? 'automatic_in' : 'manual_in', $message['text'], 'received',
                 type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt);
             $requests[] = $message + ['enabled' => $enabled,
-                'logon_reply' => $enabled && in_array($command, ['LOGON', 'START'], true)];
+                'logon_reply' => $enabled && $command === 'LOGON'];
         }
         return $requests;
     }
@@ -77,7 +77,7 @@ final class Requests
     private static function classify(array $message): array
     {
         $command = $message['type'] === 'telex' ? strtoupper(trim($message['text'])) : '';
-        if ($command === 'LOGIN') {
+        if ($command === 'LOGIN' || $command === 'START') {
             $command = 'LOGON';
         }
         $airport = null;
@@ -160,7 +160,7 @@ final class Requests
         if ($unavailable !== null && $this->ops === null) {
             return;
         }
-        $target = in_array($command, ['ARRINFO', 'DEPINFO', 'STAND'], true)
+        $target = in_array($command, ['ARRINFO', 'DEPINFO', 'STANDINFO'], true)
             ? RecipientResolver::inbound($this->board, $network, $from) : null;
         if ($target === false) {
             $this->sendReplies($station, $from, [frameTelex($station, 'CHECK ACTIVE FLIGHT', $command)], $unavailable, defer: false);
@@ -172,8 +172,8 @@ final class Requests
             'DLY' => [frameTelex($station, "DLY {$delay} MIN RECEIVED", 'SYSINFO')],
             'HELP' => $this->help($station),
             'VATSIM', 'IVAO', 'FRIENDS' => $this->flightList($station, $command),
-            'LOGON', 'START' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
-            'STAND' => [$this->standInfo($station, $live)],
+            'LOGON' => [frameTelex($station, $this->settings->telexText($command), 'SYSINFO')],
+            'STANDINFO' => [$this->standInfo($station, $live)],
             'ARRINFO', 'DEPINFO' => [$this->flightInfo($station, $command, $live, $target['flight'] ?? null)],
             'METAR' => $this->weather($station, $airport),
             'TEST' => [frameTelex($station, "ACARS TEST OK.\nMESSAGE RECEIVED.", 'SYSINFO')],
@@ -245,17 +245,12 @@ final class Requests
             'FRIENDS' => 'FRIENDS - ALL FLIGHTS',
             'HELP' => 'HELP - COMMANDS',
             'IVAO' => 'IVAO - IVAO FLIGHTS',
-            'LOGON' => 'LOGON - ACARS SIGN-IN',
+            'LOGON' => 'LOGON/START - SIGN-IN',
             'METAR' => 'METAR ICAO - WEATHER',
-            'STAND' => 'STAND - UK ARR STAND',
-            'START' => 'START - ACARS SIGN-IN',
+            'STANDINFO' => 'STANDINFO - UK ARR STAND',
             'TEST' => 'TEST - ACARS LINK',
             'VATSIM' => 'VATSIM - VATSIM FLIGHTS',
         ];
-        if ($this->settings->telexEnabled('LOGON') && $this->settings->telexEnabled('START')) {
-            $commands['LOGON'] = 'LOGON/START - SIGN-IN';
-            unset($commands['START']);
-        }
         foreach ($commands as $command => $line) {
             if (!$this->settings->telexEnabled($command) || !$this->flightFeedAvailable($command)) {
                 continue;
@@ -284,7 +279,7 @@ final class Requests
         return match ($command) {
             'CONX' => $this->board !== null,
             'DLY' => $this->ops !== null,
-            'STAND' => $this->hoppie->network() === Hoppie::VATSIM && $this->vatsim->enabled() && $this->arrivals !== null,
+            'STANDINFO' => $this->hoppie->network() === Hoppie::VATSIM && $this->vatsim->enabled() && $this->arrivals !== null,
             'VATSIM' => $this->vatsim->enabled(),
             'IVAO' => $this->ivao !== null,
             default => true,
@@ -321,14 +316,14 @@ final class Requests
 
     private function standInfo(string $station, string $callsign): string
     {
-        if (!$this->flightFeedAvailable('STAND')) {
-            return frameTelex($station, 'VATSIM UK ONLY', 'STAND');
+        if (!$this->flightFeedAvailable('STANDINFO')) {
+            return frameTelex($station, 'VATSIM UK ONLY', 'STANDINFO');
         }
         // Never resolve a UKCP assignment against a booking or another network.
         [$flights, $failed] = $this->flights('VATSIM');
         $airport = $flights[$callsign]['arrival'] ?? null;
         if ($airport === null) {
-            return frameTelex($station, $failed ? 'DATA UNAVAILABLE' : 'NO ACTIVE FLIGHT PLAN', 'STAND');
+            return frameTelex($station, $failed ? 'DATA UNAVAILABLE' : 'NO ACTIVE FLIGHT PLAN', 'STANDINFO');
         }
         $details = $this->arrivals->standDetails($airport, $callsign);
         $stand = $details['stand'] ?? null;
@@ -336,7 +331,7 @@ final class Requests
         if (isset($details['source'])) {
             $body .= "\nUKCP " . $details['source'];
         }
-        return frameTelex($station, $body . "\nSUBJECT TO ATC", 'STAND');
+        return frameTelex($station, $body . "\nSUBJECT TO ATC", 'STANDINFO');
     }
 
     /** @param 'ARRINFO'|'DEPINFO' $command */
