@@ -514,11 +514,11 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
             [], $old, $now + $delta);
         $seen = $pair(0);
         expect(!$seen[21]['ready'] && !$pair(59, $seen)[21]['ready'] && $pair(60, $seen)[21]['ready']
-            && !$pair(60, $seen, ['position' => [54, 10]]) && !$pair(60, $seen, ['registration' => 'D-FAIL'])
+            && !$pair(60, $seen, ['position' => [54, 10]]) && $pair(60, $seen, ['registration' => 'D-OTHER'])[21]['ready']
             && !$pair(60, $seen, ['arrival' => 'EDDM']) && !$pair(60, $seen, ['aircraft' => 'A333']),
             "$type and $variant can join on SI only with two compatible observations.");
         expect(FlightMatching::canPreviewScheduled(['aircraft' => $variant] + $b,
-            ['aircraft' => $type, 'on_ground' => true] + $t, $now, 'sayintentions')
+            ['aircraft' => $type, 'on_ground' => true, 'registration' => 'D-OTHER'] + $t, $now, 'sayintentions')
             && (new Flight(['vamsys' => $leg, 'sayintentions' => ['aircraft' => $variant]]))->designator() === $type,
             'Allow the reverse pair on SI previews and preserve the booked type.');
     }
@@ -528,7 +528,7 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     $joined = $tracker($start, 60);
     expect(!$start[21]['ready'] && !$tracker($start, 59)[21]['ready'] && $joined[21]['ready']
         && !$tracker($joined, 120, ['session' => 'new'])[21]['ready']
-        && !$tracker($joined, 120, ['registration' => 'D-FAIL'])
+        && $tracker($joined, 120, ['registration' => 'D-OTHER'])[21]['ready']
         && !$tracker($start, 60, ['position' => [54, 10]]), 'SI needs compatible observations at least a minute apart.');
     $atc = ['vatsim' => ['EXV21' => $t], 'sayintentions' => ['EXV21' => $t]];
     expect(array_column(FlightMatching::trackers([], $atc, [], [], $now), 'ready') === [true]
@@ -538,23 +538,40 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     $seen = $tracker([], 0, $partial);
     expect(empty($seen[21]['ready']) && !$tracker($seen, 59, $partial)[21]['ready']
         && $tracker($seen, 60, $partial)[21]['ready'], 'Require two close observations for a moving planless tracker.');
-    foreach (['departure' => 'EDDM', 'aircraft' => 'A333', 'registration' => 'D-FAIL', 'position' => [53.1, 10],
+    foreach (['departure' => 'EDDM', 'aircraft' => 'A333', 'position' => [53.17, 10],
         'session' => '', 'sample' => ['airborne' => false]] as $field => $value) {
         expect(!$tracker($seen, 60, [$field => $value] + $partial), "Reject conflicting or insufficient SI evidence: $field.");
     }
     $confirmed = $tracker($seen, 60, $partial);
     expect(!$tracker($confirmed, 120, ['session' => 'different'] + $partial)[21]['ready']
-        && !$tracker($confirmed, 120, ['registration' => 'D-FAIL'] + $partial)
+        && $tracker($confirmed, 120, ['registration' => 'D-OTHER'] + $partial)[21]['ready']
         && !$tracker($confirmed, 120, ['departure' => 'EDDM'] + $partial),
         'A changed SI session requires fresh evidence and contradictions overrule an existing link.');
-    $taxi = static fn (int $offset, array $old, float $lat) => FlightMatching::trackers(
-        [21 => ['parked' => false, 'airborne' => false] + $b],
-        ['sayintentions' => ['EXV21' => ['arrival' => null, 'parked' => false, 'position' => [$lat, 10],
-            'stamp' => $now + $offset, 'sample' => ['airborne' => false]] + $t]], [], $old, $now + $offset);
-    $firstTaxi = $taxi(0, [], 53.0005);
-    expect(!$firstTaxi[21]['ready'] && $taxi(60, $firstTaxi, 53.0005)[21]['ready'] && !$taxi(60, $firstTaxi, 53.001),
-        'Require two planless taxi observations within 100 metres.');
-    $planless = ['sayintentions' => ['EXV21' => ['arrival' => null] + $t]];
+    foreach ([null, 'EDDF'] as $arrival) {
+        $inFlight = ['arrival' => $arrival, 'sample' => ['airborne' => true]];
+        $nearby = $tracker([], 0, ['position' => [53.16, 10]] + $inFlight);
+        expect(!$nearby[21]['ready'] && $tracker($nearby, 60, ['position' => [53.16, 10]] + $inFlight)[21]['ready']
+            && !$tracker($nearby, 60, ['position' => [53.17, 10]] + $inFlight), 'Require both airborne fixes within 10 NM.');
+        $taxi = static fn (int $offset, array $old, float $lat) => FlightMatching::trackers(
+            [21 => ['parked' => false, 'airborne' => false] + $b],
+            ['sayintentions' => ['EXV21' => ['arrival' => $arrival, 'parked' => false, 'position' => [$lat, 10],
+                'stamp' => $now + $offset, 'sample' => ['airborne' => false]] + $t]], [], $old, $now + $offset);
+        $firstTaxi = $taxi(0, [], 53.00044);
+        expect(!$firstTaxi[21]['ready'] && !$taxi(59, $firstTaxi, 53.00044)[21]['ready']
+            && $taxi(60, $firstTaxi, 53.00044)[21]['ready'] && !$taxi(60, $firstTaxi, 53.00046),
+            'Require two taxi observations within 50 metres.');
+    }
+    $stopped = static fn (int $delta, array $old, bool $moved, string $session) => FlightMatching::trackers(
+        [21 => ['sample' => ['off_blocks' => $moved]] + $b],
+        ['sayintentions' => ['EXV21' => ['stamp' => $now + $delta, 'session' => $session,
+            'sample' => ['off_blocks' => $moved]] + $t]], [], $old, $now + $delta);
+    $hold = $stopped(0, [], true, 'a');
+    $stand = $stopped(0, [], false, 'a');
+    $restart = $stopped(60, $stand, false, 'b');
+    expect(!$hold[21]['ready'] && $stopped(60, $hold, true, 'a')[21]['ready'] && $stand[21]['ready']
+        && !$restart[21]['ready'] && $stopped(120, $restart, false, 'b')[21]['ready'],
+        'Only the initial parked session can match immediately.');
+    $planless = ['sayintentions' => ['EXV21' => ['arrival' => null, 'registration' => 'D-OTHER'] + $t]];
     expect(array_column(FlightMatching::trackers([], $planless + $atc, [], [], $now), 'ready') === [true]
         && !FlightMatching::trackers([21 => $b, 22 => $b], $planless, [], [], $now)
         && !FlightMatching::trackers([], $planless + ['ivao' => ['EXV21:ivao' => $t]] + $atc, [], [], $now),
@@ -1119,15 +1136,15 @@ function exerciseScheduledMatching(Cache $cache): void
         if ($source === 'sayintentions') {
             $climb = $live;
             $climb['progress'] = ['currentPhase' => 'Climbing', 'groundSpeed' => 210, 'altitude' => 11000] + $position;
-            $matches = $publish([$climb], $now + 42, $itinerary, false);
+            $matches = $publish([$climb], $now + 42, $itinerary, false, connection: 1);
             $preview = $board->snapshot(now: $now + 42, includeBookings: true);
             expect(count($preview['flights']) === 2 && empty($matches[$source][$id]['ready']),
                 'One SI observation in climb is insufficient.');
-            $publish([$climb], $now + 43, $itinerary, false, $destination);
+            $publish([$climb], $now + 43, $itinerary, false, $destination, 1);
             expect(count($board->snapshot(now: $now + 43, includeBookings: true)['flights']) === 2,
                 'Keep distant tracks separate even when the callsign, route and type agree.');
             $climb['aircraft']['code'] = 'A320';
-            $publish([$climb], $now + 44, $itinerary, false);
+            $publish([$climb], $now + 44, $itinerary, false, connection: 1);
             expect(count($board->snapshot(now: $now + 44, includeBookings: true)['flights']) === 2,
                 'Do not combine conflicting aircraft types.');
         }
@@ -1551,6 +1568,11 @@ function exerciseFlightPhases(Cache $cache): void
     $tracker = ['flight_id' => 22, 'origin' => 'EDDH', 'final_destination' => 'EGLL'];
     $first = FlightPhase::sayIntentions($tracker + ['altitude_agl' => 0, 'altitude' => 53], [], $now);
     $second = FlightPhase::sayIntentions($tracker + ['altitude_agl' => 2200, 'altitude' => 2350], $first, $now + 60);
+    $ground = $tracker + ['altitude_agl' => 0, 'altitude' => 53];
+    $rolling = FlightPhase::sayIntentions(['airspeed' => 5] + $ground, $first, $now + 60);
+    $hold = FlightPhase::sayIntentions(['airspeed' => 0] + $ground, $rolling, $now + 120);
+    expect($hold['off_blocks'] && !FlightPhase::sayIntentions(['flight_id' => 23] + $ground, $hold, $now + 180)['off_blocks'],
+        'Remember movement through a taxi stop only for the same SI flight.');
     $trackerLanded = FlightPhase::sayIntentions($tracker + ['altitude_agl' => 0, 'altitude' => 83, 'landing_rate' => -160], $second, $now + 120);
     expect($first['phase'] === 'On ground' && $second['phase'] === 'Climbing',
         'Use relative height and a trend for SayIntentions-only flights without guessing pushback.');

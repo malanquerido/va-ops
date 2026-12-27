@@ -10,6 +10,7 @@ final class FlightMatching
 
     private const MAX_TRACK_AGE = 180;
     private const RELINK_RADIUS = 10 * 1852 / 111195;
+    private const TAXI_RADIUS_DEGREES = 50 / 111195;
     private const PARKED_RADIUS_DEGREES = 10 / 111195;
     // Each latitude band is just over 11 metres. A 10 m neighbour can only be one band away.
     private const BANDS_PER_DEGREE = 10000;
@@ -350,24 +351,26 @@ final class FlightMatching
         return $a !== '' && ($variants[$a] ?? $a) === ($variants[$b] ?? $b);
     }
 
-    /** Without an SI destination, require closer positions and compatible ground/air states. */
-    private static function trackerNear(array $leg, array $track, bool $parked): bool
+    /** A taxi stop must not count as a fresh stand observation. */
+    private static function trackerParked(array $row): bool
     {
-        $radius = $parked ? self::PARKED_RADIUS_DEGREES : self::RELINK_RADIUS;
-        if (!isset($track['arrival'])) {
-            $airborne = $leg['airborne'] ?? $leg['sample']['airborne'] ?? null;
-            $siAirborne = $track['sample']['airborne'] ?? null;
-            if (($airborne !== null && $siAirborne !== null && $airborne !== $siAirborne)
-                || ($airborne && !empty($track['on_ground'])) || ($siAirborne && !empty($leg['on_ground']))
-                || !empty($leg['sample']['landing_at'])) {
-                return false;
-            }
-            $radius = match (true) {
-                $leg['parked'] || $track['parked'] => self::PARKED_RADIUS_DEGREES,
-                $airborne && $siAirborne => 2 * 1852 / 111195,
-                default => 100 / 111195,
-            };
+        return $row['parked'] && empty($row['sample']['off_blocks']) && !isset($row['off_blocks_at']) && !isset($row['atd']);
+    }
+
+    private static function trackerNear(array $leg, array $track, bool $atStand): bool
+    {
+        $airborne = $leg['airborne'] ?? $leg['sample']['airborne'] ?? null;
+        $siAirborne = $track['sample']['airborne'] ?? null;
+        if (($airborne !== null && $siAirborne !== null && $airborne !== $siAirborne)
+            || ($airborne && !empty($track['on_ground'])) || ($siAirborne && !empty($leg['on_ground']))
+            || !empty($leg['sample']['landing_at'])) {
+            return false;
         }
+        $radius = match (true) {
+            $atStand => self::PARKED_RADIUS_DEGREES,
+            $airborne && $siAirborne => self::RELINK_RADIUS,
+            default => self::TAXI_RADIUS_DEGREES,
+        };
         return self::near($leg['position'], $track['position'], $radius);
     }
 
@@ -396,8 +399,7 @@ final class FlightMatching
                 $t = $tracks['sayintentions'][$key] ?? null;
                 if (!$t || !self::fresh($t, $now) || !self::route($b)
                     || $b['departure'] !== $t['departure'] || !self::compatibleTrackerType($b, $t)
-                    || (isset($t['arrival']) && !in_array($t['arrival'], [$b['arrival'], $b['diversion'] ?? null], true))
-                    || (self::registration($b) && self::registration($t) && self::registration($b) !== self::registration($t))) {
+                    || (isset($t['arrival']) && !in_array($t['arrival'], [$b['arrival'], $b['diversion'] ?? null], true))) {
                     continue;
                 }
                 $old = $previous[$id] ?? [];
@@ -405,23 +407,23 @@ final class FlightMatching
                     && $old['departure'] === $b['departure']
                     && $now - $old['last_seen'] <= ($old['confirmed'] ? self::RECONNECT_SECONDS : self::MAX_TRACK_AGE);
                 $resume = $same && $old['confirmed'] && $old['last_seen'] >= $now - self::RECONNECT_SECONDS;
-                $parked = $b['parked'] && $t['parked'];
-                $reconnect = isset($old['session']) && !$same;
-                if (!$resume && !$parked && !empty($b['parked']) && empty($t['sample']['airborne'])
+                $legParked = self::trackerParked($b);
+                $siParked = self::trackerParked($t);
+                if (!$resume && $legParked && !$siParked && empty($t['sample']['airborne'])
                     && (isset($t['arrival']) || empty($t['ground_unknown']))) {
                     continue;
                 }
                 if (!$resume && (!empty($b['landed']) || !empty($t['sample']['landing_at'])
-                    || !self::trackerNear($b, $t, $parked))) {
+                    || !self::trackerNear($b, $t, $legParked || $siParked))) {
                     continue;
                 }
                 $first = $same && empty($old['interrupted']) ? $old['first'] : $now;
-                $ready = $resume || ($parked && !$reconnect && empty($old['reconnect']))
+                $ready = $resume || ($legParked && $siParked && !$old)
                     || ($now - $first >= 60 && $same && $t['stamp'] > $old['first_stamp']);
                 $options[$id][$key] = ['key' => $key, 'booked' => $b['callsign'], 'session' => $t['session'],
                     'first' => $first, 'first_stamp' => $first === $now ? $t['stamp'] : $old['first_stamp'],
                     'ready' => $ready, 'confirmed' => $ready, 'last_seen' => $now, 'departure' => $b['departure'],
-                    'reconnect' => $reconnect || !empty($old['reconnect']), 'standalone' => $b['standalone'] ?? null];
+                    'standalone' => $b['standalone'] ?? null];
                 $claims[$key][] = $id;
             }
         }
@@ -446,8 +448,6 @@ final class FlightMatching
 
         // SI can come online before its flight plan and ground telemetry are complete.
         if (!self::compatibleTrackerType($booking, $track)
-            || (self::registration($booking) && self::registration($track)
-                && self::registration($booking) !== self::registration($track))
             || !empty($track['sample']['airborne']) || isset($track['sample']['landing_at'])) {
             return false;
         }

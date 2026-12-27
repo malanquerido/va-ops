@@ -210,6 +210,8 @@ final class FlightPhase
         if ((!is_int($id) && !is_string($id)) || !is_numeric($altitude) || !is_numeric($height) || $height < 0) {
             return [];
         }
+        $moving = (($previous['identity'][0] ?? null) === (string) $id && !empty($previous['off_blocks']))
+            || $height > 100 || (is_numeric($flight['airspeed'] ?? null) && $flight['airspeed'] > 0);
         $identity = [(string) $id, $flight['origin'] ?? null, $flight['final_destination'] ?? null];
         if (($previous['identity'] ?? null) !== $identity) {
             $previous = [];
@@ -225,7 +227,7 @@ final class FlightPhase
         $landingAt = $previous['landing_at'] ?? ($height <= 100 && is_numeric($flight['landing_rate'] ?? null)
             && (float) $flight['landing_rate'] !== 0.0 ? $now : null);
         return ['identity' => $identity, 'stamp' => $now, 'altitude' => (float) $altitude, 'phase' => $phase,
-            'airborne' => $height > 100, 'landing_at' => $landingAt];
+            'airborne' => $height > 100, 'off_blocks' => $moving, 'landing_at' => $landingAt];
     }
 
     private static function verticalRate(float $altitude, int $stamp, array $previous): ?float
