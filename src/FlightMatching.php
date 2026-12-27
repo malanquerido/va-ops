@@ -350,6 +350,27 @@ final class FlightMatching
         return $a !== '' && ($variants[$a] ?? $a) === ($variants[$b] ?? $b);
     }
 
+    /** Without an SI destination, require closer positions and compatible ground/air states. */
+    private static function trackerNear(array $leg, array $track, bool $parked): bool
+    {
+        $radius = $parked ? self::PARKED_RADIUS_DEGREES : self::RELINK_RADIUS;
+        if (!isset($track['arrival'])) {
+            $airborne = $leg['airborne'] ?? $leg['sample']['airborne'] ?? null;
+            $siAirborne = $track['sample']['airborne'] ?? null;
+            if (($airborne !== null && $siAirborne !== null && $airborne !== $siAirborne)
+                || ($airborne && !empty($track['on_ground'])) || ($siAirborne && !empty($leg['on_ground']))
+                || !empty($leg['sample']['landing_at'])) {
+                return false;
+            }
+            $radius = match (true) {
+                $leg['parked'] || $track['parked'] => self::PARKED_RADIUS_DEGREES,
+                $airborne && $siAirborne => 2 * 1852 / 111195,
+                default => 100 / 111195,
+            };
+        }
+        return self::near($leg['position'], $track['position'], $radius);
+    }
+
     public static function trackers(array $bookings, array $tracks, array $matches, array $previous, int $now): array
     {
         $reserved = $claims = $options = $result = [];
@@ -373,23 +394,25 @@ final class FlightMatching
         foreach ($bookings as $id => $b) {
             foreach (array_unique([$b['callsign'], $b['alias'] ?? '', $b['crew']['callsign'] ?? '']) as $key) {
                 $t = $tracks['sayintentions'][$key] ?? null;
-                if (!$t || !self::fresh($t, $now) || !self::route($b) || !$t['arrival']
+                if (!$t || !self::fresh($t, $now) || !self::route($b)
                     || $b['departure'] !== $t['departure'] || !self::compatibleTrackerType($b, $t)
-                    || !in_array($t['arrival'], [$b['arrival'], $b['diversion'] ?? null], true)
+                    || (isset($t['arrival']) && !in_array($t['arrival'], [$b['arrival'], $b['diversion'] ?? null], true))
                     || (self::registration($b) && self::registration($t) && self::registration($b) !== self::registration($t))) {
                     continue;
                 }
                 $old = $previous[$id] ?? [];
                 $same = ($old['key'] ?? null) === $key && $old['session'] === $t['session']
+                    && $old['departure'] === $b['departure']
                     && $now - $old['last_seen'] <= ($old['confirmed'] ? self::RECONNECT_SECONDS : self::MAX_TRACK_AGE);
                 $resume = $same && $old['confirmed'] && $old['last_seen'] >= $now - self::RECONNECT_SECONDS;
                 $parked = $b['parked'] && $t['parked'];
                 $reconnect = isset($old['session']) && !$same;
-                if (!$resume && !$parked && !empty($b['parked']) && empty($t['sample']['airborne'])) {
+                if (!$resume && !$parked && !empty($b['parked']) && empty($t['sample']['airborne'])
+                    && (isset($t['arrival']) || empty($t['ground_unknown']))) {
                     continue;
                 }
                 if (!$resume && (!empty($b['landed']) || !empty($t['sample']['landing_at'])
-                    || !self::near($b['position'], $t['position'], $parked ? self::PARKED_RADIUS_DEGREES : self::RELINK_RADIUS))) {
+                    || !self::trackerNear($b, $t, $parked))) {
                     continue;
                 }
                 $first = $same && empty($old['interrupted']) ? $old['first'] : $now;

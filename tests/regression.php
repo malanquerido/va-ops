@@ -344,6 +344,7 @@ function exercise(string $directory): void
     exerciseDepartureExpiry(new OpsLog($directory));
     exerciseMessageSorting(new OpsLog($directory));
     exerciseReleaseUpdates($cache);
+    exercisePlanlessTracker($cache);
     exerciseScheduledMatching($cache);
     exerciseBookingBoard($cache);
     exerciseStandUpdates($directory, $settings, $cache);
@@ -514,6 +515,34 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     expect(array_column(FlightMatching::trackers([], $atc, [], [], $now), 'ready') === [true]
         && !FlightMatching::trackers([], ['ivao' => ['EXV21:ivao' => $t]] + $atc, [], [], $now),
         'SI may join standalone ATC but cannot choose between two networks.');
+    $partial = ['arrival' => null, 'sample' => ['airborne' => true], 'registration' => null];
+    $seen = $tracker([], 0, $partial);
+    expect(empty($seen[21]['ready']) && !$tracker($seen, 59, $partial)[21]['ready']
+        && $tracker($seen, 60, $partial)[21]['ready'], 'Require two close observations for a moving planless tracker.');
+    foreach (['departure' => 'EDDM', 'aircraft' => 'A333', 'registration' => 'D-FAIL', 'position' => [53.1, 10],
+        'session' => '', 'sample' => ['airborne' => false]] as $field => $value) {
+        expect(!$tracker($seen, 60, [$field => $value] + $partial), "Reject conflicting or insufficient SI evidence: $field.");
+    }
+    $confirmed = $tracker($seen, 60, $partial);
+    expect(!$tracker($confirmed, 120, ['session' => 'different'] + $partial)[21]['ready']
+        && !$tracker($confirmed, 120, ['registration' => 'D-FAIL'] + $partial)
+        && !$tracker($confirmed, 120, ['departure' => 'EDDM'] + $partial),
+        'A changed SI session requires fresh evidence and contradictions overrule an existing link.');
+    $taxi = static fn (int $offset, array $old, float $lat) => FlightMatching::trackers(
+        [21 => ['parked' => false, 'airborne' => false] + $b],
+        ['sayintentions' => ['EXV21' => ['arrival' => null, 'parked' => false, 'position' => [$lat, 10],
+            'stamp' => $now + $offset, 'sample' => ['airborne' => false]] + $t]], [], $old, $now + $offset);
+    $firstTaxi = $taxi(0, [], 53.0005);
+    expect(!$firstTaxi[21]['ready'] && $taxi(60, $firstTaxi, 53.0005)[21]['ready'] && !$taxi(60, $firstTaxi, 53.001),
+        'Require two planless taxi observations within 100 metres.');
+    $planless = ['sayintentions' => ['EXV21' => ['arrival' => null] + $t]];
+    expect(array_column(FlightMatching::trackers([], $planless + $atc, [], [], $now), 'ready') === [true]
+        && !FlightMatching::trackers([21 => $b, 22 => $b], $planless, [], [], $now)
+        && !FlightMatching::trackers([], $planless + ['ivao' => ['EXV21:ivao' => $t]] + $atc, [], [], $now),
+        'A planless SI session can join standalone ATC but cannot choose between bookings or networks.');
+    expect(!FlightMatching::trackers([21 => $b], ['sayintentions' => ['EXV21' =>
+        ['arrival' => null, 'position' => [53.0001, 10]] + $t]], [], [], $now),
+        'Keep parked SI aircraft more than ten metres away separate.');
     expect($delivery->reserveArrival('9021', 'EDDF'), 'Reserve the original arrival.');
     $delivery->finishArrival('9021', true, 'EDDF');
     expect(!$delivery->reserveArrival('9021', 'EDDF') && $delivery->reserveArrival('9021', 'EDDM')
@@ -901,6 +930,36 @@ function exerciseBookingBoard(Cache $cache): void
     expect($cache->has($referenceKey), 'Booking references are cached for reuse.');
     $cache->pruneExpired(time() + 86401);
     expect(!$cache->has($referenceKey), 'The normal cache cleanup removes expired booking references.');
+}
+
+function exercisePlanlessTracker(Cache $cache): void
+{
+    $now = time();
+    $vamsys = new Vamsys(new FakeHttp([]), $cache, 'tracker-fixture', 'fixture-secret', '');
+    $report = static fn (string $error) => throw new RuntimeException($error);
+    $leg = ['bookingId' => 583, 'booking' => ['callsign' => 'EXV583'], 'aircraft' => ['code' => 'A320'],
+        'departureAirport' => ['icao' => 'EFHK'], 'arrivalAirport' => ['icao' => 'EDDF'],
+        'progress' => ['currentPhase' => 'Preflight', 'groundSpeed' => 0, 'latitude' => 60.317, 'longitude' => 24.961]];
+    $tracker = ['flight_icao' => 'EXV583', 'flight_id' => 500, 'origin' => 'EFHK', 'aircraft_icao' => 'A320',
+        'lat' => 60.317, 'lon' => 24.961, 'altitude' => 180, 'altitude_agl' => 0, 'airspeed' => 0];
+    $publish = static function (int $offset, array $flight, array $si) use ($cache, $now, $vamsys, $report): array {
+        $board = new ActiveFlights($cache);
+        $board->publish([$flight], $vamsys, new Vatsim(new FakeHttp([]), $cache, enabled: false),
+            ['EXV'], $report, static fn (): array => [$si], now: $now + $offset);
+        return $board->snapshot(now: $now + $offset, includeBookings: true)['flights'];
+    };
+    $rows = $publish(0, $leg, $tracker);
+    expect(count($rows) === 1 && isset($rows['EXV583']['sayintentions'])
+        && (new Flight($rows['EXV583']))->arrival === 'EDDF' && $rows['EXV583']['sayintentions']['arrival'] === null,
+        'A unique parked A320 at EFHK joins SI without inventing a tracker destination.');
+    $leg['progress'] = ['currentPhase' => 'Cruising', 'groundSpeed' => 410];
+    $moving = ['airspeed' => 400, 'altitude' => 35000, 'altitude_agl' => 34000, 'lat' => null, 'lon' => null] + $tracker;
+    expect(count($publish(60, $leg, $moving)) === 1
+        && count($publish(120, $leg, ['flight_plan_destination' => 'EDDF'] + $moving)) === 1
+        && count($publish(180, $leg, $moving)) === 1,
+        'Keep the same live pair through missing coordinates and a destination appearing and disappearing.');
+    expect(count($publish(240, $leg, ['final_destination' => 'EDDM'] + $moving)) === 2,
+        'Split immediately if SI supplies a conflicting destination.');
 }
 
 function exerciseScheduledMatching(Cache $cache): void
