@@ -191,6 +191,8 @@ final class FlightPhase
         return ['phase' => $phase, 'identity' => $identity, 'stamp' => $stamp, 'altitude' => (float) $altitude,
             'cruise_count' => $cruise,
             'off_blocks' => !empty($previous['off_blocks']) || $speed > 2,
+            'off_blocks_at' => $previous['off_blocks_at'] ?? (!$wasAirborne && !$airborne && !$groundAtDestination
+                && $speed > 2 && ($groundAtOrigin || $speed < 45) ? $stamp : null),
             'airborne' => $wasAirborne || $airborne, 'stopped' => $groundAtDestination && $wasAirborne && $speed <= 2,
             'ground_at_origin' => $groundAtOrigin, 'ground_at_destination' => $groundAtDestination,
             'takeoff_at' => $takeoffAt, 'landing_at' => $landingAt,

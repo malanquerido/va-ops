@@ -58,11 +58,12 @@ function flightListQuery(): array
 function flightWatchDelay(array $leg, ?array $timing): ?int
 {
     $label = $timing['label'] ?? '';
-    if (!in_array($label, ['ETA', 'OBT', 'TSAT', 'ATD'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])) {
+    if (!in_array($label, ['ETA', 'OBT', 'TSAT', 'ATD', 'AOBT', 'CTOT'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])) {
         return null;
     }
     $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
-    $minutes = FlightPhase::scheduleDifference($scheduled, $timing['value'] ?? null);
+    $minutes = $label === 'ETA' ? FlightPhase::scheduleDifference($scheduled, $timing['value'])
+        : FlightForecast::departureDelay($scheduled, $timing);
     return $minutes > 15 ? $minutes : null;
 }
 

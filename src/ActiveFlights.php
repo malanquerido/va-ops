@@ -256,6 +256,7 @@ final class ActiveFlights
                     'aircraft' => $flight['aircraft']['code'] ?? null,
                     'std' => FlightPhase::utcTime($progress['std'] ?? null),
                     'atd' => FlightPhase::utcTime($progress['atd'] ?? null),
+                    'off_blocks_at' => $prior['off_blocks_at'] ?? (FlightPhase::taxiOut($phase) && empty($progress['atd']) ? $now : null),
                     'sta' => FlightPhase::utcTime($progress['sta'] ?? null),
                     'distance' => $progress['distanceRemaining'] ?? null,
                     'groundspeed' => $progress['groundSpeed'] ?? null,

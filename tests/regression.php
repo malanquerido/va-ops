@@ -1482,6 +1482,11 @@ function exerciseFlightPhases(Cache $cache): void
     $hamburg = ['latitude' => 53.6304, 'longitude' => 9.9882];
     $heathrow = ['latitude' => 51.47, 'longitude' => -0.4619];
     $parked = $estimate(0, $hamburg + ['altitude' => 53, 'groundspeed' => 0]);
+    $push = $estimate(20, $hamburg + ['altitude' => 53, 'groundspeed' => 3], $parked);
+    $hold = $estimate(40, $hamburg + ['altitude' => 53, 'groundspeed' => 0], $push);
+    expect(!isset($parked['off_blocks_at']) && $hold['off_blocks_at'] === $now + 20
+        && !isset($estimate(50, $hamburg + ['altitude' => 53, 'groundspeed' => 0],
+            ['identity' => ['new']] + $hold)['off_blocks_at']), 'Keep first movement through taxi stops, reset on a new flight.');
     $departing = $estimate(60, $hamburg + ['altitude' => 53, 'groundspeed' => 80], $parked);
     $justAirborne = $estimate(90, ['latitude' => 53.59, 'longitude' => 9.95, 'altitude' => 1800, 'groundspeed' => 185], $departing);
     $climbing = $estimate(120, ['latitude' => 53, 'longitude' => 9, 'altitude' => 15000, 'groundspeed' => 240], $departing);
@@ -1501,7 +1506,8 @@ function exerciseFlightPhases(Cache $cache): void
         && $arrived['route_progress'] === 100
         && $estimate(540, ['altitude' => 15000, 'groundspeed' => 290])['route_progress'] === null,
         'Estimate route progress from position and show completion only after a confirmed arrival.');
-    expect($justAirborne['takeoff_at'] === $now + 90 && $cruise['takeoff_at'] === null,
+    expect($justAirborne['takeoff_at'] === $now + 90 && $cruise['takeoff_at'] === null && $taxi['off_blocks_at'] === $now + 60
+        && !isset($estimate(540, ['altitude' => 15000, 'groundspeed' => 290])['off_blocks_at']),
         'Use the observed departure near the origin without inventing an actual departure time for an en route aircraft.');
     $sources = ['vatsim' => true, 'vamsys' => true];
     expect(ActiveFlights::timing(['vatsim' => ['sample' => $parked, 'eobt' => '2315Z']], $sources)
@@ -2403,6 +2409,40 @@ function exerciseForecast(Cache $cache): void
         && !str_contains($info, '>ETA</span>'), 'Identify network runway times and expand the labels.');
     expect(str_contains($info, 'IVAO') && str_contains($info, 'Estimate source') && str_contains($info, 'EIBT')
         && !str_contains($info, 'Aircraft profile'), 'Identify the forecast feed in FLT INFO.');
+    $taxi = ['vamsys' => ['std' => '1035Z', 'sta' => '1235Z', 'phase' => 'Taxiing to runway'],
+        'vatsim' => ['eobt' => '1055Z', 'sample' => ['off_blocks' => true, 'off_blocks_at' => strtotime('10:34 UTC')]]];
+    $moving = ActiveFlights::timing($taxi, $sources);
+    expect($moving['label'] === 'AOBT' && $moving['value'] === '1034Z'
+        && flightInfoSchedule($taxi['vamsys'], $moving)['label'] === 'On time'
+        && flightWatchDelay($taxi['vamsys'], $moving) === null && FlightForecast::takeoff($taxi) === '1049Z'
+        && $moving['forecast']['value'] === '1234Z' && $moving['forecast']['eldt'] === '1226Z',
+        'Observed off-block time replaces the later filed EOBT during taxi.');
+    $taxi['vatsim']['ctot'] = '1107Z';
+    $slot = ActiveFlights::timing($taxi, $sources);
+    expect($slot['label'] === 'CTOT' && FlightForecast::takeoff($taxi) === '1107Z'
+        && flightWatchDelay($taxi['vamsys'], $slot) === 17
+        && flightInfoSchedule($taxi['vamsys'], $slot)['label'] === '17 min late'
+        && $slot['forecast']['value'] === '1252Z' && $slot['forecast']['eldt'] === '1244Z',
+        'Compare a taxi CTOT with 1050Z planned takeoff, even when filed EOBT plus taxi would be later.');
+    $details = renderFlightInfo('EXV810', $taxi, $sources, null, null, time(), false);
+    expect(str_contains($details, '17 min late') && str_contains($details, '>AOBT</span>')
+        && str_contains($details, 'STA adj. by CTOT/plan'), 'Explain observed gate time and runway delay in FLT INFO.');
+    $widget = PublicFlights::response(['updated' => time(), 'sources' => $sources, 'flights' => ['EXV810' => $taxi]],
+        ['EXV' => 'EXV'], false)['flights'][0];
+    expect($widget['departure_time'] === ['kind' => 'ATD', 'utc' => '1034Z', 'observed' => true]
+        && $widget['arrival_time']['delay_minutes'] === 17, 'Publish the observed gate departure and slot-adjusted arrival.');
+    $taxi['vatsim']['ctot'] = '1045Z';
+    expect(FlightForecast::takeoff($taxi) === '1045Z' && FlightForecast::arrival($taxi)['value'] === '1230Z',
+        'Once moving, use CTOT even if less than 15 minutes remain.');
+    unset($taxi['vatsim']['ctot']);
+    expect(FlightForecast::arrival($taxi)['value'] === '1234Z', 'A withdrawn CTOT restores the original AOBT.');
+    $taxi['vatsim']['sample'] += ['airborne' => true, 'takeoff_at' => strtotime('11:00 UTC')];
+    $taxi['vamsys']['atd'] = '1036Z';
+    expect(FlightForecast::arrival($taxi)['value'] === '1245Z', 'Observed takeoff supersedes the taxi estimate.');
+    $unobserved = ['vamsys' => ['std' => '1035Z', 'sta' => '1235Z', 'airborne' => true, 'phase' => 'Climbing'],
+        'ivao' => ['eobt' => '1055Z', 'sample' => ['airborne' => true, 'off_blocks' => true]]];
+    expect(FlightForecast::arrival($unobserved)['value'] === '1235Z',
+        'Never reapply a filed EOBT delay to a flight first seen airborne.');
     $ground = ActiveFlights::timing($row, $sources);
     expect($ground['label'] === 'TSAT' && $ground['forecast']['value'] === '0212Z'
         && flightWatchDelay($row['vamsys'], $ground) === 22, 'A later TSAT limits TOBT across midnight.');

@@ -48,7 +48,7 @@
             const line = document.createElement('div');
             line.textContent = time.kind + ' ' + time.utc;
             if (time.observed) {
-                line.title = time.kind === 'ATD' ? 'First observed airborne after departure' : 'First observed on the ground at the destination';
+                line.title = time.kind === 'ATD' ? 'Departure estimated from the first observed movement or take-off' : 'First observed on the ground at the destination';
             }
             if (Number.isInteger(time.delay_minutes) && time.delay_minutes > 0) {
                 const delay = document.createElement('small');

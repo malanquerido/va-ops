@@ -89,7 +89,7 @@ final readonly class Flight
         }
         $timing = [
             'label' => match ($basis) {
-                'TSAT', 'ATD' => $basis,
+                'TSAT', 'ATD', 'AOBT', 'CTOT' => $basis,
                 null => 'STD',
                 default => 'OBT',
             },
@@ -98,11 +98,13 @@ final readonly class Flight
                 'TOBT' => 'Target off-block time (TOBT) from vIFF.',
                 'TSAT' => 'Target start-up approval time (TSAT) from vIFF.',
                 'ATD' => 'Actual departure time (ATD) from vAMSYS.',
+                'AOBT' => 'Actual off-block time (AOBT), approximated from first observed movement.',
+                'CTOT' => 'Calculated take-off time (CTOT) from vIFF.',
                 'EOBT' => 'Estimated off-block time (EOBT) from the flight plan.',
                 default => 'Scheduled departure time (STD).',
             },
         ];
-        if ($forecast !== null && isset($vamsys['sta'])) {
+        if ($forecast !== null && (isset($vamsys['sta']) || in_array($basis, ['CTOT', 'AOBT'], true))) {
             $timing['forecast'] = $forecast;
         }
         return $timing;

@@ -12,8 +12,8 @@ function flightInfoSchedule(array $vamsys, ?array $timing): ?array
     }
     $arrival = in_array($timing['label'] ?? '', ['ETA', 'ATA'], true);
     $scheduled = $vamsys[$arrival ? 'sta' : 'std'] ?? null;
-    $observed = $arrival ? $timing['value'] : ($vamsys['atd'] ?? $timing['value'] ?? null);
-    $difference = FlightPhase::scheduleDifference($scheduled, $observed);
+    $difference = $arrival ? FlightPhase::scheduleDifference($scheduled, $timing['value'])
+        : FlightForecast::departureDelay($scheduled, $timing ?? ['value' => $vamsys['atd'] ?? null]);
     if ($difference === null) {
         return null;
     }
@@ -24,7 +24,11 @@ function flightInfoSchedule(array $vamsys, ?array $timing): ?array
         default => 'On time',
     };
     return ['label' => $label, 'tone' => $difference > 15 ? 'pending' : 'success',
-        'basis' => $arrival ? 'Compared with scheduled arrival (STA)' : 'Compared with scheduled departure (STD)'];
+        'basis' => match ($timing['label'] ?? '') {
+            'ETA', 'ATA' => 'Compared with scheduled arrival (STA)',
+            'CTOT' => 'Compared with planned take-off (STD plus taxi-out)',
+            default => 'Compared with scheduled departure (STD)',
+        }];
 }
 
 function flightDestination(array $leg, string $arrival, bool $info = false): string
@@ -156,8 +160,10 @@ function renderFlightInfo(
         'Alternate' => $live['alternate'] ?? null,
         'OPS station' => $station,
     ]);
+    $offBlocks = FlightForecast::offBlocksAt($fresh);
     $times = ['STD' => $vamsys['std'] ?? null, 'EOBT' => $live['eobt'] ?? $vamsys['eobt'] ?? null, 'TOBT' => $vatsim['tobt'] ?? null,
         'TSAT' => $vatsim['tsat'] ?? null, 'CTOT' => $vatsim['ctot'] ?? null, 'ATD' => $vamsys['atd'] ?? null,
+        'AOBT' => $offBlocks === null ? null : gmdate('Hi', $offBlocks) . 'Z',
         'ATOT (observed)' => isset($live['sample']['takeoff_at']) ? gmdate('Hi', $live['sample']['takeoff_at']) . 'Z' : null,
         'STA' => $vamsys['sta'] ?? null];
     if (empty($vamsys['airborne']) && empty($vamsys['landed']) && empty($live['sample']['airborne'])
@@ -299,6 +305,7 @@ function renderFlightInfoFields(string $heading, array $fields): void
             'TSAT' => 'Target start-up approval time',
             'CTOT' => 'Calculated take-off time',
             'ETOT' => 'Estimated take-off time',
+            'AOBT' => 'Actual off-block time, approximated from first observed movement',
             'ATOT (observed)' => 'Actual take-off time, approximated from network observations',
             'ATD' => 'Actual time of departure reported by vAMSYS',
             'STA' => 'Scheduled time of arrival',

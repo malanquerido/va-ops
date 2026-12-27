@@ -36,6 +36,7 @@
 
 ### Fixed
 
+- During taxi, use the vIFF take-off slot or observed off-block time for delays and arrival estimates instead of the filed EOBT.
 - A damaged backup manifest no longer prevents listing or restoring other backups.
 - Block web access to `tests/` if the project directory is accidentally served.
 - Reserve sign-in capacity for new clients when other addresses retry repeatedly.

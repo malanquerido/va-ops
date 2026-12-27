@@ -32,8 +32,8 @@ final class PublicFlights
             $vamsys = $model->booking;
             $network = $model->atc;
             $timing = $model->timing();
-            $takeoffAt = $network['sample']['takeoff_at'] ?? null;
-            $atd = $vamsys['atd'] ?? (is_int($takeoffAt) ? gmdate('Hi\Z', $takeoffAt) : null);
+            $departureAt = FlightForecast::offBlocksAt($flight) ?? $network['sample']['takeoff_at'] ?? null;
+            $atd = $vamsys['atd'] ?? (is_int($departureAt) ? gmdate('Hi\Z', $departureAt) : null);
             $arrived = in_array($timing['label'] ?? null, ['ATA', 'ALDT'], true);
             $hasArrival = $arrived || in_array($timing['label'] ?? null, ['ETA', 'ELDT'], true);
             $departed = $atd !== null || $hasArrival;
