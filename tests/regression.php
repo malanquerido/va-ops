@@ -3580,10 +3580,11 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
 function exercisePegasusReminder(string $directory, Cache $cache, \Closure $report): void
 {
     $settings = new Settings($directory);
-    expect(!$settings->telexEnabled('pegasus_reminder'), 'Pegasus reminders require an explicit opt-in.');
+    expect($settings->telexEnabled('pegasus_reminder'), 'Enable Pegasus reminders by default for vAMSYS.');
+    $settings->setTelexEnabled('pegasus_reminder', false);
+    expect(!(new Settings($directory))->telexEnabled('pegasus_reminder'), 'Respect saved opt-outs after reopening settings.');
     $settings->setTelexEnabled('pegasus_reminder', true);
     expect($settings->telexEnabled('pegasus_reminder'), 'Persist the Pegasus toggle.');
-    $settings->setTelexEnabled('pegasus_reminder', false);
     $policy = ['active' => true, 'enabled' => false, 'aircraft' => []];
     ob_start();
     renderAutomaticTelexOptions('./settings', 'fixture', $settings, new Vamsys(new FakeHttp([]), $cache, '', '', ''), $policy);

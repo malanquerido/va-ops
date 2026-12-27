@@ -160,7 +160,7 @@ Automatic TELEX targets a reachable callsign on its Hoppie subnetwork. When the 
 
 ### Pegasus tracking reminder
 
-Enable **Send Pegasus tracking reminder** in **Automatic TELEX** to remind pilots who are still parked without Pegasus tracking. This option is off by default and respects the fleet filter. OPS requires fresh vAMSYS data, a unique booking within two hours of scheduled departure, a matching VATSIM or IVAO flight plan and an online Hoppie callsign on that network.
+**Send Pegasus tracking reminder** is on by default when the vAMSYS Operations API is configured. It respects the fleet filter. Disable it in **Automatic TELEX** to opt out. OPS requires fresh vAMSYS data, a unique booking within two hours of scheduled departure, a matching VATSIM or IVAO flight plan and an online Hoppie callsign on that network.
 
 OPS waits two minutes to let the pilot start tracking. Starting Pegasus cancels the reminder. OPS attempts one SYSINFO per ATC connection and waits at least another minute before automatic DEPINFO. Movement ends eligibility, even if the aircraft stops again. Reminders are never queued. Clearing the cache removes the reminder history.
 

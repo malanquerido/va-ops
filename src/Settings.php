@@ -75,7 +75,7 @@ final class Settings
             return false;
         }
         $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
-        return (bool) ($result['enabled'] ?? !in_array($name, ['stand_updates', 'pegasus_reminder'], true));
+        return (bool) ($result['enabled'] ?? ($name !== 'stand_updates'));
     }
 
     public function setTelexEnabled(string $name, bool $enabled): void

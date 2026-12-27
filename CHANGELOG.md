@@ -4,7 +4,7 @@
 
 ### New
 
-- Enable an optional Pegasus tracking reminder before pushback. OPS checks the scheduled booking and waits two minutes before sending SYSINFO.
+- Pegasus tracking reminders before pushback are enabled by default with vAMSYS. OPS checks the scheduled booking and waits two minutes before sending SYSINFO.
 - Flights shows one card with a yellow question mark while a unique match awaits another position update. Message histories stay separate until confirmation.
 - Filter the Flights dashboard by scheduled flights, airborne flights or tight connections. Flight Watch highlights tight connections and projected delays of at least 15 minutes. Flights and FLT INFO show flights running at least five minutes early or late. The public widget shows delays over 15 minutes.
 - Track `DLY` reports in a shared ACARS queue. Dispatchers can take ownership, hand reports over and mark them resolved. Automatic acknowledgements are enabled by default and respect existing opt-outs.

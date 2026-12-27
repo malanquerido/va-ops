@@ -161,13 +161,15 @@ runCli(static function (): int {
                 $report($error->getMessage(), $error, 'IVAO feed');
             }
         }
+        $pegasus = $vamsys !== null && $dispatchers !== [] && $settings->telexEnabled('pegasus_reminder')
+            && $settings->aircraftPolicy()['active'];
         $boardFlights = [];
         $boardSnapshot = null;
         $matches = [];
         if (($ops !== null || $dispatchers !== []) && $vamsys !== null) {
             $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds(), $delivery);
             $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report,
-                $taxiOut, $taxiIn, $sayFlights, SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
+                $taxiOut, $taxiIn, $sayFlights, SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null || $pegasus,
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
@@ -193,7 +195,7 @@ runCli(static function (): int {
             $arrivals->useBoardFlights($tracks);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
-            if ($ops !== null || $networkMatches !== []) {
+            if ($ops !== null || $pegasus || $networkMatches !== []) {
                 $opsWorker->refreshOnline($availableStations,
                     RecipientResolver::knownCallsigns($boardFlights, $networkMatches, $network));
             }
@@ -211,7 +213,7 @@ runCli(static function (): int {
             if (is_array($flightMap)) {
                 $arrivals->run($availableStations, $departureFlightMap, $networkMatches, $previousLegs, $boardFlights);
             }
-            $reminder = $boardSnapshot !== null && $settings->telexEnabled('pegasus_reminder')
+            $reminder = $pegasus && $boardSnapshot !== null
                 ? new PegasusReminder($cache, $client, $log, $report, $boardSnapshot, $mapChecked) : null;
             $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights,
                 matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs,
