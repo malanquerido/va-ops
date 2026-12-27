@@ -248,19 +248,7 @@ final class FlightMatching
         } elseif (isset($old['former'])) {
             $m['former'] = $old['former'];
         }
-        $m['destination'] = $old['destination'] ?? $b['arrival'];
-        $dest = $t['arrival'];
-        if ($dest && $dest !== 'ZZZZ' && $dest !== $m['destination']) {
-            if (($old['candidate'] ?? null) === $dest && $t['stamp'] > $old['candidate_stamp'] && empty($old['interrupted'])) {
-                $m['destination'] = $dest;
-            } else {
-                $m['candidate'] = $dest;
-                $m['candidate_stamp'] = $t['stamp'];
-            }
-        }
-        $m['pending'] = isset($m['candidate']) || ((empty($dest) || $dest === 'ZZZZ')
-            && $m['destination'] !== $b['arrival']);
-        return $m;
+        return $m + FlightDestination::observe($old, $t, $b['arrival']);
     }
 
     public static function scheduledLinks(array $rows, array $tracks, array $live, array $previousLegs, int $now, array $sources = []): array
@@ -426,7 +414,8 @@ final class FlightMatching
                 $leg = $b;
                 $via = null;
                 if ($resume) {
-                    if (!MatchRules::airborne($b) && isset($t['arrival']) && $t['arrival'] !== $b['arrival']) {
+                    if (!MatchRules::airborne($b) && empty($b['landed']) && !isset($b['sample']['landing_at'])
+                        && isset($t['arrival']) && $t['arrival'] !== $b['arrival']) {
                         continue;
                     }
                     $mode = 'resume';
@@ -458,7 +447,9 @@ final class FlightMatching
                 $options[$id][$key] = ['key' => $key, 'booked' => $b['callsign'], 'session' => $t['session'],
                     'fixes' => $fixes, 'via' => $via, 'ready' => $ready, 'confirmed' => $ready,
                     'last_seen' => $now, 'departure' => $b['departure'], 'standalone' => $b['standalone'] ?? null,
-                    'drift' => $resume ? MatchState::drift($old, $leg, $t, $now) : []];
+                    'drift' => $resume ? MatchState::drift($old, $leg, $t, $now) : []]
+                    + (MatchRules::airborne($b) ? FlightDestination::observe($same ? $old : [], $t, null)
+                        : ['destination' => $resume ? ($old['destination'] ?? null) : null]);
                 $claims[$key][] = $id;
             }
         }

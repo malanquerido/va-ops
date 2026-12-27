@@ -103,7 +103,7 @@ final class FlightFeeds
         $events = $sameLeg && $session !== '' ? array_intersect_key($prior, array_flip([
             'assigned_ctot', 'off_source', 'off_blocks_at', 'takeoff_at', 'takeoff_source', 'landing_at', 'landing_source',
         ])) : [];
-        if (!$sameLeg || ($prior['arrival'] ?? null) !== $arrival
+        if (!$sameLeg || ($prior['original_arrival'] ?? $prior['arrival'] ?? null) !== $arrival
             || !empty($prior['landed']) || ($session === '' && $flightId === null
                 && ($prior['atd'] ?? null) !== $atd)) {
             $prior = [];

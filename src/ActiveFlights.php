@@ -228,7 +228,7 @@ final class ActiveFlights
         $bookings = $feeds->bookings;
         $checked = $this->restoreUnavailable($feeds, $previousSnapshot, $now);
         $previews = [];
-        $rows = self::project($feeds, $matches, $si, $previews);
+        $rows = self::project($feeds, $matches, $si, $previews, $airports, $now);
         $this->applyObservations($rows, $feeds->prior, $now);
         unset($feeds);
 
@@ -438,7 +438,8 @@ final class ActiveFlights
         return [$arrivedLinks, $arrivedSessions];
     }
 
-    private static function project(FlightFeeds $input, array $matches, array $si, array &$previews): array
+    private static function project(FlightFeeds $input, array &$matches, array $si, array &$previews,
+        ?Airports $airports, int $now): array
     {
         $result = $feeds = [];
         $bookings = $input->bookings;
@@ -455,24 +456,17 @@ final class ActiveFlights
         foreach ($bookings as $id => $b) {
             $call = $b['callsign'];
             $row = [];
-            unset($b['position'], $b['parked'], $b['scheduled_checks']);
+            $atc = [];
             foreach (['vatsim', 'ivao'] as $source) {
                 $m = $matches[$source][$id] ?? null;
                 if (!$m) {
                     continue;
                 }
+                $atc = $m;
                 if (!$m['ready'] && empty($m['provisional'])) {
                     $b['no_live_telex'] = true;
                     if (!empty($m['confirmed'])) {
                         $b['network'] = strtoupper($source);
-                        if (($m['destination'] ?? $b['arrival']) !== $b['arrival']) {
-                            $b['original_arrival'] = $b['arrival'];
-                            $b['arrival'] = $m['destination'];
-                            $b['diversion_pending'] = true;
-                            foreach (['sta', 'sta_at', 'eta', 'eta_at', 'eldt_at', 'distance', 'route_progress'] as $field) {
-                                $b[$field] = null;
-                            }
-                        }
                     }
                     continue;
                 }
@@ -491,22 +485,6 @@ final class ActiveFlights
                 if (!empty($m['next_leg']) && $source === 'vatsim') {
                     $row[$source]['viff_session'] = FlightMatching::legSession($row[$source]['viff_session'], (string) $id);
                 }
-                $dest = $m['candidate'] ?? $m['destination'];
-                $b['diversion_pending'] = $m['pending'];
-                if ($dest !== $b['arrival']) {
-                    $b['original_arrival'] = $b['arrival'];
-                    $b['arrival'] = $dest;
-                    $sample = $row[$source]['sample'];
-                    $b['distance'] = $sample['distance'] ?? null;
-                    $b['route_progress'] = $sample['route_progress'] ?? null;
-                    foreach (['sta', 'sta_at', 'eta', 'eta_at', 'eldt_at'] as $field) {
-                        $b[$field] = null;
-                    }
-                }
-                $row[$source]['arrival'] = $dest;
-                if ($m['pending']) {
-                    unset($row[$source]['ukcp']);
-                }
                 if (isset($m['former'])) {
                     $b['former_callsign'] = $m['former'];
                 }
@@ -519,6 +497,11 @@ final class ActiveFlights
                 }
                 unset($feeds['sayintentions'][$key]);
             }
+            FlightDestination::apply($b, $row, $atc, $si[$id] ?? [], $airports, $now);
+            if (!empty($atc['ready'])) {
+                $matches[strtolower($b['network'])][$id]['pending'] = $b['diversion_pending'];
+            }
+            unset($b['position'], $b['parked'], $b['scheduled_checks']);
             $key = isset($result[$call]) ? $call . ':booking-' . $id : $call;
             if (!isset($row['ivao']) && !isset($row['vatsim'])
                 && (isset($feeds['vatsim'][$call]) || isset($feeds['ivao'][$call . ':ivao']))) {

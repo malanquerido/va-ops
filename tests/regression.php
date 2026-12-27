@@ -591,6 +591,20 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         && $pending['vatsim'][21]['pending'] && $back['vatsim'][21]['pending']
         && $restored['vatsim'][21]['destination'] === 'EDDF' && !$restored['vatsim'][21]['pending'],
         'Confirm a diversion and a return only on distinct updates. Preserve the last confirmed destination through ZZZZ.');
+    $siReport = ['arrival' => 'EDDM', 'stamp' => $now];
+    $siOnce = FlightDestination::observe([], $siReport, null);
+    $siAgain = FlightDestination::observe($siOnce, $siReport, null);
+    $siReport['stamp'] += 60;
+    $siConfirmed = FlightDestination::observe($siAgain, $siReport, null) + ['ready' => true];
+    $atc = ['ready' => true, 'confirmed' => true, 'destination' => 'EDDF', 'pending' => false];
+    $outage = ['confirmed' => true, 'destination' => 'EDDK', 'ready' => false];
+    expect(!isset($siAgain['destination']) && $siConfirmed['destination'] === 'EDDM'
+        && FlightDestination::select($air, [], null, $siConfirmed) === ['EDDM', false]
+        && FlightDestination::select($air, $atc, 'EDDF', $siConfirmed) === ['EDDF', false]
+        && FlightDestination::select($air, $atc, 'ZZZZ', $siConfirmed) === ['EDDM', false]
+        && FlightDestination::select($air, $outage, null, $siConfirmed) === ['EDDK', false]
+        && FlightDestination::select($air, $outage + ['absent' => $now], null, $siConfirmed) === ['EDDM', false],
+        'ATC outranks SI, except for ZZZZ or verified absence. Outages preserve the confirmed destination.');
     $switch = static fn ($prior, $delta, $ok) => FlightMatching::correlate([21 => $air],
         ['vatsim' => [], 'ivao' => ['EXV21:ivao' => ['stamp' => $now + $delta] + $t]],
         $prior, $now + $delta, [], ['vatsim' => $ok, 'ivao' => true]);
@@ -1122,8 +1136,14 @@ function exercisePlanlessTracker(Cache $cache): void
         && count($publish(120, $leg, ['flight_plan_destination' => 'EDDF'] + $moving)) === 1
         && count($publish(180, $leg, $moving)) === 1,
         'Keep the same live pair through missing coordinates and a destination appearing and disappearing.');
-    expect(count($publish(240, $leg, ['final_destination' => 'EDDM'] + $moving)) === 1,
-        'An airborne destination change does not split a confirmed SI flight.');
+    $divert = ['final_destination' => 'EDDM'] + $moving;
+    $before = $publish(240, $leg, $divert);
+    $after = $publish(290, $leg, $divert);
+    expect(count($before) === 1 && $before['EXV583']['vamsys']['arrival'] === 'EDDF'
+        && $after['EXV583']['vamsys']['original_arrival'] === 'EDDF'
+        && Flight::operationalMap([$leg], $after)[0]['arrivalAirport']['icao'] === 'EDDM'
+        && (new Flight($after['EXV583']))->arrival === 'EDDM',
+        'Project a confirmed SI diversion consistently into FLT INFO and automatic messages.');
 
     $leg['progress'] = ['currentPhase' => 'Preflight', 'groundSpeed' => 0, 'latitude' => 60.317, 'longitude' => 24.961];
     $wind = ['flight_id' => 501, 'airspeed' => 18, 'lat' => 60.3172] + $tracker;

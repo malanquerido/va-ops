@@ -186,7 +186,7 @@ final class FlightForecast
                 return ['value' => gmdate('Hi', $at) . 'Z', 'at' => $at, 'eldt' => gmdate('Hi', $landing) . 'Z',
                     'source' => isset($leg['eldt_at']) ? 'vAMSYS' : $source,
                     'gate_calc' => "ELDT + $taxi min taxi-in",
-                    'landing_calc' => (isset($leg['eldt_at']) ? 'Remaining route' : 'Direct distance') . ' / GS + approach profile'];
+                    'landing_calc' => (isset($leg['eldt_at']) && empty($leg['original_arrival']) ? 'Remaining route' : 'Direct distance') . ' / GS + approach profile'];
             }
         }
         if (isset($leg['eta']) && (($airborne && !$initial) || $sta === null)) {
