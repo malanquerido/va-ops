@@ -70,6 +70,11 @@ function canOpenFlightTelex(Config $config, array $flight, array $sources, ?stri
 function flightNetworks(array $flight, array $sources, ?string $presence, bool $showHoppie = true,
     bool $combineAtcNetworks = true): array
 {
+    foreach ($flight as $data) {
+        foreach ($data['preview_sources'] ?? [] as $source => $child) {
+            $flight[$source] ??= ['provisional' => true, 'position_pending' => true];
+        }
+    }
     $atcSources = array_intersect_key(['vatsim' => 'VATSIM', 'ivao' => 'IVAO'], $sources);
     $bookedNetwork = strtolower($flight['vamsys']['network'] ?? '');
     $atcNetwork = match (true) {
@@ -140,6 +145,9 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
             $reason = $key === 'sayintentions' && !isset($flight[$key]['arrival'])
                 ? 'SI has not reported a destination. Showing the booked destination.'
                 : 'Waiting for flight confirmation.';
+            if (!empty($flight[$key]['position_pending'])) {
+                $reason = 'Waiting for another position update.';
+            }
             $networks[$key]['provisional'] = true;
             $networks[$key]['tooltip'] = ($networks[$key]['tooltip'] ?? $label . ': Online')
                 . ' – Provisional match. ' . $reason;

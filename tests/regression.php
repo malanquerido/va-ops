@@ -494,6 +494,11 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
             $fix = $track + ['stamp' => $now + $offset, 'position' => [53.000089, 10]] + $taxi + $t;
             return FlightMatching::correlate([21 => $booking], [$source => [$key => $fix]], $old, $now + $offset);
         };
+        foreach (['Pushing Back' => 100, 'Taxiing to runway' => 250] as $phase => $limit) {
+            $fix = static fn (int $m): array => ['position' => [53 + $m / 111195, 10]];
+            expect(isset($observe(0, [], ['phase' => $phase], $fix($limit))[$source][21])
+                && !$observe(0, [], ['phase' => $phase], $fix($limit + 1)), "$source: $phase radius.");
+        }
         $pending = $observe(0, [], ['phase' => 'Pushing Back']);
         $stop = ['parked' => true, 'groundspeed' => 0, 'sample' => ['off_blocks' => true]];
         expect(!$pending[$source][21]['ready'] && !$observe(59, $pending)[$source][21]['ready']
@@ -505,7 +510,7 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         $held = $observe(0, [], $returned, $stop);
         expect(!$held[$source][21]['ready'] && $observe(60, $held, $returned, $stop)[$source][21]['ready'],
             "$source: returning to the stand cannot bypass the second fix.");
-        foreach ([['position' => [53.000091, 10]], ['arrival' => 'ZZZZ'], ['arrival' => 'EDDM'], ['departure' => 'EDDM'],
+        foreach ([['position' => [53.00226, 10]], ['arrival' => 'ZZZZ'], ['arrival' => 'EDDM'], ['departure' => 'EDDM'],
             ['aircraft' => 'A20N'], ['on_ground' => false], ['sample' => ['airborne' => true]], ['sample' => ['landing_at' => $now]]] as $bad) {
             $broken = $observe(60, $pending, [], $bad);
             expect(!$broken && !$observe(120, $broken)[$source][21]['ready'], "$source: a conflict resets the taxi check.");
@@ -603,7 +608,7 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         $nearby = $tracker([], 0, ['position' => [53.16, 10]] + $inFlight);
         expect(!$nearby[21]['ready'] && $tracker($nearby, 60, ['position' => [53.16, 10]] + $inFlight)[21]['ready']
             && !$tracker($nearby, 60, ['position' => [53.17, 10]] + $inFlight), 'Require both airborne fixes within 10 NM.');
-        foreach (['Pushing Back' => 100, 'Pushback' => 100, 'Taxiing to runway' => 300] as $phase => $limit) {
+        foreach (['Pushing Back' => 100, 'Pushback' => 100, 'Taxiing to runway' => 250] as $phase => $limit) {
             $taxi = static fn (int $offset, array $old, int $metres) => FlightMatching::trackers(
                 [21 => ['phase' => $phase, 'parked' => false, 'airborne' => false] + $b],
                 ['sayintentions' => ['EXV21' => ['arrival' => $arrival, 'parked' => false, 'position' => [53 + $metres / 111195, 10],
@@ -1063,7 +1068,8 @@ function exercisePlanlessTracker(Cache $cache): void
 
     $leg['progress'] = ['currentPhase' => 'Preflight', 'groundSpeed' => 0, 'latitude' => 60.317, 'longitude' => 24.961];
     $wind = ['flight_id' => 501, 'airspeed' => 18, 'lat' => 60.3172] + $tracker;
-    expect(count($publish(300, $leg, $wind)) === 2 && count($publish(359, $leg, $wind)) === 2
+    expect(count($windRows = $publish(300, $leg, $wind)) === 2
+        && count(ActiveFlights::forFlightList(['flights' => $windRows])['flights']) === 1 && count($publish(359, $leg, $wind)) === 2
         && count($publish(360, $leg, ['airspeed' => 24, 'lat' => 60.31721] + $wind)) === 1,
         'Confirm a stationary SI session in wind after a minute of stable fixes inside the SI stand radius.');
     $push = ['flight_id' => 502, 'airspeed' => 8] + $tracker;
@@ -1310,6 +1316,11 @@ function exerciseScheduledMatching(Cache $cache): void
             expect(!$first[$source][$live['bookingId']]['ready'] && count($separate) === 2
                 && !empty($separate[$callsign]['vamsys']['no_live_telex']),
                 "$source: the first taxi fix must not enable TELEX or merge the cards.");
+            $list = ActiveFlights::forFlightList($board->snapshot(now: $now + 180, includeBookings: true));
+            $badges = flightNetworks($list['flights'][$callsign], $list['sources'], null);
+            expect(count($list['flights']) === 1 && !empty($badges[$source]['provisional'])
+                && str_contains($badges[$source]['tooltip'], 'position update')
+                && !isset($list['flights'][$callsign][$source]), "$source: preview only, without attaching telemetry.");
             $live['progress']['groundSpeed'] = 0;
             $second = $publish([$live], $now + 240, $itinerary, true, $position, 70);
             $joined = $board->snapshot(now: $now + 240)['flights'];
