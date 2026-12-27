@@ -20,6 +20,18 @@ ACARS & OPS is a dispatch application for virtual airlines using vAMSYS. The OPS
 3. Run `php cli.php check` to validate configuration and initialize SQLite. Schedule `cron.php` using the [worker setup](#schedule-the-worker).
 4. Keep the supplied `.maintenance` marker in the project root and set `MAINTENANCE=0` when ready. The next scheduled run checks the deployment and clears the marker on success. Then verify OPS sign-in.
 
+### Protect private files
+
+Set the HTTPS document root to `httpdocs/`. Keep both Apache `.htaccess` files when deploying. Apache 2.4 needs `mod_rewrite` and `AllowOverride FileInfo` for the rules to apply. The project-level rules also block private paths if the parent directory is served by mistake.
+
+For nginx, keep the same document root and place this rule before PHP and other regex locations in the server block. Apply it at any proxy that serves static files directly.
+
+```nginx
+location ~* ^/(?:\.env(?:\.|/|$)|(?:db|sessions|src|migrations|\.git)(?:/|$)) {
+    return 404;
+}
+```
+
 ### Schedule the worker
 
 Create one scheduled task that runs `cron.php` every minute with PHP 8.2 or newer and no arguments. Use the script in the project root, outside `httpdocs/`. With one Hoppie route configured, polling starts after a random delay of 0–15 seconds. With both routes configured, VATSIM starts after 0–10 seconds and IVAO is scheduled 3–5 seconds after the last VATSIM station poll starts. If processing VATSIM already took that long, IVAO starts without an additional wait. [Hoppie polling guidance](https://www.hoppie.nl/acars/system/tech.html)

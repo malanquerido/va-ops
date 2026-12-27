@@ -1,0 +1,4 @@
+# Defense in depth if the project directory is accidentally served.
+# Never deny the entire parent directory: httpdocs/ must remain accessible.
+RewriteEngine On
+RewriteRule ^(?:\.env(?:\.|$|/)|(?:db|sessions|src|migrations|\.git)(?:/|$)) - [F,NC]
