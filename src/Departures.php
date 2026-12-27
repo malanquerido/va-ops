@@ -33,8 +33,10 @@ final class Departures
         array $matchedBookings = [],
         array $trackerAliases = [],
         array $previousLegs = [],
+        ?PegasusReminder $reminder = null,
     ): array {
-        if ($availableStations === [] || !$this->settings->departureInfoEnabled()) {
+        $depInfo = $this->settings->departureInfoEnabled();
+        if ($availableStations === [] || (!$depInfo && $reminder === null)) {
             return [];
         }
         $policy = $this->settings->aircraftPolicy();
@@ -67,7 +69,7 @@ final class Departures
                 $speed = $pilot['groundspeed'] ?? null;
                 if ($session !== '' && is_numeric($speed) && $speed >= 0 && is_bool($pilot['on_ground'] ?? null)) {
                     $candidates[$callsign] = [
-                        'session' => 'ivao:' . $session . ':' . $callsign,
+                        'session' => 'ivao:' . $session . ':' . $callsign, 'logon' => $session,
                         'airport' => $pilot['departure'], 'arrival' => $pilot['arrival'], 'source' => 'IVAO',
                         'aircraft' => $pilot['aircraft'], 'eobt' => $pilot['eobt'],
                         'moving' => $speed > 0 || !$pilot['on_ground'],
@@ -82,7 +84,7 @@ final class Departures
                 $candidates[$callsign] = [
                     'session' => 'vatsim:' . $callsign . ':' . (int) ($pilot['cid'] ?? 0) . ':' . $logon,
                     'airport' => icaoCode($pilot['departure']), 'arrival' => icaoCode($pilot['arrival']),
-                    'source' => 'VAT', 'aircraft' => $pilot['aircraft'] ?? '',
+                    'source' => 'VAT', 'logon' => $pilot['logon_time'], 'aircraft' => $pilot['aircraft'] ?? '',
                     'eobt' => $pilot['eobt'] ?? null, 'moving' => $speed > 0,
                     'position' => [$pilot['latitude'] ?? null, $pilot['longitude'] ?? null, $pilot['altitude'] ?? null],
                     'vatsim_pilot' => $pilot,
@@ -171,6 +173,13 @@ final class Departures
             $phase = strtolower(FlightPhase::vamsys($booking) ?? '');
             $moving = $candidate['moving'] || str_starts_with($phase, 'push') || str_starts_with($phase, 'taxi') || !empty($progress['atd']);
             $delivery = $this->delivery->observeDeparture($session, $callsign, $airport, $now, $moving);
+            if ($delivery['status'] === 'waiting' && $reminder !== null && isset($candidate['logon'])
+                && $reminder->holdDeparture($station, $callsign, $candidate, $policy, $now)) {
+                continue;
+            }
+            if (!$depInfo) {
+                continue;
+            }
             $pending = $this->ops?->deferredAutomatic($key);
             if (($pending['status'] ?? null) === 'pending') {
                 if ($delivery['status'] === 'closed') {

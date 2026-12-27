@@ -169,6 +169,12 @@ final class FlightFeeds
                     $sample = FlightPhase::vatsim($pilot, $previousSample, null, $this->now);
                 }
                 $row = $this->networkRow($pilot, $callsign, $sample);
+                // A new flight plan can reset the phase sample within the same connection.
+                $prior = $this->prior[$source][$callsign] ?? [];
+                if (($row['groundspeed'] ?? 0) > 0 || ($pilot['on_ground'] ?? true) === false
+                    || ($row['session'] === ($prior['session'] ?? null) && !empty($prior['session_moved']))) {
+                    $row['session_moved'] = true;
+                }
                 if ($source === 'vatsim') {
                     $row['viff_session'] = Viff::flightSession($pilot);
                     $destination = $row['arrival'];

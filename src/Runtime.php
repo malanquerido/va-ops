@@ -17,7 +17,7 @@ function loadRuntime(string $entry): void
             'OpsDashboard', 'OpsNetworks', 'OpsFlightsView', 'OpsAcarsView', 'OpsComposerView', 'OpsSettingsView',
             'FlightInfo', 'ReleaseUpdates'],
         'cli' => [...$core, 'DatabaseBackups', 'MigrationRunner', 'AircraftSpeeds', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
-            'TelexLimits', 'Requests', 'Airports', 'Arrivals', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
+            'TelexLimits', 'Requests', 'Airports', 'Arrivals', 'PegasusReminder', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
             'FlightFeeds', 'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck', 'ReleaseUpdates', 'BookingBoard', 'Timetable', 'Connections'],
         'public-flights' => [...$core, 'PublicFlights'],
         'public-events' => ['PublicEvents'],

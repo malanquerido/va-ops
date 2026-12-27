@@ -24,7 +24,7 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 15. Switching ATC networks requires 120 seconds of verified absence and two observations of the matching flight within 10 NM. An outage proves nothing.
 16. Start each new booking afresh. After landing wait for renewed inbound contact.
 17. Apply SI checks to standalone ATC flights too.
-18. Leave ambiguous candidates separate.
+18. Leave ambiguous candidates separate. While a unique pair waits for another position update, show one card with a yellow question mark. This display does not link histories or authorize TELEX.
 19. After movement begins, match vAMSYS to the selected VATSIM or IVAO session only while both are on the ground before take-off. Require identical callsign, origin, destination and aircraft type. Confirm after two consecutive unambiguous fixes within 100 m during reported pushback or 250 m during taxi at least 60 seconds apart. A taxi stop or return to the stand follows the same rule. A conflicting or ambiguous fix resets the check.
 20. Show both pilots without guessing CM1 or CM2.
 

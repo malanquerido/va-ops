@@ -356,6 +356,7 @@ function exercise(string $directory): void
     exerciseUkcp($cache);
     exerciseActiveFlights($cache, $delivery, $report, new OpsLog($directory));
     exerciseDepartureInfo($directory, $cache, $report);
+    exercisePegasusReminder($directory, $cache, $report);
     exerciseViffUpdates($directory, $cache, $report);
     exerciseMigrations($directory);
     exerciseRuntimeStorage($directory . '/storage');
@@ -3574,6 +3575,61 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
     expect($access->maintainSession($fallback, $fallback['token_expires'] - 1) === $fallback
         && $access->maintainSession($fallback, $fallback['token_expires']) === null,
         'A session without a refresh token can use its existing access token until expiry.');
+}
+
+function exercisePegasusReminder(string $directory, Cache $cache, \Closure $report): void
+{
+    $settings = new Settings($directory);
+    expect(!$settings->telexEnabled('pegasus_reminder'), 'Pegasus reminders require an explicit opt-in.');
+    $settings->setTelexEnabled('pegasus_reminder', true);
+    expect($settings->telexEnabled('pegasus_reminder'), 'Persist the Pegasus toggle.');
+    $settings->setTelexEnabled('pegasus_reminder', false);
+    $policy = ['active' => true, 'enabled' => false, 'aircraft' => []];
+    ob_start();
+    renderAutomaticTelexOptions('./settings', 'fixture', $settings, new Vamsys(new FakeHttp([]), $cache, '', '', ''), $policy);
+    $html = ob_get_clean();
+    $offset = 0;
+    foreach (['Send callsign mismatch notice', 'Send Pegasus tracking reminder', 'Send DEPINFO (departure info)',
+        'Send SLOTINFO (if vIFF updates)', 'Send ARRINFO (arrival info)', 'Send stand updates after ARRINFO',
+        'Send automated TELEX only to selected vAMSYS aircraft'] as $label) {
+        $offset = strpos($html, $label, $offset);
+        expect($offset !== false, "Automatic settings order: $label.");
+    }
+    $now = time();
+    $log = new OpsLog($directory);
+    foreach (['vatsim' => Hoppie::VATSIM, 'ivao' => Hoppie::IVAO] as $source => $route) {
+        $service = $route === Hoppie::IVAO ? 'Hoppie IVAO ' : 'Hoppie ';
+        $http = new FakeHttp([$service . 'ping' => ['ok {EXV EXV583}'], $service . 'telex' => ['ok']]);
+        $client = new Hoppie($http, 'fixture', ['EXV'], network: $route);
+        $leg = ['callsign' => 'EXV583', 'departure' => 'EFHK', 'arrival' => 'EDDF', 'aircraft' => 'A320'];
+        $booking = ['phase' => 'Scheduled', 'network' => strtoupper($source), 'booking_only' => true, 'session' => '583',
+            'scheduled_off_blocks_at' => $now + 600] + $leg;
+        $candidate = ['session' => $source . ':test-583', 'logon' => 'fixture', 'moving' => false, 'position' => [60, 25]];
+        $run = static function (int $offset, array $board = [], array $track = [], array $options = [], int $age = 0)
+            use ($now, $cache, $client, $log, $report, $source, $leg, $booking, $candidate, $policy): bool {
+            $at = $now + $offset;
+            $track += $leg + ['session' => 'fixture', 'has_flight_plan' => true,
+                'sample' => ['stamp' => $at, 'ground_at_origin' => true]];
+            $board += ['bookings_checked' => $at, 'bookings' => [583 => ['vamsys' => $booking]],
+                'booking_links' => [583 => [$source => 'EXV583']], 'flights' => ['EXV583' => [$source => $track]]];
+            return (new PegasusReminder($cache, $client, $log, $report, $board, $at - $age))
+                ->holdDeparture('EXV', 'EXV583', $candidate, $options + $policy, $at);
+        };
+        expect(!$run(0), 'No reminder without Hoppie presence.');
+        $client->refreshPresence('EXV', ['EXV583' => 'EXV']);
+        expect(!$run(0, ['booking_links' => []]) && !$run(0, ['bookings_checked' => null])
+            && !$run(0, ['bookings_checked' => $now - 120]) && !$run(0, age: 120)
+            && !$run(0, track: ['session_moved' => true]) && !$run(0, track: ['aircraft' => 'A319'])
+            && !$run(0, options: ['enabled' => true]) && !$run(0, options: ['active' => false]),
+            "$source: reject ambiguous, stale, moving, conflicting or opted-out departures.");
+        expect($run(-180) && !$run(-120, ['bookings' => []]), 'Starting Pegasus during the grace period releases DEPINFO.');
+        expect($run(0) && $run(60) && $run(119) && count($http->calls) === 1,
+            'Hold DEPINFO for two minutes without sending early.');
+        expect($run(120) && $run(179, ['bookings' => []]) && !$run(180) && !$run(300)
+            && count($http->calls) === 2 && $http->calls[1]['form']['packet'] ===
+                "SYSINFO FROM EXV\n\nPEGASUS TRACKING\nNOT DETECTED. PLEASE\nSTART TRACKING BEFORE\nPUSHBACK OR TAXI.\n\nEND",
+            "$source: one reminder per connection and at least a minute before DEPINFO even if tracking starts.");
+    }
 }
 
 function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report): void

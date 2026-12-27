@@ -62,10 +62,11 @@ runCli(static function (): int {
         $vamsys = configuredVamsys($config, $http, $cache);
         $ops = $config->opsReady() ? $log : null;
         $viff = $networks['vatsim'] ? new Viff($http, $cache, $config->get('VIFF_API_KEY')) : null;
-        $flightMapSnapshot = null;
-        $vamsysFlights = $vamsys === null ? null : static function () use ($vamsys, &$flightMapSnapshot): array {
+        $flightMapSnapshot = $mapChecked = null;
+        $vamsysFlights = $vamsys === null ? null : static function () use ($vamsys, &$flightMapSnapshot, &$mapChecked): array {
             if ($flightMapSnapshot === null) {
                 try {
+                    $mapChecked = time();
                     $flightMapSnapshot = $vamsys->flights();
                 } catch (ApiFailure $error) {
                     $flightMapSnapshot = $error;
@@ -210,8 +211,11 @@ runCli(static function (): int {
             if (is_array($flightMap)) {
                 $arrivals->run($availableStations, $departureFlightMap, $networkMatches, $previousLegs, $boardFlights);
             }
+            $reminder = $boardSnapshot !== null && $settings->telexEnabled('pegasus_reminder')
+                ? new PegasusReminder($cache, $client, $log, $report, $boardSnapshot, $mapChecked) : null;
             $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights,
-                matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs);
+                matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs,
+                reminder: $reminder);
             if ($network === Hoppie::VATSIM && $viff !== null) {
                 (new ViffUpdates($viff, $vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log))
                     ->run($availableStations, $departureFlightMap, departureNotices: $departureNotices,

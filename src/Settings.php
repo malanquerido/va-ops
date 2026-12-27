@@ -32,8 +32,14 @@ final class Settings
         'arr_remark' => ['text' => 'THX FOR YOUR FLT', 'limit' => 48],
         'dep_remark' => ['text' => 'PLS TRACK FLT', 'limit' => 48],
     ];
-    public const AUTOMATIC_TELEX = ['arrival_info' => 'Arrival Info', 'departure_info' => 'Departure Info',
-        'callsign_notice' => 'callsign mismatch notices', 'viff' => 'vIFF updates', 'stand_updates' => 'stand updates after Arrival Info'];
+    public const AUTOMATIC_TELEX = [
+        'callsign_notice' => 'callsign mismatch notice',
+        'pegasus_reminder' => 'Pegasus tracking reminder',
+        'departure_info' => 'DEPINFO (departure info)',
+        'viff' => 'SLOTINFO (if vIFF updates)',
+        'arrival_info' => 'ARRINFO (arrival info)',
+        'stand_updates' => 'stand updates after ARRINFO',
+    ];
 
     public const DEFAULT_PAGE_SIZE = 20;
     public const PAGE_SIZES = [10, 20, 30, 40, 50];
@@ -69,7 +75,7 @@ final class Settings
             return false;
         }
         $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
-        return (bool) ($result['enabled'] ?? ($name !== 'stand_updates'));
+        return (bool) ($result['enabled'] ?? !in_array($name, ['stand_updates', 'pegasus_reminder'], true));
     }
 
     public function setTelexEnabled(string $name, bool $enabled): void

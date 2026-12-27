@@ -75,7 +75,7 @@ The worker filters live feeds by `CALLSIGN_PREFIXES`. VATSIM and IVAO stay separ
 
 A unique exact match at the stand can link immediately at zero speed. When SayIntentions reports airspeed at the gate, OPS checks for a stable position over at least 60 seconds. Wind alone does not count as movement. An ATC callsign or type discrepancy needs two observations. While OPS checks a unique candidate, the list shows one flight with a yellow question mark. This preview grants no messaging rights and disappears if the observations conflict. After movement begins, OPS requires two consecutive compatible observations at least 60 seconds apart. For VATSIM and IVAO, callsign, origin, destination and aircraft type must all agree. SayIntentions can match without a destination. See [flight matching](docs/flight-matching.md) for shared cockpits, reconnects and turnarounds.
 
-OPS shows an airborne ATC destination change immediately. Arrival advice and connections wait for a second fresh observation. When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notices**.
+OPS shows an airborne ATC destination change immediately. Arrival advice and connections wait for a second fresh observation. When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notice**.
 
 ## OPS web app
 
@@ -158,11 +158,17 @@ OPS acknowledges delay reports by default when the callsign is reachable. Admins
 
 Automatic TELEX targets a reachable callsign on its Hoppie subnetwork. When the worker observes a landing, it expires pending automatic messages for that callsign and pauses automatic delivery, even if the callsign is still online. A new incoming TELEX such as `LOGON` or `START` reopens the link. The hold expires 24 hours after landing. Sending still requires a reachable callsign. OPS can only detect a PDC if the station actually receives it. When requesting clearance from ATC, send a separate company TELEX to resume automatic messages. Manual dispatch remains available subject to normal Hoppie checks. Landing detection depends on available flight telemetry.
 
+### Pegasus tracking reminder
+
+Enable **Send Pegasus tracking reminder** in **Automatic TELEX** to remind pilots who are still parked without Pegasus tracking. This option is off by default and respects the fleet filter. OPS requires fresh vAMSYS data, a unique booking within two hours of scheduled departure, a matching VATSIM or IVAO flight plan and an online Hoppie callsign on that network.
+
+OPS waits two minutes to let the pilot start tracking. Starting Pegasus cancels the reminder. OPS attempts one SYSINFO per ATC connection and waits at least another minute before automatic DEPINFO. Movement ends eligibility, even if the aircraft stops again. Reminders are never queued. Clearing the cache removes the reminder history.
+
 ### Arrival stand updates
 
 For airborne company flights within 150 NM of a supported VATSIM destination, **FLT INFO** shows the arrival stand and its [UKCP source](https://github.com/VATSIM-UK/uk-controller-api/blob/HEAD/docs/openapi.yaml) when available. `AUTO` is a system assignment, `USER` a user assignment, and `RESERVATION` and `VAA` identify the other allocators. The worker shares one assignment list across all flights and pilot requests in a run. Opening the dashboard does not contact UKCP.
 
-To receive changes, an admin must enable **Send stand updates after Arrival Info** under automatic TELEX (off by default). UKCP is currently the only provider. Keep automatic Arrival Info enabled. After a successful automatic ARRINFO with a matching VATSIM track, the worker reports a late assignment or a changed stand. Two successful lookups at least 30 seconds apart must show no assignment before OPS reports its disappearance. A provider outage does not count. Source-only changes are silent. No updates are sent within 4 NM or after landing. A change of flight, destination or network session ends tracking for that combination. Clearing the cache also clears watches, which expire after six hours without changes. Use `STAND` for a fresh check.
+To receive changes, an admin must enable **Send stand updates after ARRINFO** under automatic TELEX (off by default). UKCP is currently the only provider. Keep automatic Arrival Info enabled. After a successful automatic ARRINFO with a matching VATSIM track, the worker reports a late assignment or a changed stand. Two successful lookups at least 30 seconds apart must show no assignment before OPS reports its disappearance. A provider outage does not count. Source-only changes are silent. No updates are sent within 4 NM or after landing. A change of flight, destination or network session ends tracking for that combination. Clearing the cache also clears watches, which expire after six hours without changes. Use `STAND` for a fresh check.
 
 In **Pilot requests**, the VATSIM and IVAO controls require their respective feeds to be enabled in `.env`. An enabled feed makes its command available by default. A choice saved in OPS is retained when the feed is turned off and on again. `FRIENDS` includes VATSIM and IVAO data only when their feed and command are enabled.
 

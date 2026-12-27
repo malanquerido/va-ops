@@ -271,6 +271,8 @@ final class ActiveFlights
             'updated' => $checked === [] ? $now : max($checked),
             'sources' => $sources, 'checked' => $checked,
             'flights' => $rows, 'bookings' => $bookingRows, 'previews' => $previews,
+            'bookings_checked' => $bookingBoard !== null && !$bookingBoard->partial && $sources['vamsys']
+                ? $bookingBoard->checked : null,
             'booking_links' => $links + $pendingLinks + $arrivedLinks,
             'arrived_sessions' => $arrivedSessions,
             'previous_legs' => $previousLegs,

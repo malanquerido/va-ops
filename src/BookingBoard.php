@@ -17,6 +17,7 @@ final class BookingBoard
         'landed' => true, 'session' => true, 'network' => true, 'flight_id' => true,
     ];
     private int $remainingReferences = 4;
+    public ?int $checked = null;
     public bool $partial = false;
 
     public function __construct(private Cache $cache, private Vamsys $vamsys)
@@ -52,6 +53,7 @@ final class BookingBoard
         $rows = [];
         $current = [];
         $snapshot = $this->vamsys->currentBookings($now, $report);
+        $this->checked = $snapshot['checked'] ?? null;
         $this->partial = $snapshot === null || $snapshot['checked'] <= $now - 120;
         foreach ($snapshot['bookings'] ?? [] as $booking) {
             $id = $booking['id'] ?? null;
