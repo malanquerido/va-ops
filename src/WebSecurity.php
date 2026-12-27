@@ -23,13 +23,19 @@ final class WebSecurity
     /** Return seconds until the next UTC minute, or zero when admitted. */
     public static function retryAfter(string $directory, string $endpoint, string $address, ?int $now = null): int
     {
-        [$perAddress, $total] = match ($endpoint) {
-            'login' => [10, 120],
-            'api' => [120, 1200],
+        [$perAddress, $total, $reserved] = match ($endpoint) {
+            'login' => [10, 120, 30],
+            'api' => [120, 1200, 0],
         };
         $now ??= time();
         $minute = intdiv($now, 60);
         // One bounded file per endpoint. Never trust client-supplied forwarding headers.
+        if ($endpoint === 'login' && filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            // Group temporary addresses on one /64. Treat mapped IPv4 like native IPv4.
+            $packed = inet_pton($address);
+            $address = str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")
+                ? inet_ntop(substr($packed, 12)) : bin2hex(substr($packed, 0, 8));
+        }
         $key = hash('sha256', $minute . ':' . $address);
         $file = fopen("$directory/$endpoint.limit", 'c+');
         if (!$file) {
@@ -44,7 +50,9 @@ final class WebSecurity
                 $data = ['minute' => $minute, 'total' => 0, 'clients' => []];
             }
             $count = $data['clients'][$key] ?? 0;
-            if ($count >= $perAddress || $data['total'] >= $total) {
+            // Once the reserve is reached, only first attempts can use it.
+            $ceiling = $count === 0 ? $total : $total - $reserved;
+            if ($count >= $perAddress || $data['total'] >= $ceiling) {
                 return 60 - $now % 60;
             }
             $data['clients'][$key] = $count + 1;

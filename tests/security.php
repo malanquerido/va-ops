@@ -14,10 +14,21 @@ function exerciseWebLimits(string $directory): void
             if ($i === $perClient) {
                 expect($retry(0) === 59, 'Limit one client without consuming the shared budget.');
             }
-            expect($retry(intdiv($i, $perClient)) === 0, 'Admit clients up to the shared limit.');
+            if ($endpoint === 'login' && $i >= 90) {
+                expect($retry($i === 90 ? 8 : $i - 1) === 59, 'Reject repeat attempts during the reserve.');
+                expect($retry($i) === 0, 'Leave sign-in capacity for new clients.');
+            } else {
+                expect($retry(intdiv($i, $perClient)) === 0, 'Admit clients up to the shared limit.');
+            }
         }
         expect($retry(999, 119) === 1 && $retry(0, 120) === 0, 'Enforce the total and reset at the minute boundary.');
     }
+    $login = static fn (string $ip) => WebSecurity::retryAfter($directory, 'login', $ip, 181);
+    for ($i = 1; $i <= 10; ++$i) {
+        expect($login("2001:db8::$i") === 0 && $login('192.0.2.1') === 0, 'Allow normal sign-in attempts.');
+    }
+    expect($login('2001:db8::11') === 59 && $login('2001:db8:0:1::1') === 0
+        && $login('::ffff:192.0.2.1') === 59, 'Share sign-in limits across IPv6 aliases and mapped IPv4 addresses.');
 }
 
 function exerciseTelexLimits(string $directory): void

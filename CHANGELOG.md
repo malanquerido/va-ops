@@ -36,6 +36,7 @@
 
 ### Fixed
 
+- Reserve sign-in capacity for new clients when other addresses retry repeatedly.
 - Command floods no longer consume the allowance for free text and delay reports. Flights and ACARS warn dispatchers when incoming limits cause message loss.
 - Avoid PHP 8.5 warnings when processing landings or linking messages with incomplete flight data.
 - Keep valid Hoppie messages when another message in the same poll is malformed and can be safely isolated.
