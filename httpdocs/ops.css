@@ -401,7 +401,7 @@ select option { font-weight: 400; }
 }
 .flight-info dt { overflow-wrap: anywhere; }
 .flight-info > header { flex-wrap: wrap; }
-#flight-info-title:focus { outline: none; }
+#flight-info-title:focus, #composer-title:focus { outline: none; }
 .flight-info > header .flight-actions { margin-inline-start: auto; }
 .flight-info-route {
     display: grid;

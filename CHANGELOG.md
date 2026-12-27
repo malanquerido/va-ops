@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Opening TELEX focuses the heading. Press Tab to move to Close with a visible focus ring.
 - During taxi, use the vIFF take-off slot or observed off-block time for delays and arrival estimates instead of the filed EOBT.
 - A damaged backup manifest no longer prevents listing or restoring other backups.
 - Block web access to `tests/` if the project directory is accidentally served.

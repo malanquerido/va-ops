@@ -88,7 +88,7 @@ function renderComposer(
     $usesSi = in_array('sayintentions', $networks, true);
     echo '<dialog class="ops-dialog composer" aria-labelledby="composer-title"',
         ' data-disabled-context="OPS is waiting for the TELEX network to respond." data-reply="', (int) field($_GET, 'reply'),
-        '"><header><h2 id="composer-title">Send TELEX</h2>',
+        '"><header><h2 id="composer-title" tabindex="-1" autofocus>Send TELEX</h2>',
         '<button type="button" data-close-dialog>Close</button></header>';
     renderActionNotice();
     echo '<form method="post" action="', escape($url), '" data-send-telex>',
