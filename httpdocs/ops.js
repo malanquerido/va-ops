@@ -463,16 +463,36 @@ function loadFlightWeather(dialog, briefingUrl) {
 }
 
 async function openFlightInfo(button) {
-    if (!composerHost || composerHost.querySelector('dialog[open]')) return;
-    if (composerRequest && !composerRequest.controller) return;
-    // A slow briefing must not swallow a later selection or replace its response.
-    composerRequest?.controller.abort();
-    const controller = new AbortController();
-    const request = { button, controller };
-    composerRequest = request;
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    button.setAttribute('aria-busy', 'true');
-    const report = beginActionFeedback(pageActionNotice);
+    if (!composerHost || composerRequest || composerHost.querySelector('dialog[open]')) return;
+    composerHost.innerHTML = `
+        <dialog class="ops-dialog flight-info" aria-labelledby="flight-info-title">
+            <header><h2 id="flight-info-title" tabindex="-1" autofocus>FLT INFO</h2>
+                <form method="dialog"><button>Close</button></form></header>
+            <div role="status" aria-label="Loading flight info">
+                <div class="flight-placeholder"></div>
+                <div class="flight-info-grid">
+                    <div class="flight-info-card flight-placeholder"></div>
+                    <div class="flight-info-card flight-placeholder"></div>
+                </div>
+            </div>
+            <p role="alert"></p><button type="button" hidden>Retry</button>
+        </dialog>`;
+    const dialog = composerHost.querySelector('dialog');
+    const loading = dialog.querySelector('[role="status"]');
+    const errorText = dialog.querySelector('[role="alert"]');
+    const retry = dialog.querySelector('button[type="button"]');
+    let controller;
+    dialog.addEventListener('close', () => {
+        controller?.abort();
+        dialog.remove();
+        if (dialog.dataset.openingTelex === 'true' || composerHost.querySelector('dialog[open]')) return;
+        const trigger = button.isConnected ? button
+            : button.dataset.flightMessage
+                ? board?.querySelector(`[data-flight-message="${CSS.escape(button.dataset.flightMessage)}"]`)
+                : activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(button.dataset.flightInfo)}"]`);
+        trigger?.focus({ preventScroll: true });
+    });
+    dialog.showModal();
     const url = new URL(window.location.href);
     url.searchParams.set('action', 'flight-info');
     url.searchParams.set('aircraft', button.dataset.flightInfo);
@@ -480,33 +500,38 @@ async function openFlightInfo(button) {
     url.searchParams.delete('flight_id');
     if (button.dataset.flightMessage) url.searchParams.set('flight_message', button.dataset.flightMessage);
     else if (button.dataset.flightId) url.searchParams.set('flight_id', button.dataset.flightId);
-    try {
-        const data = await jsonRequest(url, { signal: controller.signal });
-        if (composerRequest !== request) return;
-        if (typeof data?.flightInfo !== 'string') throw new Error('Flight info is unavailable.');
-        composerHost.innerHTML = data.flightInfo;
-        const dialog = composerHost.querySelector('dialog');
-        if (!dialog) throw new Error('Flight info is unavailable.');
-        dialog.addEventListener('close', () => {
-            dialog.remove();
-            if (dialog.dataset?.openingTelex === 'true') return;
-            const trigger = button.isConnected ? button
-                : button.dataset.flightMessage
-                    ? board?.querySelector(`[data-flight-message="${CSS.escape(button.dataset.flightMessage)}"]`)
-                    : activeFlightsPanel?.querySelector(`[data-flight-info="${CSS.escape(button.dataset.flightInfo)}"]`);
-            trigger?.focus({ preventScroll: true });
-        });
-        dialog.showModal();
-        loadFlightWeather(dialog, url);
-    } catch (error) {
-        if (composerRequest !== request) return;
-        report('error', controller.signal.aborted ? 'Flight info timed out. Please try again.'
-            : error instanceof TypeError ? 'Could not load flight info.' : error.message);
-    } finally {
-        clearTimeout(timeout);
-        if (composerRequest === request) composerRequest = undefined;
-        if (composerRequest?.button !== button) button.removeAttribute('aria-busy');
+
+    async function load() {
+        loading.hidden = false;
+        retry.hidden = true;
+        errorText.textContent = '';
+        controller = new AbortController();
+        // Session renewal and staff verification can each take up to 12 seconds.
+        const timeout = setTimeout(() => controller.abort(), 30000);
+        try {
+            const data = await jsonRequest(url, { signal: controller.signal });
+            if (!dialog.open) return;
+            const template = document.createElement('template');
+            template.innerHTML = data?.flightInfo ?? '';
+            const briefing = template.content.querySelector('dialog.flight-info');
+            if (!briefing) throw new Error('Flight info is unavailable.');
+            const closeFocused = document.activeElement === dialog.querySelector('form button');
+            dialog.dataset.flightCallsign = briefing.dataset.flightCallsign;
+            dialog.replaceChildren(...briefing.childNodes);
+            dialog.querySelector(closeFocused ? 'form button' : 'h2').focus({ preventScroll: true });
+            loadFlightWeather(dialog, url);
+        } catch (error) {
+            if (!dialog.open) return;
+            loading.hidden = true;
+            errorText.textContent = controller.signal.aborted ? 'Flight info timed out.'
+                : error instanceof TypeError ? 'Could not load flight info.' : error.message;
+            retry.hidden = false;
+        } finally {
+            clearTimeout(timeout);
+        }
     }
+    retry.addEventListener('click', load);
+    await load();
 }
 
 document.addEventListener('click', async event => {

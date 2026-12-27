@@ -434,7 +434,7 @@ select option { font-weight: 400; }
 .flight-route-progress::-webkit-progress-bar { background: #39515c; }
 .flight-route-progress::-webkit-progress-value { background: var(--status-success); }
 .flight-route-progress::-moz-progress-bar { background: var(--status-success); }
-.flight-route-unavailable { grid-column: 1 / -1; text-align: center; }
+.flight-route-caption { grid-column: 1 / -1; text-align: center; }
 .flight-info-status .message-delivery { font-size: .9rem; }
 .flight-info-status { display: flex; flex-wrap: wrap; gap: .4rem; }
 .flight-info-grid {
@@ -467,7 +467,7 @@ a.flight-connection.button { text-decoration: none; }
 .flight-info-plan p, .flight-weather p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
 .flight-weather { margin-top: .65rem; }
 .flight-weather small { display: block; color: var(--status-pending); font-size: .8rem; line-height: 1.5; }
-.flight-weather [aria-busy] {
+.flight-weather [aria-busy], .flight-placeholder {
     min-height: 4.65em;
     background: linear-gradient(100deg, #293e47 35%, #4c6873 50%, #293e47 65%) 100% 0 / 300% 100%;
     mask: linear-gradient(black 0 0) 0 .3em / 95% .85em no-repeat,
@@ -475,7 +475,7 @@ a.flight-connection.button { text-decoration: none; }
           linear-gradient(black 0 0) 0 3.4em / 56% .85em no-repeat;
 }
 @media (prefers-reduced-motion: no-preference) {
-    .flight-weather [aria-busy] { animation: weather-loading 1.5s linear infinite; }
+    .flight-weather [aria-busy], .flight-placeholder { animation: weather-loading 1.5s linear infinite; }
 }
 @keyframes weather-loading { to { background-position: 0 0; } }
 .flight-info-updated { margin: .65rem 0 0; font-size: .8rem; }

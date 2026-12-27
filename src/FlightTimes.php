@@ -22,6 +22,8 @@ final class FlightTimes
     public ?array $arrival;
     public ?array $primary;
     public bool $airborne;
+    public bool $landed;
+    public ?string $progressText = null;
 
     private static function clock(string $label, ?string $value, string $source, ?string $calc = null): ?array
     {
@@ -32,7 +34,18 @@ final class FlightTimes
         return compact('label', 'value', 'description');
     }
 
-    public function __construct(Flight $model, bool $details = false)
+    private static function countdown(string $event, ?int $minutes, ?int $difference = null): ?string
+    {
+        if ($minutes === null || $minutes < 0) {
+            return null;
+        }
+        $duration = static fn (int $n): string => $n === 1 ? '1 minute' : "$n minutes";
+        $when = $minutes === 0 ? 'now' : 'in ' . $duration($minutes);
+        $offset = $difference ? ', ' . $duration(abs($difference)) . ($difference > 0 ? ' late' : ' early') : '';
+        return "Estimated $event $when$offset.";
+    }
+
+    public function __construct(Flight $model, bool $details = false, ?int $now = null)
     {
         $leg = $model->booking;
         $live = $model->atc;
@@ -56,6 +69,7 @@ final class FlightTimes
         $onBlocks = in_array($phase, ['on blocks', 'completed'], true)
             || ($phase === 'arrived' && empty($leg['booking_only'])) || !empty($leg['completed']);
         $landed = $onBlocks || $taxiIn || $landing !== null || !empty($leg['landed']) || $ata !== null;
+        $this->landed = $landed;
         $this->airborne = !$landed && ($takeoff !== null || !empty($leg['airborne']) || !empty($sample['airborne']) || !empty($si['airborne']));
         $departed = $landed || $this->airborne || $atd !== null || !empty($sample['off_blocks'])
             || !empty($si['off_blocks']) || FlightPhase::taxiOut($model->phase);
@@ -108,6 +122,19 @@ final class FlightTimes
 
         $ctot = $slot ?? $live['assigned_ctot'] ?? $leg['assigned_ctot'] ?? null;
         $etot = !$landed && !$this->airborne ? FlightForecast::takeoff($model->row) : null;
+        $now ??= time();
+        $clock = gmdate('Hi\Z', $now);
+        // Count down to the runway, but compare the two gate times for punctuality.
+        $this->progressText = match (true) {
+            $landed => 'Flight has landed.',
+            $scheduled => 'Flight is scheduled.',
+            $this->airborne => self::countdown('landing',
+                isset($forecast['at']) && $in !== null
+                    ? intdiv($forecast['at'], 60) - $in - intdiv($now, 60)
+                    : FlightPhase::scheduleDifference($clock, $forecast['eldt'] ?? null),
+                FlightPhase::scheduleDifference($sta, $eta)),
+            default => self::countdown('departure', FlightPhase::scheduleDifference($clock, $slot ?? $etot)),
+        };
         $inBlock = self::clock('EIBT', $eta, $etaSource, $etaRule);
         $this->inBlockHint = $inBlock['description'] ?? null;
         $this->details = array_filter([

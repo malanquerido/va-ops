@@ -402,6 +402,10 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     let failComposer = true;
     const composer = { addEventListener() {} };
     const notice = noticeHarness();
+    const loading = {};
+    const errorText = {};
+    const retry = { addEventListener(event, callback) { this.click = callback; } };
+    let content;
     const dialog = {
         dataset: { flightCallsign: 'DLH123' },
         querySelectorAll: () => [],
@@ -409,7 +413,11 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
         addEventListener(event, listener) { if (event === 'close') close = listener; },
         showModal() { modalOpened = this.open = true; },
         close() { this.open = false; close(); },
-        querySelector() { return notice.notice; },
+        querySelector(selector) {
+            return ({ '[role="status"]': loading, '[role="alert"]': errorText,
+                'button[type="button"]': retry, h2: { focus() {} } })[selector] ?? notice.notice;
+        },
+        replaceChildren(html) { content = html; },
         remove() {},
     };
     const host = {
@@ -421,6 +429,10 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     };
     const globals = {
         document: {
+            createElement() {
+                const template = { content: { querySelector: () => ({ dataset: dialog.dataset, childNodes: [template.innerHTML] }) } };
+                return template;
+            },
             querySelector: selector => ({ '#composer-host': host, '[data-action-notice]': notice.notice })[selector],
             querySelectorAll: () => [], addEventListener(event, listener) { if (event === 'click') click = listener; },
         },
@@ -445,12 +457,34 @@ test('FLT INFO opens the authenticated briefing and opens TELEX without a loadin
     let finish;
     globals.fetch = () => new Promise(resolve => { finish = resolve; });
     const slow = globals.openFlightInfo({ ...button, dataset: { flightInfo: 'DLH999' } });
-    globals.fetch = originalFetch;
-    button.dataset.flightId = '42';
-    await globals.openFlightInfo(button);
+    assert.equal(dialog.open, true);
+    assert.equal(loading.hidden, false);
+    assert.match(host.innerHTML, /flight-placeholder/);
+    dialog.close();
     finish({ ok: true, json: async () => ({ flightInfo: 'obsolete' }) });
     await slow;
-    assert.equal(host.innerHTML, '<dialog>Flight briefing</dialog>');
+    assert.equal(dialog.open, false);
+    assert.equal(content, undefined);
+    globals.fetch = async () => { throw new Error('Temporary outage'); };
+    button.dataset.flightId = '42';
+    await globals.openFlightInfo(button);
+    assert.equal(errorText.textContent, 'Temporary outage');
+    assert.equal(retry.hidden, false);
+    let expire;
+    globals.setTimeout = callback => { expire = callback; };
+    globals.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('Aborted')));
+    });
+    const stalled = retry.click();
+    expire();
+    await stalled;
+    assert.equal(dialog.open, true);
+    assert.equal(errorText.textContent, 'Flight info timed out.');
+    assert.equal(retry.hidden, false);
+    globals.setTimeout = setTimeout;
+    globals.fetch = originalFetch;
+    await retry.click();
+    assert.equal(content, '<dialog>Flight briefing</dialog>');
     assert.equal(request.url.searchParams.get('flight_id'), '42');
     assert.equal(request.url.searchParams.get('action'), 'flight-info');
     assert.equal(request.url.searchParams.get('aircraft'), 'DLH123');

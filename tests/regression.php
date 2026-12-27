@@ -950,7 +950,7 @@ function exerciseBookingBoard(Cache $cache): void
         && !str_contains($panel, 'data-composer'), 'A Scheduled booking always shows a disabled TELEX button.');
     $briefing = renderFlightInfo('EXV8701', $snapshot['flights'][$key], $snapshot['sources'], 'EXVOPS', null, $now, false);
     expect(str_contains($briefing, '<progress class="flight-route-progress" max="100" value="0"')
-        && !str_contains($briefing, 'Progress unavailable')
+        && str_contains($briefing, '</progress><small class="flight-route-caption">Flight is scheduled.</small>')
         && str_contains($briefing, '<h3>Flight data</h3><p class="muted">Flight is scheduled. No live data available.</p></div>'
             . '<div class="flight-info-communications"><div class="flight-info-card"><h3>Networks</h3>'),
         'Keep Flight data and Networks in their usual layout for booked flights and show an empty progress bar.');
@@ -2512,7 +2512,7 @@ function exerciseAircraftSpeeds(): void
 function exerciseGateTimes(): void
 {
     $leg = ['phase' => 'Scheduled', 'std' => '2350Z', 'eobt' => '2350Z', 'sta' => '0130Z', 'taxi_out' => 10, 'taxi_in' => 8];
-    $times = static fn (array $leg, array $live = []) => new FlightTimes(new Flight(['vamsys' => $leg, 'vatsim' => $live]), true);
+    $times = static fn (array $leg, array $live = []) => new FlightTimes(new Flight(['vamsys' => $leg, 'vatsim' => $live]), true, now: 0);
     $planned = $times($leg);
     expect($planned->departure['label'] === 'STD' && $planned->arrival['label'] === 'STA'
         && array_keys($planned->details) === ['STD', 'ETOT', 'ELDT', 'STA'],
@@ -2527,6 +2527,9 @@ function exerciseGateTimes(): void
     $live['ctot'] = '0001Z';
     expect($times($leg, $live)->departure['value'] === '2358Z'
         && $times($leg, $live)->details['ETOT']['value'] === '0008Z', 'Early TSAT and CTOT cannot advance readiness.');
+    expect($times($leg, $live)->progressText === 'Estimated departure in 1 minute.'
+        && $times($leg, ['assigned_ctot' => '0001Z', 'tobt' => '2358Z'])->progressText === 'Estimated departure in 8 minutes.',
+        'Prefer an active CTOT, otherwise count down to ETOT across midnight.');
     $live['tsat'] = '0010Z';
     expect($times($leg, $live)->departure['value'] === '0010Z', 'Later start-up approval constrains ETD.');
     $leg['phase'] = 'Pushing Back';
@@ -2537,6 +2540,14 @@ function exerciseGateTimes(): void
         'Switch to actual gate departure and estimated gate arrival immediately at pushback.');
     $live['sample'] = ['airborne' => true, 'takeoff_at' => 1200];
     $air = $times($leg, $live);
+    expect($air->progressText === 'Estimated landing in 102 minutes, 20 minutes late.',
+        'Subtract taxi-in for landing, keeping the gate schedule difference.');
+    $cruise = ['phase' => 'Cruising', 'airborne' => true, 'cruise_count' => 3, 'eldt_at' => 80 * 60] + $leg;
+    expect($times($cruise)->progressText === 'Estimated landing in 80 minutes, 2 minutes early.'
+        && $times(['eldt_at' => 82 * 60] + $cruise)->progressText === 'Estimated landing in 82 minutes.'
+        && $times(['eldt_at' => 900 * 60, 'sta' => null] + $cruise)->progressText === 'Estimated landing in 900 minutes.'
+        && $times(['eldt_at' => -60] + $cruise)->progressText === null,
+        'Handle small offsets, exact schedules, long flights without STA and elapsed estimates.');
     expect($air->airborne && $air->arrival['value'] === '0150Z'
         && array_keys($air->details) === ['STD', 'AOBT', 'CTOT', 'ATOT', 'ELDT', 'STA', 'EIBT'],
         'Keep the slot visible after take-off without using it for forecasts.');
@@ -2544,7 +2555,7 @@ function exerciseGateTimes(): void
     $leg['ata'] = '2359Z';
     $live['sample']['landing_at'] = 86340;
     $taxi = $times($leg, $live);
-    expect(!$taxi->airborne && $taxi->arrival['label'] === 'ETA' && $taxi->arrival['value'] === '0007Z'
+    expect($taxi->progressText === 'Flight has landed.' && !$taxi->airborne && $taxi->arrival['label'] === 'ETA' && $taxi->arrival['value'] === '0007Z'
         && $taxi->arrival['description'] === "Estimated Time of Arrival\nSource: VATSIM\nCalc: ALDT + 8 min taxi-in"
         && array_keys($taxi->details) === ['STD', 'AOBT', 'CTOT', 'ATOT', 'ALDT', 'STA', 'EIBT'],
         'Never turn a landing into an actual gate arrival. Add taxi-in across midnight.');

@@ -85,7 +85,7 @@ OPS shows an airborne ATC destination change immediately. Arrival advice and con
 
 **Flights** shows company flights from vAMSYS, Hoppie and the enabled VATSIM, IVAO and SayIntentions feeds. Open **FLT INFO** for the route, timings and telemetry. **ACARS** shows the TELEX log and lets you reply or resend through Hoppie. In **Settings**, **Results per page** and **App refresh rate** apply to both views. Settings also covers alerts, pilot requests, automatic notifications, fleet eligibility and templates.
 
-**FLT INFO** loads origin and destination METARs after the briefing opens. OPS and TELEX share a five-minute refresh interval per airport. If a refresh fails, OPS marks the last successful report as cached and shows it for up to 30 minutes from retrieval.
+**FLT INFO** opens immediately. If the briefing fails to load, select **Retry**. Origin and destination METARs load separately once the briefing arrives. OPS and TELEX share a five-minute refresh interval per airport. If a refresh fails, OPS marks the last successful report as cached and shows it for up to 30 minutes from retrieval.
 
 On mobile, select **Show unread** next to **Show filters**. On desktop, select the unread count above the ACARS filters to see all incoming manual messages you have not marked as read. The total includes other pages and messages outside the current filters. Resolving a delay and marking its message as read are separate actions. Select **Reset filters** on mobile or clear the desktop filters to leave the unread view.
 
@@ -116,7 +116,7 @@ On the Flights dashboard, select a count to filter the list. **Open delays** goe
 
 **Gate times** on Flights and the public widget follow the flight. Scheduled flights show STD and STA. Before pushback the list shows ETD and STA. From off-block through taxi-in it shows ATD and ETA, then ATD and ATA on blocks. Missing actual times stay blank. Hover or tap an OPS time for its meaning, source and calculation.
 
-**FLT INFO** keeps STD and STA and replaces estimates as events occur. The last assigned CTOT remains visible after take-off. A cancelled slot is removed. Network event times are approximate because reports are periodic. OPS uses observed off-block movement when available and treats vAMSYS ATD and ATA as gate references. A network landing alone never establishes gate arrival.
+**FLT INFO** shows minutes to take-off (active CTOT, otherwise ETOT) or landing (ELDT) when opened. Early and late minutes compare estimated gate arrival with STA. The time panel keeps STD and STA and replaces estimates as events occur. The last assigned CTOT remains visible after take-off. A cancelled slot is removed. Network event times are approximate because reports are periodic. OPS uses observed off-block movement when available and treats vAMSYS ATD and ATA as gate references. A network landing alone never establishes gate arrival.
 
 **Forecasts** use TOBT, otherwise EOBT or STD. A later TSAT or CTOT minus `TAXI_OUT_MIN` can delay ETD. During taxi-out, a current CTOT takes priority over actual off-block time. Before cruise, OPS adjusts scheduled gate arrival by departure delay, comparing CTOT or observed take-off (ATOT) with STD plus taxi-out. During taxi-in OPS adds `TAXI_IN_MIN` to observed landing (ALDT). ARRINFO uses estimated landing (ELDT) for cockpit ETA. CONX uses estimated gate arrival (EIBT).
 

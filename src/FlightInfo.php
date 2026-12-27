@@ -83,7 +83,10 @@ function renderFlightInfo(
     $arrival = $model->arrival ?? '—';
     $progress = $live['sample']['route_progress'] ?? null;
     if ($departure === ($vamsys['departure'] ?? null) && $arrival === ($vamsys['arrival'] ?? null)) {
-        $progress = !empty($vamsys['landed']) ? 100 : ($progress ?? $vamsys['route_progress'] ?? null);
+        $progress ??= $vamsys['route_progress'] ?? null;
+    }
+    if ($times->landed) {
+        $progress = 100;
     }
     $phase = $model->phase;
     $scheduled = $phase === 'Scheduled';
@@ -115,8 +118,9 @@ function renderFlightInfo(
     } elseif ($progress !== null) {
         echo '<progress class="flight-route-progress" max="100" value="', (int) $progress,
             '" aria-label="Estimated route progress" title="Estimated route progress: ', (int) $progress, '%"></progress>';
-    } else {
-        echo '<small class="flight-route-unavailable">Progress unavailable</small>';
+    }
+    if ($times->progressText !== null) {
+        echo '<small class="flight-route-caption">', escape($times->progressText), '</small>';
     }
     echo '</div><div class="flight-info-status">';
     if ($phase !== null) {
@@ -125,7 +129,7 @@ function renderFlightInfo(
     if (!empty($vamsys['diversion_pending'])) {
         echo '<span class="message-delivery" data-state="pending">Diversion pending</span>';
     }
-    if ($schedule !== null) {
+    if ($schedule !== null && !($times->airborne && $times->progressText !== null)) {
         echo '<span class="message-delivery" data-state="', $schedule['tone'], '" title="', escape($schedule['basis']),
             '">', escape($schedule['label']), '</span>';
     }

@@ -16,6 +16,8 @@
 
 ### Changed
 
+- FLT INFO opens immediately with loading placeholders and an option to retry failed requests. The route panel shows flight status or minutes to take-off or landing when available.
+
 - OPS limits sign-in attempts, public API traffic, incoming Hoppie messages and automated replies. Pilots can request different airports or update delay reports immediately. Repeated commands and excess incoming messages are discarded before storage.
 - OPS requires a fresh sign-in after seven days. Existing sessions without a fixed deadline require sign-in after the upgrade.
 - ARRINFO reports estimated landing time (ELDT) as cockpit ETA. OPS and connections use estimated gate arrival (EIBT). `TAXI_OUT_MIN` and `TAXI_IN_MIN` are required. Set each to 0–30 whole minutes.
