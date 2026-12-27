@@ -6,7 +6,9 @@ namespace VaAcars;
 
 final class FlightForecast
 {
-    public const ON_TIME_MINUTES = 15;
+    private const OPS_DEVIATION_MIN = 5;
+    public const FLIGHT_WATCH_DELAY_MIN = 15;
+    private const WIDGET_ON_TIME_MAX_MIN = 15;
 
     /** Keep a confirmed cruise through step climbs, but restart an interrupted initial count. */
     public static function cruiseCount(?string $phase, array $prior, int $stamp): int
@@ -112,6 +114,9 @@ final class FlightForecast
     public static function delay(array $leg, ?array $timing, bool $bookingFallback = false): ?int
     {
         $label = $timing['label'] ?? null;
+        if ($label === 'STA') {
+            return null;
+        }
         $scheduled = $leg[in_array($label, ['ETA', 'ATA'], true) ? 'sta' : 'std']
             ?? ($bookingFallback && !empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
         if (in_array($label, ['CTOT', 'ATOT'], true)) {
@@ -123,10 +128,17 @@ final class FlightForecast
         return FlightPhase::scheduleDifference($scheduled, $timing['value'] ?? null);
     }
 
-    public static function positiveDelay(array $leg, array $clock): ?int
+    /** Keep missing schedules distinct from flights inside the OPS on-time window. */
+    public static function opsDeviation(array $leg, ?array $clock): ?int
     {
-        $minutes = $clock['label'] === 'STA' ? null : self::delay($leg, $clock);
-        return $minutes > 0 ? $minutes : null;
+        $minutes = self::delay($leg, $clock);
+        return $minutes !== null && abs($minutes) < self::OPS_DEVIATION_MIN ? 0 : $minutes;
+    }
+
+    public static function widgetDelay(array $leg, array $clock): ?int
+    {
+        $minutes = self::delay($leg, $clock);
+        return $minutes > self::WIDGET_ON_TIME_MAX_MIN ? $minutes : null;
     }
 
     public static function takeoff(array $flight): ?string

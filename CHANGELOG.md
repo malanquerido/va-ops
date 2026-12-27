@@ -4,7 +4,7 @@
 
 ### New
 
-- Filter the Flights dashboard by scheduled flights, airborne flights or tight connections. Flight Watch highlights tight connections and projected delays over 15 minutes.
+- Filter the Flights dashboard by scheduled flights, airborne flights or tight connections. Flight Watch highlights tight connections and projected delays of at least 15 minutes. Flights and FLT INFO show flights running at least five minutes early or late. The public widget shows delays over 15 minutes.
 - Track `DLY` reports in a shared ACARS queue. Dispatchers can take ownership, hand reports over and mark them resolved. Automatic acknowledgements are enabled by default and respect existing opt-outs.
 - Request onward flights with `CONX` or review them in FLT INFO. OPS checks bookings and the vAMSYS timetable for the three hours after estimated gate arrival, including departures after midnight. Set `CONX_MIN_TRANSFER_MIN` to flag short transfers (default 45 minutes).
 - Request an assigned stand with `STAND` at supported VATSIM airports. FLT INFO and replies show the UKCP assignment source when available. Operators can enable notifications for assignments, changes and withdrawals after Arrival Info.

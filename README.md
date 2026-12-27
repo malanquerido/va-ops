@@ -114,7 +114,7 @@ Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie
 
 On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. A yellow question mark indicates a provisional match or a VATSIM or IVAO connection without a flight plan. Hover for details or tap an unlinked indicator on a touchscreen. A grey question mark means the network status is unknown. OPS shows this on an existing vAMSYS row and in FLT INFO. Standalone connections without a flight plan stay hidden.
 
-**Gate times** on Flights and the public widget follow the flight. Scheduled flights show STD and STA. Before pushback the list shows ETD and STA. From off-block through taxi-in it shows ATD and ETA, then ATD and ATA on blocks. Missing actual times stay blank. Hover or tap an OPS time for its meaning, source and calculation.
+**Gate times** on Flights and the public widget follow the flight. Flights and FLT INFO show deviations of at least five minutes early or late. Scheduled flights show STD and STA. Before pushback the list shows ETD and STA. From off-block through taxi-in it shows ATD and ETA, then ATD and ATA on blocks. Missing actual times stay blank. Hover or tap an OPS time for its meaning, source and calculation.
 
 **FLT INFO** shows minutes to take-off (active CTOT, otherwise ETOT) or landing (ELDT) when opened. Early and late minutes compare estimated gate arrival with STA. The time panel keeps STD and STA and replaces estimates as events occur. The last assigned CTOT remains visible after take-off. A cancelled slot is removed. Network event times are approximate because reports are periodic. OPS uses observed off-block movement when available and treats vAMSYS ATD and ATA as gate references. A network landing alone never establishes gate arrival.
 
@@ -122,7 +122,7 @@ On the Flights dashboard, select a count to filter the list. **Open delays** goe
 
 After three consecutive cruise observations, during subsequent step climbs or during descent and approach, OPS uses current groundspeed above 50 kt and remaining distance from vAMSYS, then direct distance from VATSIM or IVAO. The nominal speeds in `src/AircraftSpeeds.php` apply inside 100 NM and are capped at current groundspeed. Inside 5 NM the calculation uses actual groundspeed. No speed history is stored. Missing data or an unknown ICAO type leaves only provider or schedule estimates. SayIntentions airspeed alone cannot supply a forecast. OPS adds `TAXI_IN_MIN` to estimated landing time to predict gate arrival.
 
-**Flight Watch** lists flights with a tight connection or a projected delay of more than 15 minutes. It compares ETD with STD before departure and ETA with STA after off-block until landing. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
+**Flight Watch** lists flights with a tight connection or a projected delay of at least 15 minutes. It compares ETD with STD before departure and ETA with STA after off-block until landing. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
 
 **Flights** filters the whole board by scheduled or airborne flights and by arrivals with tight connections. **FLT INFO** lists onward options. **Open delays** opens the shared ACARS queue. CONX combines vAMSYS live flights and current bookings with visible scheduled routes from the Operations API. FLT INFO labels unbooked services as Timetable. The worker checks operating days and validity at departure in UTC, including connections after midnight. Booked departures take precedence. Routes are cached for six hours per arrival airport. Each run loads at most one route page, one origin lookup and two destination lookups for the timetable. Results can be partial while data loads or a feed is unavailable. Admins can disable replies in **Pilot requests**. Replies are never queued for later delivery.
 
@@ -187,7 +187,7 @@ Enable each widget in the OPS installation’s `.env`. Both default to disabled.
 <script src="https://ops.example.com/widgets/events.js" defer></script>
 ```
 
-The flight widget fetches data on load, every 60 seconds while visible, and when its tab becomes visible again. It uses the same gate times as the Flights list. A delay is shown in minutes when a vAMSYS scheduled time is available for comparison. Callsigns link to VATSIM Radar or IVAO WebEye for live network flights, with vAMSYS as a fallback. Airports link to VATSIM Radar.
+The flight widget fetches data on load, every 60 seconds while visible, and when its tab becomes visible again. It uses the same gate times as the Flights list. The widget shows delays exceeding 15 minutes when a vAMSYS scheduled time is available. Callsigns link to VATSIM Radar or IVAO WebEye for live network flights, with vAMSYS as a fallback. Airports link to VATSIM Radar.
 
 Events list visible upcoming and ongoing vAMSYS activities and link to Phoenix. Cron refreshes `db/events.json` at most every 15 minutes. A failed refresh keeps the last successful list. Website requests read the local snapshots.
 

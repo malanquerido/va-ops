@@ -120,7 +120,7 @@ final class FlightTimes
                 isset($forecast['at']) && $in !== null
                     ? intdiv($forecast['at'], 60) - $in - intdiv($now, 60)
                     : FlightPhase::scheduleDifference($clock, $forecast['eldt'] ?? null),
-                FlightForecast::delay($leg, $this->arrival)),
+                FlightForecast::opsDeviation($leg, $this->arrival)),
             default => self::countdown('departure', FlightPhase::scheduleDifference($clock, $slot ?? $etot)),
         };
         $inBlock = self::clock('EIBT', $eta, $etaSource, $etaRule);

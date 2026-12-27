@@ -192,7 +192,7 @@ function exercise(string $directory): void
         'Share the airport catalogue through the cache.');
     exerciseAirportRefresh($cache);
     exerciseFlightPhases($cache);
-    expect(flightInfoSchedule(['sta' => '2355Z'], ['label' => 'ETA', 'value' => '0009Z'])['label'] === 'On time'
+    expect(flightInfoSchedule(['sta' => '2355Z'], ['label' => 'ETA', 'value' => '0009Z'])['label'] === '14 min late'
         && flightInfoSchedule(['sta' => '2355Z'], ['label' => 'ATA', 'value' => '0012Z'])['label'] === '17 min late'
         && flightInfoSchedule(['std' => '0910Z', 'atd' => '0853Z'], null)['label'] === '17 min early'
         && flightInfoSchedule([], ['label' => 'ETA', 'value' => '1030Z']) === null
@@ -2396,9 +2396,9 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         'EXV703' => ['vatsim' => ['taxi_in' => 8, 'sample' => ['airborne' => true], 'filed_eta' => '0140Z']],
     ]];
     $times = array_column(PublicFlights::response($publicTimings, $routes, false)['flights'], null, 'callsign');
-    expect($times['EXV701']['departure_time'] === ['kind' => 'ETD', 'utc' => '0005Z', 'delay_minutes' => 15]
+    expect($times['EXV701']['departure_time'] === ['kind' => 'ETD', 'utc' => '0005Z']
         && $times['EXV701']['arrival_time'] === ['kind' => 'STA', 'utc' => '0130Z']
-        && $times['EXV702']['departure_time'] === ['kind' => 'ATD', 'utc' => '0005Z', 'delay_minutes' => 15]
+        && $times['EXV702']['departure_time'] === ['kind' => 'ATD', 'utc' => '0005Z']
         && $times['EXV702']['arrival_time'] === ['kind' => 'ATA', 'utc' => '0125Z']
         && $times['EXV703']['departure_time'] === null && $times['EXV703']['arrival_time'] === ['kind' => 'ETA', 'utc' => '0148Z'],
         'Publish available flight times, calculate delays across midnight and omit an unobserved takeoff.');
@@ -2511,6 +2511,15 @@ function exerciseAircraftSpeeds(): void
 
 function exerciseGateTimes(): void
 {
+    $schedule = ['sta' => '1200Z'];
+    foreach ([-5 => '5 min early', -4 => 'On time', 4 => 'On time', 5 => '5 min late',
+        14 => '14 min late', 15 => '15 min late', 16 => '16 min late'] as $offset => $label) {
+        $clock = ['label' => 'ETA', 'value' => FlightForecast::shift('1200Z', $offset)];
+        expect(flightInfoSchedule($schedule, $clock)['label'] === $label
+            && flightWatchDelay($schedule, $clock) === ($offset >= 15 ? $offset : null)
+            && FlightForecast::widgetDelay($schedule, $clock) === ($offset > 15 ? $offset : null),
+            "Check OPS, Flight Watch and widget boundaries at $offset minutes.");
+    }
     $leg = ['phase' => 'Scheduled', 'std' => '2350Z', 'eobt' => '2350Z', 'sta' => '0130Z', 'taxi_out' => 10, 'taxi_in' => 8];
     $times = static fn (array $leg, array $live = []) => new FlightTimes(new Flight(['vamsys' => $leg, 'vatsim' => $live]), true, now: 0);
     $planned = $times($leg);
@@ -2543,7 +2552,8 @@ function exerciseGateTimes(): void
     expect($air->progressText === 'Estimated landing in 102 minutes, 20 minutes late.',
         'Subtract taxi-in for landing, keeping the gate schedule difference.');
     $cruise = ['phase' => 'Cruising', 'airborne' => true, 'cruise_count' => 3, 'eldt_at' => 80 * 60] + $leg;
-    expect($times($cruise)->progressText === 'Estimated landing in 80 minutes, 2 minutes early.'
+    expect($times($cruise)->progressText === 'Estimated landing in 80 minutes.'
+        && $times(['eldt_at' => 77 * 60] + $cruise)->progressText === 'Estimated landing in 77 minutes, 5 minutes early.'
         && $times(['eldt_at' => 82 * 60] + $cruise)->progressText === 'Estimated landing in 82 minutes.'
         && $times(['eldt_at' => 900 * 60, 'sta' => null] + $cruise)->progressText === 'Estimated landing in 900 minutes.'
         && $times(['eldt_at' => -60] + $cruise)->progressText === null,
@@ -2619,7 +2629,7 @@ function exerciseForecast(Cache $cache): void
     $customSlot = FlightForecast::departure($custom);
     expect(FlightForecast::arrival($custom)['value'] === '1247Z' && FlightForecast::arrival($custom)['eldt'] === '1247Z'
         && flightWatchDelay($custom['vamsys'], $customSlot) === null
-        && flightInfoSchedule($custom['vamsys'], $customSlot)['label'] === 'On time',
+        && flightInfoSchedule($custom['vamsys'], $customSlot)['label'] === '12 min late',
         'Use configured taxi times for the forecast, FLT INFO and Flight Watch.');
     $taxi['vatsim']['ctot'] = '1040Z';
     expect(FlightForecast::takeoff($taxi) === '1040Z' && FlightForecast::arrival($taxi)['value'] === '1230Z',
@@ -2843,10 +2853,10 @@ function exerciseConnections(string $directory, Settings $settings, Cache $cache
         $board['flights']['EXV703'] = ['vamsys' => ['callsign' => 'EXV703', 'std' => '2350Z', 'eobt' => '0006Z']];
         $board['flights']['EXV704'] = ['vamsys' => ['callsign' => 'EXV704', 'std' => '2350Z', 'eobt' => '0005Z']];
         $html = activeFlightsPanel($board, ['EXV' => 'EXV'], [], $config, false);
-        expect(str_contains($html, 'Flight Watch <strong>2') && str_contains($html, '2350Z <small class="watch-delay">(+25)</small>')
+        expect(str_contains($html, 'Flight Watch <strong>3') && str_contains($html, '2350Z <small class="watch-delay">(+25)</small>')
             && str_contains($html, 'CONX 25 min') && str_contains($html, '0006Z <small class="watch-delay">(+16)</small>')
-            && !str_contains($html, 'EXV704') && !str_contains($html, 'EXV702'),
-            'Count each watched flight once, handle UTC rollover and exclude landed flights and delays of exactly 15 minutes.');
+            && str_contains($html, 'EXV704') && !str_contains($html, 'EXV702'),
+            'Count each watched flight once, include exactly 15 minutes across midnight and exclude landed flights.');
         $board['sources']['vamsys'] = false;
         expect(str_contains(activeFlightsPanel($board, ['EXV' => 'EXV'], [], $config, false), 'Flight Watch <strong>0'),
             'Do not flag stale schedule or transfer data.');

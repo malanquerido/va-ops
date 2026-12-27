@@ -10,17 +10,17 @@ function flightInfoSchedule(array $vamsys, ?array $timing): ?array
     if (in_array($timing['label'] ?? '', ['ELDT', 'ALDT'], true)) {
         return null; // Runway times cannot be compared directly to a gate schedule.
     }
-    $difference = FlightForecast::delay($vamsys, $timing ?? ['value' => $vamsys['atd'] ?? null]);
+    $difference = FlightForecast::opsDeviation($vamsys, $timing ?? ['value' => $vamsys['atd'] ?? null]);
     if ($difference === null) {
         return null;
     }
 
     $label = match (true) {
-        $difference > FlightForecast::ON_TIME_MINUTES => $difference . ' min late',
-        $difference < -FlightForecast::ON_TIME_MINUTES => abs($difference) . ' min early',
+        $difference > 0 => $difference . ' min late',
+        $difference < 0 => abs($difference) . ' min early',
         default => 'On time',
     };
-    return ['label' => $label, 'tone' => $difference > FlightForecast::ON_TIME_MINUTES ? 'pending' : 'success',
+    return ['label' => $label, 'tone' => $difference > 0 ? 'pending' : 'success',
         'basis' => match ($timing['label'] ?? '') {
             'ETA', 'ATA' => 'Compared with scheduled arrival (STA)',
             'CTOT' => 'Compared with planned take-off (STD plus taxi-out)',

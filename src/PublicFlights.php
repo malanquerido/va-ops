@@ -85,7 +85,7 @@ final class PublicFlights
         }
         return array_filter([
             'kind' => $clock['label'], 'utc' => $clock['value'],
-            'observed' => $observed ?: null, 'delay_minutes' => FlightForecast::positiveDelay($leg, $clock),
+            'observed' => $observed ?: null, 'delay_minutes' => FlightForecast::widgetDelay($leg, $clock),
         ], static fn ($value) => $value !== null);
     }
 }

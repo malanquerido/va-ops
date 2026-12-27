@@ -62,7 +62,7 @@ function flightWatchDelay(array $leg, ?array $timing): ?int
         return null;
     }
     $minutes = FlightForecast::delay($leg, $timing, bookingFallback: true);
-    return $minutes > FlightForecast::ON_TIME_MINUTES ? $minutes : null;
+    return $minutes >= FlightForecast::FLIGHT_WATCH_DELAY_MIN ? $minutes : null;
 }
 
 function activeFlightRows(array $snapshot, string $column, string $order): array
@@ -242,7 +242,7 @@ function renderActiveFlights(
     }
     echo '</nav>';
     if ($view === 'watch') {
-        echo '<p class="muted">Flights over ', FlightForecast::ON_TIME_MINUTES, ' minutes behind schedule (arrival or departure) or with a tight onward connection.</p>';
+        echo '<p class="muted">Flights at least ', FlightForecast::FLIGHT_WATCH_DELAY_MIN, ' minutes behind schedule (arrival or departure) or with a tight onward connection.</p>';
     }
     if (!$rows) {
         echo $view === 'all' ? '<p>No active company flights in the available sources.</p>' : '<p>No flights match this view.</p>';
@@ -296,11 +296,11 @@ function renderActiveFlights(
             '</td><td data-label="A/C">', escape($aircraft), '</td>';
         echo '<td data-label="Time">', $times ? '<span>' : '—';
         foreach ($times as $index => $time) {
-            $delay = FlightForecast::positiveDelay($flight['vamsys'] ?? [], $time);
+            $delay = FlightForecast::opsDeviation($flight['vamsys'] ?? [], $time);
             echo $index === array_key_first($times) ? '' : '<br>',
                 '<span class="message-token" title="', escape($time['description']), '"><small class="muted">',
                 escape($time['label']), '</small> ', escape($time['value']),
-                $delay !== null ? ' <small class="watch-delay">(+' . $delay . ')</small>' : '', '</span>';
+                $delay ? sprintf(' <small class="%s">(%+d)</small>', $delay > 0 ? 'watch-delay' : 'watch-early', $delay) : '', '</span>';
         }
         echo $times ? '</span>' : '';
         echo '</td>';
