@@ -555,14 +555,26 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         $nearby = $tracker([], 0, ['position' => [53.16, 10]] + $inFlight);
         expect(!$nearby[21]['ready'] && $tracker($nearby, 60, ['position' => [53.16, 10]] + $inFlight)[21]['ready']
             && !$tracker($nearby, 60, ['position' => [53.17, 10]] + $inFlight), 'Require both airborne fixes within 10 NM.');
-        $taxi = static fn (int $offset, array $old, float $lat) => FlightMatching::trackers(
-            [21 => ['parked' => false, 'airborne' => false] + $b],
-            ['sayintentions' => ['EXV21' => ['arrival' => $arrival, 'parked' => false, 'position' => [$lat, 10],
-                'stamp' => $now + $offset, 'sample' => ['airborne' => false]] + $t]], [], $old, $now + $offset);
-        $firstTaxi = $taxi(0, [], 53.00044);
-        expect(!$firstTaxi[21]['ready'] && !$taxi(59, $firstTaxi, 53.00044)[21]['ready']
-            && $taxi(60, $firstTaxi, 53.00044)[21]['ready'] && !$taxi(60, $firstTaxi, 53.00046),
-            'Require two taxi observations within 50 metres.');
+        foreach (['Pushing Back' => 100, 'Pushback' => 100, 'Taxiing to runway' => 300] as $phase => $limit) {
+            $taxi = static fn (int $offset, array $old, int $metres) => FlightMatching::trackers(
+                [21 => ['phase' => $phase, 'parked' => false, 'airborne' => false] + $b],
+                ['sayintentions' => ['EXV21' => ['arrival' => $arrival, 'parked' => false, 'position' => [53 + $metres / 111195, 10],
+                    'stamp' => $now + $offset, 'sample' => ['airborne' => false]] + $t]], [], $old, $now + $offset);
+            $firstTaxi = $taxi(0, [], $limit - 1);
+            expect(!$firstTaxi[21]['ready'] && !$taxi(59, $firstTaxi, $limit - 1)[21]['ready']
+                && $taxi(60, $firstTaxi, $limit - 1)[21]['ready'] && !$taxi(60, $firstTaxi, $limit + 1)
+                && !$taxi(0, [], $limit + 1), "$phase requires two SI observations within $limit metres.");
+        }
+    }
+    foreach (['vatsim', 'ivao'] as $source) {
+        $rolling = ['parked' => false, 'on_ground' => true, 'sample' => ['airborne' => false, 'phase' => 'Taxiing to runway']];
+        $observe = static fn (int $offset, array $old) => FlightMatching::trackers([], [
+            $source => ['EXV21' => ['stamp' => $now + $offset] + $rolling + $t],
+            'sayintentions' => ['EXV21' => ['stamp' => $now + $offset, 'position' => [53.002, 10]] + $rolling + $t],
+        ], [], $old, $now + $offset);
+        $seen = $observe(0, []);
+        expect(array_column($seen, 'ready') === [false] && array_column($observe(60, $seen), 'ready') === [true],
+            "SI can join a standalone $source flight after two taxi observations.");
     }
     $stopped = static fn (int $delta, array $old, bool $moved, string $session) => FlightMatching::trackers(
         [21 => ['sample' => ['off_blocks' => $moved]] + $b],

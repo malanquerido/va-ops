@@ -34,7 +34,7 @@ A unique scheduled booking may preview a fresh SI session with matching callsign
 
 For live flights, require a unique callsign or confirmed alias, matching origin and compatible type. Ignore SI registration. A missing destination is acceptable. A conflicting plan breaks the link. A confirmed session stays linked if its destination or position goes missing.
 
-21. Two parked aircraft within 10 m can match immediately on first contact. After movement or a change of SI session, require two fresh observations at least 60 seconds apart. Allow 10 m if either feed still shows the aircraft at the stand, 10 NM if both show it airborne, and 50 m during taxi. A taxi stop does not reset movement. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
+21. Two parked aircraft within 10 m can match immediately on first contact. After movement or a change of SI session, require two fresh observations at least 60 seconds apart. Allow 10 m if either feed still shows the aircraft at the stand, 100 m during reported pushback, 300 m during taxi and 10 NM if both show it airborne. Standalone VATSIM and IVAO tracks use the taxi limit when the feed cannot distinguish pushback from taxi. A taxi stop does not reset movement. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
 22. Accept an uncontested booked or confirmed ATC alias.
 23. Accept the original or confirmed diversion destination.
 24. Keep the last confirmed diversion during ZZZZ and suspend destination messages.

@@ -10,7 +10,8 @@ final class FlightMatching
 
     private const MAX_TRACK_AGE = 180;
     private const RELINK_RADIUS = 10 * 1852 / 111195;
-    private const TAXI_RADIUS_DEGREES = 50 / 111195;
+    private const PUSHBACK_RADIUS_DEGREES = 100 / 111195;
+    private const TAXI_RADIUS_DEGREES = 300 / 111195;
     private const PARKED_RADIUS_DEGREES = 10 / 111195;
     // Each latitude band is just over 11 metres. A 10 m neighbour can only be one band away.
     private const BANDS_PER_DEGREE = 10000;
@@ -369,6 +370,7 @@ final class FlightMatching
         $radius = match (true) {
             $atStand => self::PARKED_RADIUS_DEGREES,
             $airborne && $siAirborne => self::RELINK_RADIUS,
+            FlightPhase::pushback($leg['phase'] ?? $leg['sample']['phase'] ?? null) => self::PUSHBACK_RADIUS_DEGREES,
             default => self::TAXI_RADIUS_DEGREES,
         };
         return self::near($leg['position'], $track['position'], $radius);

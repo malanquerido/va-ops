@@ -47,6 +47,11 @@ final class FlightPhase
         };
     }
 
+    public static function pushback(?string $phase): bool
+    {
+        return self::rank($phase) === 2;
+    }
+
     public static function taxiOut(?string $phase): bool
     {
         return in_array(self::rank($phase), [2, 3], true);
