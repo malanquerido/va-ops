@@ -18,7 +18,7 @@ function loadRuntime(string $entry): void
             'FlightInfo', 'ReleaseUpdates'],
         'cli' => [...$core, 'DatabaseBackups', 'MigrationRunner', 'AircraftSpeeds', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
             'TelexLimits', 'Requests', 'Airports', 'Arrivals', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
-            'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck', 'ReleaseUpdates', 'BookingBoard', 'Timetable', 'Connections'],
+            'FlightFeeds', 'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck', 'ReleaseUpdates', 'BookingBoard', 'Timetable', 'Connections'],
         'public-flights' => [...$core, 'PublicFlights'],
         'public-events' => ['PublicEvents'],
         default => throw new RuntimeException('Unknown application entry point.'),
