@@ -72,8 +72,7 @@ final class Config
 
     public function taxiInMinutes(): int
     {
-        // Only consult the legacy value when the new setting is absent.
-        $value = $this->get('TAXI_IN_MIN', $this->get('ARRIVAL_ETA_BUFFER_MIN'));
+        $value = $this->get('TAXI_IN_MIN');
         return $value === '' ? self::DEFAULT_TAXI_IN : self::parseNumber('TAXI_IN_MIN', $value, 0, 120);
     }
 

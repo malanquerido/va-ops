@@ -71,8 +71,8 @@ function exercise(string $directory): void
     $lock = openWorkerLock($directory);
     expect(is_resource($lock) && openWorkerLock($directory) === null, 'Overlapping workers must be skipped.');
     foreach (['' => [10, 8], "TAXI_OUT_MIN=\nTAXI_IN_MIN=" => [10, 8],
-        'ARRIVAL_ETA_BUFFER_MIN=12' => [10, 12], "TAXI_IN_MIN=\nARRIVAL_ETA_BUFFER_MIN=12" => [10, 8],
-        "TAXI_OUT_MIN=0\nTAXI_IN_MIN=120\nARRIVAL_ETA_BUFFER_MIN=12" => [0, 120]] as $env => $expected) {
+        'TAXI_IN_MIN=12' => [10, 12],
+        "TAXI_OUT_MIN=0\nTAXI_IN_MIN=120" => [0, 120]] as $env => $expected) {
         file_put_contents($directory . '/.env', $env);
         $config = Config::load($directory, useEnvironment: false);
         expect([$config->taxiOutMinutes(), $config->taxiInMinutes()] === $expected, 'Apply taxi defaults and overrides.');
