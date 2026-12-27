@@ -6,10 +6,10 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 
 1. Keep VATSIM and IVAO separate. Prefer the booking's selected network.
 2. Lead with the confirmed ATC callsign. Use the booked alias only when it alone is reachable and unclaimed.
-3. Pair two live parked bookings after two observations within 10 m with identical route, type and nonempty registration. Keep scheduled bookings separate.
+3. Pair two live parked bookings after two observations within 11.2 m with identical route, type and nonempty registration. Keep scheduled bookings separate.
 4. Allow a different callsign or a different type, never both.
 5. Require the same origin and destination before departure. Once airborne, follow confirmed ATC changes. Treat ZZZZ as unknown.
-6. A stationary planless namesake within 10 m is provisional.
+6. A stationary planless ATC namesake within 11.2 m is provisional.
 7. A valid plan may finish that association during taxi.
 8. The same applies in flight with continuity of pilot and session.
 
@@ -32,9 +32,11 @@ A booking ID identifies a leg. A network session identifies a connection. A Hopp
 
 A unique scheduled booking may preview a fresh SI session with matching callsign, origin and type before SI reports its destination. Evidence of flight prevents this preview. Keep the booked destination and Scheduled phase until SI supplies a plan. Recheck on each refresh and separate conflicting plans. The preview does not authorize dispatch.
 
+SI reports airspeed, which can reflect wind at the stand. With nonzero airspeed, OPS looks for fixes within 3 m of the first ground position over at least 60 seconds in the same SI session. A gap over 180 seconds restarts this check. Movement beyond 3 m counts as leaving the stand even at zero airspeed.
+
 For live flights, require a unique callsign or confirmed alias, matching origin and compatible type. Ignore SI registration. A missing destination is acceptable. A conflicting plan breaks the link. A confirmed session stays linked if its destination or position goes missing.
 
-21. Two parked aircraft within 10 m can match immediately on first contact. After movement or a change of SI session, require two fresh observations at least 60 seconds apart. Allow 10 m if either feed still shows the aircraft at the stand, 100 m during reported pushback, 300 m during taxi and 10 NM if both show it airborne. Standalone VATSIM and IVAO tracks use the taxi limit when the feed cannot distinguish pushback from taxi. A taxi stop does not reset movement. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
+21. A parked SI aircraft at zero airspeed can match immediately within 25 m on first contact. After movement or a change of SI session, require two fresh observations at least 60 seconds apart. Allow 25 m if either feed still shows the aircraft at the stand, 100 m during reported pushback, 300 m during taxi and 10 NM if both show it airborne. Standalone VATSIM and IVAO tracks use the taxi limit when the feed cannot distinguish pushback from taxi. A taxi stop does not reset movement. Only SI accepts these variant pairs in either direction for previews and confirmed links — A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. The booked designator remains authoritative.
 22. Accept an uncontested booked or confirmed ATC alias.
 23. Accept the original or confirmed diversion destination.
 24. Keep the last confirmed diversion during ZZZZ and suspend destination messages.
@@ -50,7 +52,7 @@ For live flights, require a unique callsign or confirmed alias, matching origin 
 31. Keep Arrived while the same network session and plan remain.
 32. Show a new Preflight separately until the plan changes.
 33. Release the old leg on a new plan, including without a new booking.
-34. Before first movement, one unambiguous exact parked match suffices at 0 kt within 10 lateral metres. Require two observations for an alias or type discrepancy.
+34. Before first movement, one unambiguous exact parked match suffices at 0 kt within 11.2 lateral metres. Require two observations for an alias or type discrepancy.
 
 ## Using a confirmed match
 

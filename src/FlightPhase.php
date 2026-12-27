@@ -212,6 +212,26 @@ final class FlightPhase
                 ? AircraftSpeeds::landing($pilot['aircraft'] ?? null, $destination['distance'] ?? null, $speed, $stamp) : null];
     }
 
+    private static function validPosition(array $position): bool
+    {
+        [$lat, $lon] = $position;
+        return is_numeric($lat) && abs((float) $lat) < 90 && is_numeric($lon) && abs((float) $lon) <= 180;
+    }
+
+    public static function withinMetres(array $left, array $right, float $metres): bool
+    {
+        if (!self::validPosition($left) || !self::validPosition($right)) {
+            return false;
+        }
+        [$lat, $lon] = $left;
+        [$otherLat, $otherLon] = $right;
+        $dLat = $lat - $otherLat;
+        $dLon = abs($lon - $otherLon);
+        $dLon = min($dLon, 360 - $dLon) * cos(deg2rad(($lat + $otherLat) / 2));
+        // Compare unrounded coordinates. Allow only floating point noise at the boundary.
+        return $dLat ** 2 + $dLon ** 2 <= (($metres + 1e-8) / 111195) ** 2;
+    }
+
     public static function sayIntentions(array $flight, array $previous, int $now): array
     {
         $id = $flight['flight_id'] ?? null;
@@ -220,8 +240,21 @@ final class FlightPhase
         if ((!is_int($id) && !is_string($id)) || !is_numeric($altitude) || !is_numeric($height) || $height < 0) {
             return [];
         }
-        $moving = (($previous['identity'][0] ?? null) === (string) $id && !empty($previous['off_blocks']))
-            || $height > 100 || (is_numeric($flight['airspeed'] ?? null) && $flight['airspeed'] > 0);
+        // SI reports airspeed, which can be nonzero at the gate. Keep one fixed reference
+        // per connection so even a slow pushback accumulates beyond position jitter.
+        $sameSession = ($previous['identity'][0] ?? null) === (string) $id;
+        $moving = $height > 100 || ($sameSession && !empty($previous['off_blocks']));
+        $stand = [];
+        $position = [$flight['lat'] ?? null, $flight['lon'] ?? null];
+        if (!$moving && $height <= 50 && self::validPosition($position)) {
+            $age = $now - ($previous['stamp'] ?? 0);
+            $anchor = $sameSession && $age >= 0 && $age <= 180 ? ($previous['stand_fix'] ?? null) : null;
+            if ($anchor !== null && $age > 0 && !self::withinMetres($anchor, $position, 3)) {
+                $moving = true;
+            } else {
+                $stand = ['stand_fix' => $anchor ?? $position, 'stand_since' => $anchor === null ? $now : $previous['stand_since']];
+            }
+        }
         $identity = [(string) $id, $flight['origin'] ?? null, $flight['final_destination'] ?? null];
         if (($previous['identity'] ?? null) !== $identity) {
             $previous = [];
@@ -237,7 +270,7 @@ final class FlightPhase
         $landingAt = $previous['landing_at'] ?? ($height <= 100 && is_numeric($flight['landing_rate'] ?? null)
             && (float) $flight['landing_rate'] !== 0.0 ? $now : null);
         return ['identity' => $identity, 'stamp' => $now, 'altitude' => (float) $altitude, 'phase' => $phase,
-            'airborne' => $height > 100, 'off_blocks' => $moving, 'landing_at' => $landingAt];
+            'airborne' => $height > 100, 'off_blocks' => $moving, 'landing_at' => $landingAt] + $stand;
     }
 
     private static function verticalRate(float $altitude, int $stamp, array $previous): ?float

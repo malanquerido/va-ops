@@ -265,11 +265,13 @@ final class FlightFeeds
             }
             $low = is_numeric($height) && $height >= 0 && $height <= 50;
             $slow = is_numeric($speed) && $speed >= 0 && $speed < 45;
+            $since = $row['sample']['stand_since'] ?? null;
+            $stationary = $since !== null && $this->now - $since >= 60;
             $this->tracks['sayintentions'][$callsign] = $row + [
-                'on_ground' => $low && $slow,
+                'on_ground' => $low && ($slow || $stationary),
                 'ground_unknown' => (!is_numeric($height) || !is_numeric($speed))
                     && (!is_numeric($height) || $low) && (!is_numeric($speed) || $slow),
-                'parked' => $low && $slow && (float) $speed === 0.0,
+                'parked' => $low && ($stationary || ($slow && (float) $speed === 0.0)),
                 'position' => [$flight['lat'] ?? null, $flight['lon'] ?? null],
                 'stamp' => $this->now,
             ];

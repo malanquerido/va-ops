@@ -9,12 +9,14 @@ final class FlightMatching
     public const RECONNECT_SECONDS = 86400;
 
     private const MAX_TRACK_AGE = 180;
-    private const RELINK_RADIUS = 10 * 1852 / 111195;
-    private const PUSHBACK_RADIUS_DEGREES = 100 / 111195;
-    private const TAXI_RADIUS_DEGREES = 300 / 111195;
-    private const PARKED_RADIUS_DEGREES = 10 / 111195;
-    // Each latitude band is just over 11 metres. A 10 m neighbour can only be one band away.
-    private const BANDS_PER_DEGREE = 10000;
+    private const RELINK_METRES = 10 * 1852;
+    private const STAND_METRES = 11.2;
+    private const ATC_MOVING_METRES = 10;
+    private const SI_STAND_METRES = 25;
+    private const PUSHBACK_METRES = 100;
+    private const TAXI_METRES = 300;
+    // A band must be wider than the ATC stand radius so adjacent bands cover every candidate.
+    private const BANDS_PER_DEGREE = 9000;
 
     public static function crews(array &$bookings, array $previous, int $now): array
     {
@@ -40,7 +42,8 @@ final class FlightMatching
             $same = ($old['other'] ?? null) === $other && ($old['route'] ?? '') === self::route($a)
                 && ($old['reg'] ?? '') === self::registration($a);
             $confirmed = $same && $old['confirmed'];
-            if (!$confirmed && (!self::atStand($a) || !self::atStand($b) || !self::near($a['position'], $b['position']))) {
+            if (!$confirmed && (!self::atStand($a) || !self::atStand($b)
+                || !FlightPhase::withinMetres($a['position'], $b['position'], self::STAND_METRES))) {
                 continue;
             }
             $confirmed = $confirmed || ($same && $now > $old['stamp'] && $now - $old['stamp'] <= self::MAX_TRACK_AGE);
@@ -121,7 +124,7 @@ final class FlightMatching
                     && !empty($b['arrival']) && ($b['arrival'] === $t['arrival'] || $t['arrival'] === 'ZZZZ');
                 if ($known) {
                     $handover = isset($b['crew']) && $key === $old['key'] && $sameRoute && $sameType
-                        && self::near($b['position'], $t['position'], self::RELINK_RADIUS);
+                        && FlightPhase::withinMetres($b['position'], $t['position'], self::RELINK_METRES);
                     if ((!$continuity && !$handover) || (!empty($b['landed']) && !$sameSession)
                         || (!$planless && ($t['departure'] !== $b['departure'] || empty($t['arrival'])
                             || (!$sameRoute && empty($b['airborne']) && $t['arrival'] !== ($old['destination'] ?? null))))) {
@@ -134,7 +137,8 @@ final class FlightMatching
                     }
                     $provisional = $sameSession && $continuity && !empty($old['provisional']) && $sameCall;
                     $stand = self::atStand($b) && self::atStand($t) && ($old['mode'] ?? '') !== 'taxi';
-                    if (!$provisional && !self::near($b['position'], $t['position'])) {
+                    $limit = $stand ? self::STAND_METRES : self::ATC_MOVING_METRES;
+                    if (!$provisional && !FlightPhase::withinMetres($b['position'], $t['position'], $limit)) {
                         continue;
                     }
                     if (!$provisional && !$stand) {
@@ -164,7 +168,7 @@ final class FlightMatching
                 $key = $index[$other]['call'][ActiveFlights::callsign($old['key'])] ?? null;
                 $t = $tracks[$other][$key] ?? null;
                 if ($absent && $t && self::route($b) !== null && self::route($b) === self::route($t)
-                    && self::near($b['position'], $t['position'], self::RELINK_RADIUS)) {
+                    && FlightPhase::withinMetres($b['position'], $t['position'], self::RELINK_METRES)) {
                     $hold['switch'] = [$t['session'], $t['stamp']];
                     if ($now - $hold['absent'] >= 120 && ($old['switch'][0] ?? null) === $t['session']
                         && $old['switch'][1] < $t['stamp']) {
@@ -382,12 +386,12 @@ final class FlightMatching
             return false;
         }
         $radius = match (true) {
-            $atStand => self::PARKED_RADIUS_DEGREES,
-            $airborne && $siAirborne => self::RELINK_RADIUS,
-            FlightPhase::pushback($leg['phase'] ?? $leg['sample']['phase'] ?? null) => self::PUSHBACK_RADIUS_DEGREES,
-            default => self::TAXI_RADIUS_DEGREES,
+            $atStand => self::SI_STAND_METRES,
+            $airborne && $siAirborne => self::RELINK_METRES,
+            FlightPhase::pushback($leg['phase'] ?? $leg['sample']['phase'] ?? null) => self::PUSHBACK_METRES,
+            default => self::TAXI_METRES,
         };
-        return self::near($leg['position'], $track['position'], $radius);
+        return FlightPhase::withinMetres($leg['position'], $track['position'], $radius);
     }
 
     public static function trackers(array $bookings, array $tracks, array $matches, array $previous, int $now): array
@@ -573,25 +577,5 @@ final class FlightMatching
     {
         return $track['session'] !== '' && $track['stamp'] !== null
             && $track['stamp'] >= $now - self::MAX_TRACK_AGE && $track['stamp'] <= $now + 15;
-    }
-
-    private static function near(array $left, array $right, float $radius = self::PARKED_RADIUS_DEGREES): bool
-    {
-        [$lat, $lon] = $left;
-        [$otherLat, $otherLon] = $right;
-        foreach ([$lat, $otherLat] as $value) {
-            if (!is_numeric($value) || !is_finite((float) $value) || abs((float) $value) >= 90) {
-                return false;
-            }
-        }
-        foreach ([$lon, $otherLon] as $value) {
-            if (!is_numeric($value) || !is_finite((float) $value) || abs((float) $value) > 180) {
-                return false;
-            }
-        }
-        $dLat = $lat - $otherLat;
-        $dLon = abs($lon - $otherLon);
-        $dLon = min($dLon, 360 - $dLon) * cos(deg2rad(((float) $lat + (float) $otherLat) / 2));
-        return $dLat ** 2 + $dLon ** 2 <= $radius ** 2;
     }
 }

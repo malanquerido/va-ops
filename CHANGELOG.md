@@ -21,6 +21,7 @@
 - OPS limits sign-in attempts, public API traffic, incoming Hoppie messages and automated replies. Pilots can request different airports or update delay reports immediately. Repeated commands and excess incoming messages are discarded before storage.
 - OPS requires a fresh sign-in after seven days. Existing sessions without a fixed deadline require sign-in after the upgrade.
 - ARRINFO reports estimated landing time (ELDT) as cockpit ETA. OPS and connections use estimated gate arrival (EIBT). `TAXI_OUT_MIN` and `TAXI_IN_MIN` are required. Set each to 0–30 whole minutes.
+- Stand matching allows 11.2 m for ATC and shared cockpits and 25 m for SayIntentions. OPS uses position changes to distinguish taxiing from wind at the stand.
 - OPS can now link vAMSYS to VATSIM or IVAO during pushback and taxi before take-off, including stops. Matching flight details and two consecutive positions within 10 m at least 60 seconds apart are required.
 - SayIntentions can match related aircraft variants without a destination or matching registration. Joining a flight already under way requires two observations within 100 m during reported pushback, 300 m during taxi or 10 NM in flight. Provisional matches show a yellow question mark and split if later flight plans conflict.
 - Scheduled bookings use the regular FLT INFO layout and show when Pegasus tracking or completion is pending. Unmatched bookings disappear two hours after off-block time. Arrived bookings stay linked to their continuing network session.

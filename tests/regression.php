@@ -390,12 +390,12 @@ function exerciseFlightMatching(): void
         $booking = ['callsign' => 'EXV14C3', 'network' => strtoupper($source), 'parked' => true,
             'departure' => 'EDLW', 'arrival' => 'EDDF', 'aircraft' => 'A319', 'position' => [51.52, 7.61]];
         $track = ['session' => 'connection-1', 'pilot_id' => '1234567', 'stamp' => $now,
-            'at_origin' => true] + $booking;
+            'at_origin' => true, 'position' => [51.5201, 7.61]] + $booking;
         $first = FlightMatching::correlate([1401 => $booking], [$source => [$key => $track]], [], $now);
         expect(!$first[$source][1401]['ready'], 'A parked observation is only provisional.');
         $track['stamp'] = $now + 60;
         $confirmed = FlightMatching::correlate([1401 => $booking], [$source => [$key => $track]], $first, $now + 60);
-        expect($confirmed[$source][1401]['ready'], 'Confirm the unique near-zero parked pair on a second update.');
+        expect($confirmed[$source][1401]['ready'], 'Confirm a unique parked alias one latitude step away on a second update.');
 
         $airborne = array_replace($booking, ['airborne' => true, 'parked' => false, 'position' => [45.1, -30.0]]);
         $returnAt = $now + 18000;
@@ -465,8 +465,18 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         FlightMatching::correlate([21 => $leg], ['vatsim' => [$key => ['stamp' => $now + $after] + $update + $t]], $old, $now + $after);
     $first = $run($b, []);
     expect($first['vatsim'][21]['ready'], 'An exact parked fix is immediately usable.');
-    foreach ([['position' => [53.0001, 10]], ['departure' => 'EDDM'], ['arrival' => 'EDDM']] as $conflict) {
-        expect(!$run($b, $conflict), 'Refuse ground conflicts and lateral separation over ten metres.');
+    expect($run($b, ['position' => [53.0001, 10]])['vatsim'][21]['ready']
+        && $run($b, ['position' => [53 + 11.2 / 111195, 10]])['vatsim'][21]['ready'],
+        'Accept a fourth-decimal step and include the exact stand boundary.');
+    // Different callsigns force the latitude index lookup. These fixes straddle two old band edges.
+    $edge = ['position' => [53.0000999, 10]] + $b;
+    $alias = ['position' => [53.0002001, 10]];
+    $candidate = $run($edge, $alias, [], 0, 'EXV22');
+    expect(!$candidate['vatsim'][21]['ready'] && $run($edge, $alias, $candidate, 60, 'EXV22')['vatsim'][21]['ready'],
+        'Find a nearby alias across latitude bands and still require a second observation.');
+    foreach ([['position' => [53.000101, 10]], ['position' => [53.0001, 10.0001]],
+        ['departure' => 'EDDM'], ['arrival' => 'EDDM']] as $conflict) {
+        expect(!$run($b, $conflict), 'Refuse ground conflicts and lateral separation over 11.2 metres.');
     }
     expect(!$run($air, ['parked' => false]), 'Never start an ATC association airborne.');
     $bothNetworks = FlightMatching::correlate([21 => $b], ['ivao' => ['EXV21:ivao' => $t], 'vatsim' => ['EXV21' => $t]], [], $now);
@@ -536,7 +546,7 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     $hold = $switch($first, 60, true);
     expect(empty($switch($hold, 179, true)['ivao']) && empty($switch($switch($hold, 120, false), 180, true)['ivao'])
         && $switch($hold, 180, true)['ivao'][21]['ready'], 'Require 120 seconds of observed absence. An outage resets the clock.');
-    $crew = [21 => $b, 22 => ['session' => '22', 'callsign' => 'EXV22', 'altitude' => 999] + $b];
+    $crew = [21 => $b, 22 => ['session' => '22', 'callsign' => 'EXV22', 'altitude' => 999, 'position' => [53.0001, 10]] + $b];
     $stoppedCrew = $crew;
     $stoppedCrew[21]['off_blocks_at'] = $now - 60;
     expect(!FlightMatching::crews($stoppedCrew, [], $now), 'Do not form a new shared cockpit at a taxi stop.');
@@ -629,9 +639,10 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         && !FlightMatching::trackers([21 => $b, 22 => $b], $planless, [], [], $now)
         && !FlightMatching::trackers([], $planless + ['ivao' => ['EXV21:ivao' => $t]] + $atc, [], [], $now),
         'A planless SI session can join standalone ATC but cannot choose between bookings or networks.');
-    expect(!FlightMatching::trackers([21 => $b], ['sayintentions' => ['EXV21' =>
-        ['arrival' => null, 'position' => [53.0001, 10]] + $t]], [], [], $now),
-        'Keep parked SI aircraft more than ten metres away separate.');
+    $parkedSi = static fn (float $metres) => FlightMatching::trackers([21 => $b], ['sayintentions' => ['EXV21' =>
+        ['arrival' => null, 'position' => [53 + $metres / 111195, 10]] + $t]], [], [], $now);
+    expect($parkedSi(25)[21]['ready'] && !$parkedSi(25.01),
+        'Only SI can match at 25 metres. Keep more distant parked trackers separate.');
     expect($delivery->reserveArrival('9021', 'EDDF'), 'Reserve the original arrival.');
     $delivery->finishArrival('9021', true, 'EDDF');
     expect(!$delivery->reserveArrival('9021', 'EDDF') && $delivery->reserveArrival('9021', 'EDDM')
@@ -1049,6 +1060,17 @@ function exercisePlanlessTracker(Cache $cache): void
         'Keep the same live pair through missing coordinates and a destination appearing and disappearing.');
     expect(count($publish(240, $leg, ['final_destination' => 'EDDM'] + $moving)) === 2,
         'Split immediately if SI supplies a conflicting destination.');
+
+    $leg['progress'] = ['currentPhase' => 'Preflight', 'groundSpeed' => 0, 'latitude' => 60.317, 'longitude' => 24.961];
+    $wind = ['flight_id' => 501, 'airspeed' => 18, 'lat' => 60.3172] + $tracker;
+    expect(count($publish(300, $leg, $wind)) === 2 && count($publish(359, $leg, $wind)) === 2
+        && count($publish(360, $leg, ['airspeed' => 24, 'lat' => 60.31721] + $wind)) === 1,
+        'Confirm a stationary SI session in wind after a minute of stable fixes inside the SI stand radius.');
+    $push = ['flight_id' => 502, 'airspeed' => 8] + $tracker;
+    expect(count($publish(420, $leg, $push)) === 2
+        && count($publish(480, $leg, ['lat' => 60.3171] + $push)) === 2
+        && count($publish(540, $leg, ['lat' => 60.3171, 'airspeed' => 0] + $push)) === 2,
+        'Do not match a moving SI aircraft or a taxi stop to a parked booking.');
 }
 
 function exerciseScheduledMatching(Cache $cache): void
@@ -1633,11 +1655,18 @@ function exerciseFlightPhases(Cache $cache): void
     expect(FlightPhase::vamsys(['progress' => ['currentPhase' => 'Preflight']]) === 'Preflight'
         && FlightPhase::vamsys(['progress' => ['currentPhase' => 'Pushing Back']]) === 'Pushing Back',
         'Keep the flight phase label supplied by vAMSYS.');
-    $tracker = ['flight_id' => 22, 'origin' => 'EDDH', 'final_destination' => 'EGLL'];
+    $tracker = ['flight_id' => 22, 'origin' => 'EDDH', 'final_destination' => 'EGLL', 'lat' => 53, 'lon' => 10];
     $first = FlightPhase::sayIntentions($tracker + ['altitude_agl' => 0, 'altitude' => 53], [], $now);
     $second = FlightPhase::sayIntentions($tracker + ['altitude_agl' => 2200, 'altitude' => 2350], $first, $now + 60);
     $ground = $tracker + ['altitude_agl' => 0, 'altitude' => 53];
-    $rolling = FlightPhase::sayIntentions(['airspeed' => 5] + $ground, $first, $now + 60);
+    $wind = FlightPhase::sayIntentions(['airspeed' => 15, 'lat' => 53.00002] + $ground, $first, $now + 30);
+    expect(!$wind['off_blocks'] && $wind['stand_since'] === $now, 'Ignore wind and small SI position jitter.');
+    $stale = FlightPhase::sayIntentions($ground, $first, $now + 181);
+    $missing = FlightPhase::sayIntentions(['lon' => null] + $ground, $first, $now + 60);
+    expect($stale['stand_since'] === $now + 181 && !isset($missing['stand_since']),
+        'Never count stale or missing coordinates as evidence of a stable stand position.');
+    $rolling = FlightPhase::sayIntentions(['airspeed' => 0, 'lat' => 53.00004] + $ground, $wind, $now + 60);
+    expect($rolling['off_blocks'], 'Measure cumulative displacement even with zero indicated airspeed.');
     $hold = FlightPhase::sayIntentions(['airspeed' => 0] + $ground, $rolling, $now + 120);
     expect($hold['off_blocks'] && !FlightPhase::sayIntentions(['flight_id' => 23] + $ground, $hold, $now + 180)['off_blocks'],
         'Remember movement through a taxi stop only for the same SI flight.');
