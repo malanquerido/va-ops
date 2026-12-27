@@ -58,58 +58,6 @@ final readonly class Flight
         return preg_match('~^([A-Z0-9]{2,6})(?:/|$)~D', strtoupper($this->aircraft ?? ''), $match) ? $match[1] : null;
     }
 
-    /** @return array{label: string, value: string, estimated: bool, description: string, basis?: ?string, forecast?: array}|null */
-    public function timing(): ?array
-    {
-        $flight = $this->row;
-        $vamsys = $this->booking;
-        $network = $this->atc;
-        $sample = $network['sample'] ?? [];
-        $landingAt = $sample['landing_at'] ?? $flight['sayintentions']['sample']['landing_at'] ?? null;
-        if (!empty($vamsys['landed']) || $landingAt !== null) {
-            $ata = $vamsys['ata'] ?? null;
-            $observed = $ata === null && $landingAt !== null;
-            return ['label' => $observed ? 'ALDT' : 'ATA', 'value' => $ata ?? ($landingAt === null ? '—' : gmdate('Hi', $landingAt) . 'Z'),
-                'estimated' => $observed, 'description' => $observed
-                    ? 'Actual landing time (ALDT), approximated from the first ground observation.' : 'Actual time of arrival (ATA).'];
-        }
-        $forecast = FlightForecast::arrival($flight);
-        if (!empty($vamsys['airborne']) || !empty($sample['airborne']) || !empty($flight['sayintentions']['sample']['airborne'])) {
-            $label = $vamsys === [] && isset($forecast['eldt']) ? 'ELDT' : 'ETA';
-            return ['label' => $label, 'value' => $label === 'ELDT' ? $forecast['eldt'] : ($forecast['value'] ?? '—'),
-                'estimated' => false, 'forecast' => $forecast,
-                'basis' => $forecast['basis'] ?? null,
-                'description' => ($label === 'ELDT' ? 'Estimated landing time (ELDT).' : 'Estimated time of arrival (ETA).')
-                    . ($forecast ? ' Based on ' . $forecast['basis'] . '.' : '')];
-        }
-        $departure = FlightForecast::departure($flight);
-        $basis = $departure['label'] ?? null;
-        if ($departure === null && !isset($vamsys['sta'])) {
-            return null;
-        }
-        $timing = [
-            'label' => match ($basis) {
-                'TSAT', 'ATD', 'AOBT', 'CTOT' => $basis,
-                null => 'STD',
-                default => 'OBT',
-            },
-            'value' => $departure['value'] ?? $vamsys['std'] ?? '—', 'estimated' => false,
-            'description' => match ($basis) {
-                'TOBT' => 'Target off-block time (TOBT) from vIFF.',
-                'TSAT' => 'Target start-up approval time (TSAT) from vIFF.',
-                'ATD' => 'Actual departure time (ATD) from vAMSYS.',
-                'AOBT' => 'Actual off-block time (AOBT), approximated from first observed movement.',
-                'CTOT' => 'Calculated take-off time (CTOT) from vIFF.',
-                'EOBT' => 'Estimated off-block time (EOBT) from the flight plan.',
-                default => 'Scheduled departure time (STD).',
-            },
-        ];
-        if ($forecast !== null && (isset($vamsys['sta']) || in_array($basis, ['CTOT', 'AOBT'], true))) {
-            $timing['forecast'] = $forecast;
-        }
-        return $timing;
-    }
-
     /** Use the matched booking ID even when ATC and Hoppie use different callsigns. */
     public function briefing(array $map): array
     {

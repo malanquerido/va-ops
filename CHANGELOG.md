@@ -11,7 +11,7 @@
 - View origin and destination METARs in FLT INFO while the rest of the briefing remains available. If a refresh fails, OPS marks the cached report and keeps it for up to 30 minutes.
 - See both pilots of a confirmed shared cockpit and the original and diverted destinations in Flights and FLT INFO. OPS recalculates arrival advice and connections once a diversion is confirmed.
 - Open FLT INFO from matched ACARS messages. Conversations follow the confirmed flight through callsign changes and stay separate when another flight reuses the callsign.
-- Review estimated and observed runway times, gate times and the forecast source in FLT INFO. OPS uses departure delays and current vIFF targets before cruise, then groundspeed and aircraft-specific speed profiles when available.
+- Flights and the public widget show gate times. FLT INFO lists gate and runway events in order. Hover or tap an OPS time for its source and calculation. OPS uses departure delays and current vIFF targets before cruise, then groundspeed and aircraft-specific speed profiles when available.
 - **Upgrade:** Deploy the full release, including `httpdocs/`, `src/` and `migrations/` together. The next cron run backs up affected SQLite databases before applying upgrades in order. OPS rotates migration, manual and pre-restore backups separately. See [SQLite upgrades and recovery](docs/database-upgrades.md) for dry runs, manual backups and restoration.
 
 ### Changed
@@ -28,7 +28,7 @@
 - OPS uses the reachable Hoppie callsign, flags conflicts in Flight Watch and can send a callsign reminder. Logon acknowledgements take priority over other automatic messages.
 - After landing, OPS expires pending automatic TELEX and waits for fresh contact on the same Hoppie network. Landing holds expire after 24 hours.
 - OPS refreshes runway and weather information before sending queued ARRINFO, checks UKCP even without arrival ATIS and uses IVAO controller ATIS for departure and arrival advice on IVAO.
-- OPS retires off-block targets at pushback and CTOT at takeoff. It uses confirmed vIFF times for up to 15 minutes and clears inactive sessions after 30 minutes.
+- OPS retires off-block targets at pushback and keeps the last assigned CTOT visible after take-off for reference. It uses confirmed vIFF times for up to 15 minutes and clears inactive sessions after 30 minutes.
 - OPS retains delivery state for up to 48 hours, cron events for 30 days and message history for up to 365 days.
 
 ### Removed

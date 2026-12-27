@@ -62,17 +62,7 @@ final class ActiveFlights
         }
         if ($this->delivery !== null && !empty($snapshot['sources']['vatsim'])) {
             foreach ($snapshot['flights'] as &$flight) {
-                $session = $flight['vatsim']['viff_session'] ?? null;
-                if ($session !== null) {
-                    $times = $this->delivery->viffTimings($session, $now, $flight);
-                    if (!$times['airborne']) {
-                        foreach (['tobt', 'tsat', 'ctot'] as $name) {
-                            if (isset($times[$name]) && ($name !== 'tsat' || $times['is_cdm'] !== false)) {
-                                $flight['vatsim'][$name] = $times[$name] . 'Z';
-                            }
-                        }
-                    }
-                }
+                $this->applyViff($flight, $now);
             }
             unset($flight);
         }
@@ -155,9 +145,26 @@ final class ActiveFlights
         return $snapshot;
     }
 
-    public static function timing(array $flight, array $sources): ?array
+    private function applyViff(array &$row, int $now): void
     {
-        return Flight::fresh($flight, $sources)->timing();
+        $session = $row['vatsim']['viff_session'] ?? null;
+        if ($session === null || $this->delivery === null) {
+            return;
+        }
+        $times = $this->delivery->viffTimings($session, $now, $row);
+        foreach (['tobt', 'tsat', 'ctot', 'assigned_ctot'] as $name) {
+            unset($row['vatsim'][$name]);
+            if (isset($times[$name]) && ($name !== 'tsat' || $times['is_cdm'] !== false)) {
+                $row['vatsim'][$name] = $times[$name] . 'Z';
+            }
+        }
+        if (isset($row['vamsys']) && empty($row['vatsim']['provisional'])) {
+            if (isset($times['assigned_ctot'])) {
+                $row['vamsys']['assigned_ctot'] = $times['assigned_ctot'] . 'Z';
+            } elseif (!$times['airborne']) {
+                unset($row['vamsys']['assigned_ctot']);
+            }
+        }
     }
 
     public function publish(
@@ -223,8 +230,9 @@ final class ActiveFlights
                 $progress = $flight['progress'] ?? [];
                 $phase = FlightPhase::vamsys($flight);
                 $phaseKey = strtolower($phase ?? '');
-                $ata = FlightPhase::utcTime($progress['ata'] ?? null);
-                $landed = $ata !== null || in_array($phaseKey, ['landed', 'taxiing to gate', 'arrived', 'on blocks'], true);
+                $taxiIn = FlightPhase::taxiIn($phase);
+                $ata = $taxiIn ? null : FlightPhase::utcTime($progress['ata'] ?? null);
+                $landed = $taxiIn || $ata !== null || in_array($phaseKey, ['arrived', 'on blocks', 'completed'], true);
                 $airborne = in_array($phaseKey, ['airborne', 'departing', 'takeoff', 'taking off', 'take off', 'climb', 'climbing',
                     'cruise', 'cruising', 'descending', 'arriving', 'approach', 'landing'], true)
                     || (!empty($progress['atd']) && $phaseKey !== 'preflight' && !FlightPhase::taxiOut($phase));
@@ -233,6 +241,11 @@ final class ActiveFlights
                 $prior = $priorBySource['vamsys'][$callsign] ?? [];
                 $session = (string) ($flight['bookingId'] ?? '');
                 $flightId = $flight['flightId'] ?? $flight['flight_id'] ?? null;
+                $sameLeg = $session !== '' && ($prior['session'] ?? null) === $session
+                    && ($prior['departure'] ?? null) === $departure && ($prior['flight_id'] ?? null) === $flightId;
+                $events = $sameLeg ? array_intersect_key($prior, array_flip([
+                    'assigned_ctot', 'off_source', 'off_blocks_at', 'takeoff_at', 'takeoff_source', 'landing_at', 'landing_source',
+                ])) : [];
                 if (($prior['session'] ?? null) !== $session || ($prior['flight_id'] ?? null) !== $flightId
                     || ($prior['departure'] ?? null) !== $departure
                     || ($prior['arrival'] ?? null) !== $arrival
@@ -257,7 +270,8 @@ final class ActiveFlights
                     'aircraft' => $flight['aircraft']['code'] ?? null,
                     'std' => FlightPhase::utcTime($progress['std'] ?? null),
                     'atd' => FlightPhase::utcTime($progress['atd'] ?? null),
-                    'off_blocks_at' => $prior['off_blocks_at'] ?? (FlightPhase::taxiOut($phase) && empty($progress['atd']) ? $now : null),
+                    'off_blocks_at' => $events['off_blocks_at'] ?? $prior['off_blocks_at']
+                        ?? (FlightPhase::taxiOut($phase) && empty($progress['atd']) ? $now : null),
                     'sta' => FlightPhase::utcTime($progress['sta'] ?? null),
                     'distance' => $progress['distanceRemaining'] ?? null,
                     'groundspeed' => $progress['groundSpeed'] ?? null,
@@ -275,6 +289,7 @@ final class ActiveFlights
                     'flight_id' => $flightId, 'session' => $session,
                     'network' => strtoupper((string) ($flight['booking']['network'] ?? '')),
                 ];
+                $rows[$rowKey]['vamsys'] += $events;
                 $id = $rows[$rowKey]['vamsys']['session'];
                 if ($id !== '') {
                     $bookings[$id] = $rows[$rowKey]['vamsys'] + [
@@ -398,6 +413,7 @@ final class ActiveFlights
                             'route' => $flight['flight_plan_route'] ?? null,
                             'flight_rules' => $flight['flight_rules'] ?? null,
                             'altitude' => $flight['altitude'] ?? null,
+                            'taxi_in' => $taxiInMinutes,
                             'airspeed' => $flight['airspeed'] ?? null,
                             'heading' => $flight['heading'] ?? null,
                             'assigned_squawk' => $flight['assigned_transponder'] ?? null,
@@ -534,6 +550,26 @@ final class ActiveFlights
             unset($details);
         }
         unset($flight);
+        foreach ($rows as &$row) {
+            $this->applyViff($row, $now);
+            // Keep event times with the matched booking if the network disconnects before on-block.
+            if (empty($row['vamsys']['session'])) {
+                continue;
+            }
+            foreach (['vatsim' => 'VATSIM', 'ivao' => 'IVAO', 'sayintentions' => 'SI'] as $source => $name) {
+                if (!isset($row[$source]['sample']) || !empty($row[$source]['provisional'])) {
+                    continue;
+                }
+                foreach (['off_blocks_at' => 'off_source', 'takeoff_at' => 'takeoff_source', 'landing_at' => 'landing_source'] as $field => $origin) {
+                    $stamp = $row[$source]['sample'][$field] ?? null;
+                    if ($stamp !== null && $stamp < ($row['vamsys'][$field] ?? PHP_INT_MAX)) {
+                        $row['vamsys'][$field] = $stamp;
+                        $row['vamsys'][$origin] = $name;
+                    }
+                }
+            }
+        }
+        unset($row);
         $bookingBoard = $includeBookings ? new BookingBoard($this->cache, $vamsys) : null;
         $bookingRows = $bookingBoard?->publish(
             $rows, $prefixes, $report, $now, FlightMatching::confirmedLandings($history, $tracks, $now)) ?? [];

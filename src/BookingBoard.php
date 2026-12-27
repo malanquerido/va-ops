@@ -12,6 +12,8 @@ final class BookingBoard
     private const PROGRESS_FIELDS = [
         'callsign' => true, 'departure' => true, 'arrival' => true, 'aircraft' => true, 'registration' => true,
         'name' => true, 'username' => true, 'std' => true, 'sta' => true, 'atd' => true, 'ata' => true,
+        'off_blocks_at' => true, 'off_source' => true, 'takeoff_at' => true, 'takeoff_source' => true,
+        'landing_at' => true, 'landing_source' => true, 'assigned_ctot' => true,
         'landed' => true, 'session' => true, 'network' => true, 'flight_id' => true,
     ];
     private int $remainingReferences = 4;
@@ -40,10 +42,10 @@ final class BookingBoard
             }
             $observations[$id] = ['flight' => array_intersect_key($details, self::PROGRESS_FIELDS), 'seen' => $now];
         }
-        foreach ($networkLandings as $id => $stamp) {
+        foreach ($networkLandings as $id => $event) {
             if (isset($observations[$id]['flight']) && empty($observations[$id]['flight']['landed'])) {
                 $observations[$id]['flight']['landed'] = true;
-                $observations[$id]['flight']['ata'] = gmdate('Hi', $stamp) . 'Z';
+                $observations[$id]['flight'] += $event;
                 $observations[$id]['seen'] = $now;
             }
         }
@@ -86,7 +88,7 @@ final class BookingBoard
                     'arrival' => icaoCode($arrival['icao'] ?? null), 'aircraft' => $fleet['code'] ?? null,
                     'registration' => $booking['registration'] ?? null,
                     'name' => $pilot['name'] ?? '', 'username' => $pilot['username'] ?? '',
-                    'eobt' => $eobt, 'scheduled_off_blocks_at' => $scheduledAt,
+                    'std' => $eobt, 'eobt' => $eobt, 'scheduled_off_blocks_at' => $scheduledAt,
                     'sta' => FlightPhase::utcTime($booking['arrival_time'] ?? null),
                     'network' => strtoupper((string) ($booking['network'] ?? '')), 'session' => (string) $id,
                 ];

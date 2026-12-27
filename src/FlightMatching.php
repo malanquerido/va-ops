@@ -533,7 +533,7 @@ final class FlightMatching
                 $track = $tracks[$source][$match['key']] ?? null;
                 if ($track !== null && $track['session'] === $match['session'] && self::fresh($track, $now)
                     && !empty($track['sample']['ground_at_destination']) && isset($track['sample']['landing_at'])) {
-                    $landings[$id] = $track['sample']['landing_at'];
+                    $landings[$id] = ['landing_at' => $track['sample']['landing_at'], 'landing_source' => strtoupper($source)];
                 }
             }
         }

@@ -116,6 +116,8 @@ final class DeliveryState
     public function viffTimings(string $session, int $now, array $flight = []): array
     {
         $times = $this->viffBaseline($session, $now);
+        // Keep the assignment visible without treating an expired slot as a live constraint.
+        $times['assigned_ctot'] = $times['ctot'] ?? $times['assigned_ctot'] ?? null;
         $leg = $flight['vamsys'] ?? [];
         $sample = $flight['vatsim']['sample'] ?? [];
         $times['airborne'] = (int) ($times['airborne'] || !empty($leg['airborne']) || !empty($leg['landed'])
@@ -135,6 +137,11 @@ final class DeliveryState
     public function saveViffTimings(string $session, array $times, int $now, ?array $observed = null): void
     {
         $observed ??= $times;
+        if ($times['airborne'] && isset($times['ctot'])) {
+            $times['assigned_ctot'] = $times['ctot'];
+        } elseif (!$times['airborne']) {
+            unset($times['assigned_ctot']);
+        }
         $confirmed = $times['confirmed'] ?? [];
         foreach (self::SLOTS as $field) {
             if ($times['airborne']) {
@@ -146,7 +153,7 @@ final class DeliveryState
                 $confirmed[$field] = $now;
             }
         }
-        $details = json_encode(array_intersect_key($times, array_flip(['tsat', 'runway', 'sid', 'is_cdm'])), JSON_THROW_ON_ERROR);
+        $details = json_encode(array_intersect_key($times, array_flip(['tsat', 'runway', 'sid', 'is_cdm', 'assigned_ctot'])), JSON_THROW_ON_ERROR);
         $this->departureQuery('INSERT INTO viff_timings (session, tobt, ctot, airborne, updated_at, departure_details, confirmed)
             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session) DO UPDATE SET tobt = excluded.tobt, ctot = excluded.ctot,
             airborne = excluded.airborne, updated_at = excluded.updated_at, departure_details = excluded.departure_details,

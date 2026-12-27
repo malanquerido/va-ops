@@ -57,6 +57,11 @@ final class FlightPhase
         return in_array(self::rank($phase), [2, 3], true);
     }
 
+    public static function taxiIn(?string $phase): bool
+    {
+        return self::rank($phase) === 10 || strtolower(trim($phase ?? '')) === 'landed';
+    }
+
     public static function offBlocks(?string $phase): bool
     {
         $rank = self::rank($phase);

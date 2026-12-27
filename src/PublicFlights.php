@@ -30,27 +30,17 @@ final class PublicFlights
             }
             $model = new Flight($flight);
             $vamsys = $model->booking;
-            $network = $model->atc;
-            $timing = $model->timing();
-            $departureAt = FlightForecast::offBlocksAt($flight) ?? $network['sample']['takeoff_at'] ?? null;
-            $atd = $vamsys['atd'] ?? (is_int($departureAt) ? gmdate('Hi\Z', $departureAt) : null);
-            $arrived = in_array($timing['label'] ?? null, ['ATA', 'ALDT'], true);
-            $hasArrival = $arrived || in_array($timing['label'] ?? null, ['ETA', 'ELDT'], true);
-            $departed = $atd !== null || $hasArrival;
-            $etd = $network['eobt'] ?? $vamsys['eobt'] ?? $vamsys['std'] ?? null;
-            $arrival = $hasArrival ? ($timing['forecast']['value'] ?? $timing['value'])
-                : ($timing['forecast']['value'] ?? $vamsys['eta'] ?? $network['filed_eta'] ?? null);
+            $times = new FlightTimes($model);
             $booking = $vamsys['session'] ?? '';
             $flights[] = [
-                'sort_time' => FlightPhase::utcTime($timing['value'] ?? ($departed ? $arrival : $etd)),
+                'sort_time' => $times->primary['value'] ?? null,
                 'callsign' => (string) $callsign,
                 'departure' => $model->departure,
                 'arrival' => $model->arrival,
                 'aircraft' => $model->aircraft,
                 'phase' => $model->phase,
-                'departure_time' => self::time($departed ? 'ATD' : 'ETD', $departed ? $atd : $etd, $vamsys['std'] ?? null,
-                    $atd !== null && !isset($vamsys['atd'])),
-                'arrival_time' => self::time($arrived ? 'ATA' : 'ETA', $arrival, $vamsys['sta'] ?? null, $arrived && $timing['estimated']),
+                'departure_time' => self::time($times->departure, $vamsys['std'] ?? null, FlightForecast::offBlocksAt($flight) !== null),
+                'arrival_time' => self::time($times->arrival, $vamsys['sta'] ?? null),
                 'sources' => array_keys(array_intersect_key($fresh, $flight)),
                 'tracking_links' => [
                     'vamsys' => empty($vamsys['booking_only']) && is_string($booking)
@@ -88,12 +78,13 @@ final class PublicFlights
         ];
     }
 
-    private static function time(string $kind, ?string $utc, ?string $scheduled, bool $observed): ?array
+    private static function time(?array $clock, ?string $scheduled, bool $observed = false): ?array
     {
-        if ($utc === null || $utc === '—') {
+        if ($clock === null) {
             return null;
         }
-        $time = ['kind' => $kind, 'utc' => $utc];
+        $utc = $clock['value'];
+        $time = ['kind' => $clock['label'], 'utc' => $utc];
         if ($observed) {
             $time['observed'] = true;
         }

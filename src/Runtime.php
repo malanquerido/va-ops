@@ -8,7 +8,7 @@ use RuntimeException;
 
 function loadRuntime(string $entry): void
 {
-    $core = ['Schema', 'Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightForecast', 'FlightMatching', 'FlightRegistry', 'Flight', 'RecipientResolver', 'ActiveFlights'];
+    $core = ['Schema', 'Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightForecast', 'FlightMatching', 'FlightRegistry', 'Flight', 'FlightTimes', 'RecipientResolver', 'ActiveFlights'];
     $web = ['WebSecurity', 'OpsWeb', 'OpsPage'];
     $modules = match ($entry) {
         'ops-bootstrap' => $web,

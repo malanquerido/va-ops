@@ -164,7 +164,7 @@ runCli(static function (): int {
         $boardSnapshot = null;
         $matches = [];
         if (($ops !== null || $dispatchers !== []) && $vamsys !== null) {
-            $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
+            $board = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds(), $delivery);
             $matches = $board->publish($flightMap, $vamsys, $vatsim, array_keys($routes), $report,
                 $taxiOut, $taxiIn, $sayFlights, SayIntentions::OPS_TELEX_ENABLED, $airports, ivao: $ivao, includeBookings: $ops !== null,
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,

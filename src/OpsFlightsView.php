@@ -58,7 +58,7 @@ function flightListQuery(): array
 function flightWatchDelay(array $leg, ?array $timing): ?int
 {
     $label = $timing['label'] ?? '';
-    if (!in_array($label, ['ETA', 'OBT', 'TSAT', 'ATD', 'AOBT', 'CTOT'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])) {
+    if (!in_array($label, ['ETD', 'ETA', 'OBT', 'TSAT', 'ATD', 'AOBT', 'CTOT'], true) || !empty($leg['landed']) || !empty($leg['no_live_telex'])) {
         return null;
     }
     $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
@@ -75,13 +75,14 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
         $model = Flight::fresh($flight, $snapshot['sources']);
         [$pilot, $profile] = activeFlightPilot($flight, $snapshot['sources'], $callsign);
         $leg = $model->booking;
-        $timing = $model->timing();
+        $times = new FlightTimes($model);
+        $timing = $times->primary;
         $rows[] = [
             'flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'pilot' => $pilot, 'profile' => $profile,
             'origin' => $model->departure, 'destination' => $model->arrival, 'designator' => $model->designator(),
             'actual' => $leg['phase'] ?? null, 'estimated' => $model->estimatedPhase,
             'phaseSource' => isset($model->atc['sample']['phase']) ? (isset($model->row['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
-            'timing' => $timing,
+            'timing' => $timing, 'times' => array_filter([$times->departure, $times->arrival]), 'airborne' => $times->airborne,
             'delay' => flightWatchDelay($leg, $timing),
             'firstConnection' => ($timing['label'] ?? '') === 'ETA' ? ($leg['connections']['options'][0] ?? null) : null,
         ];
@@ -206,7 +207,7 @@ function renderActiveFlights(
         $matches = [
             'all' => true,
             'scheduled' => !empty($snapshot['sources']['vamsys']) && $row['actual'] === 'Scheduled',
-            'airborne' => in_array($row['timing']['label'] ?? '', ['ETA', 'ELDT'], true),
+            'airborne' => $row['airborne'],
             'tight' => !empty($row['firstConnection']['tight']),
             'watch' => $row['delay'] !== null || !empty($row['flight']['vamsys']['callsign_conflict']) || !empty($row['firstConnection']['tight']),
         ];
@@ -265,7 +266,7 @@ function renderActiveFlights(
     foreach ($rows as $row) {
         ['flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'origin' => $dep, 'destination' => $arr,
             'pilot' => $pilot, 'profile' => $profile, 'actual' => $actual, 'estimated' => $estimated, 'phaseSource' => $phaseSource,
-            'timing' => $timing] = $row;
+            'times' => $times] = $row;
         $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
         $aircraft = $row['designator'] ?? '—';
         $recipient = RecipientResolver::address($flightKey, $flight);
@@ -295,14 +296,16 @@ function renderActiveFlights(
         }
         echo '</td><td data-label="Origin">', escape($dep ?? '—'), '</td><td data-label="Dest."><span>', flightDestination($flight['vamsys'] ?? [], $arr ?? '—'), '</span>',
             '</td><td data-label="A/C">', escape($aircraft), '</td>';
-        echo '<td data-label="Time">', $timing === null || $timing['value'] === '—' ? '—'
-            : '<span class="message-token" title="' . escape($timing['description']) . '"><small class="muted">'
-                . escape($timing['label']) . '</small> ' . escape($timing['value'])
-                . ($row['delay'] === null ? '' : ' <small class="watch-delay">(+' . $row['delay'] . ')</small>') . '</span>';
-        if (isset($timing['forecast']) && !in_array($timing['label'], ['ETA', 'ELDT'], true)) {
-            echo '<br><span class="message-token" title="Estimated time of arrival (ETA). Based on ', escape($timing['forecast']['basis']),
-                '"><small class="muted">ETA</small> ', escape($timing['forecast']['value']), '</span>';
+        echo '<td data-label="Time">', $times ? '<span>' : '—';
+        foreach ($times as $index => $time) {
+            $scheduled = $flight['vamsys'][$index === 0 ? 'std' : 'sta'] ?? null;
+            $delay = FlightPhase::scheduleDifference($scheduled, $time['value']);
+            echo $index === array_key_first($times) ? '' : '<br>',
+                '<span class="message-token" title="', escape($time['description']), '"><small class="muted">',
+                escape($time['label']), '</small> ', escape($time['value']),
+                $delay > 0 ? ' <small class="watch-delay">(+' . $delay . ')</small>' : '', '</span>';
         }
+        echo $times ? '</span>' : '';
         echo '</td>';
         echo '<td data-label="Status">';
         if ($actual === null && $estimated !== null) {

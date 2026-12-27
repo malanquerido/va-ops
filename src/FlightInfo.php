@@ -77,8 +77,8 @@ function renderFlightInfo(
     $vatsim = $fresh['vatsim'] ?? [];
     $live = $model->atc;
     $si = $model->si;
-    $timing = $model->timing();
-    $schedule = flightInfoSchedule($vamsys, $timing);
+    $times = new FlightTimes($model, details: true);
+    $schedule = flightInfoSchedule($vamsys, $times->primary);
     $departure = $model->departure ?? '—';
     $arrival = $model->arrival ?? '—';
     $progress = $live['sample']['route_progress'] ?? null;
@@ -161,30 +161,8 @@ function renderFlightInfo(
         'Alternate' => $live['alternate'] ?? null,
         'OPS station' => $station,
     ]);
-    $offBlocks = FlightForecast::offBlocksAt($fresh);
-    $times = ['STD' => $vamsys['std'] ?? null, 'EOBT' => $live['eobt'] ?? $vamsys['eobt'] ?? null, 'TOBT' => $vatsim['tobt'] ?? null,
-        'TSAT' => $vatsim['tsat'] ?? null, 'CTOT' => $vatsim['ctot'] ?? null, 'ATD' => $vamsys['atd'] ?? null,
-        'AOBT' => $offBlocks === null ? null : gmdate('Hi', $offBlocks) . 'Z',
-        'ATOT (observed)' => isset($live['sample']['takeoff_at']) ? gmdate('Hi', $live['sample']['takeoff_at']) . 'Z' : null,
-        'STA' => $vamsys['sta'] ?? null];
-    if (empty($vamsys['airborne']) && empty($vamsys['landed']) && empty($live['sample']['airborne'])
-        && empty($si['sample']['airborne']) && empty($si['sample']['landing_at'])) {
-        $times['ETOT'] = FlightForecast::takeoff($fresh);
-    }
-    $landing = $live['sample']['landing_at'] ?? $si['sample']['landing_at'] ?? null;
-    if ($landing !== null) {
-        $times['ALDT (observed)'] = gmdate('Hi', $landing) . 'Z';
-    }
-    if ($timing !== null && !in_array($timing['label'], ['OBT', 'ETA', 'ELDT'], true) && $timing['value'] !== '—') {
-        $times[$timing['estimated'] ? 'ALDT (observed)' : $timing['label']] = $timing['value'];
-    }
-    if (isset($timing['forecast'])) {
-        $times['ELDT'] = $timing['forecast']['eldt'];
-        $times['EIBT'] = $timing['forecast']['value'];
-        $times['Estimate source'] = $timing['forecast']['source'];
-        $times['Estimate basis'] = $timing['forecast']['basis'];
-    }
-    renderFlightInfoFields('Time', $times);
+    renderFlightInfoFields('Time', array_column($times->details, 'value', 'label'),
+        array_column($times->details, 'description', 'label'));
     echo '</div><div class="flight-info-grid">';
     if ($scheduled) {
         echo '<div class="flight-info-card"><h3>Flight data</h3><p class="muted">Flight is scheduled. No live data available.</p></div>';
@@ -220,7 +198,7 @@ function renderFlightInfo(
             echo '<div class="flight-info-card flight-info-empty"><h3>Connecting flights</h3><p class="muted">No flights found within 3 hours.</p>';
         } else {
             echo '<div class="flight-info-card flight-info-plan"><h3>Possible connections · ', escape($conx['airport']), '</h3>',
-                '<p class="muted"><span title="Estimated in-block time">EIBT</span> <span class="flight-value">', gmdate('Hi', $conx['eta']),
+                '<p class="muted"><span title="', escape($times->inBlockHint ?? 'Estimated In-Block Time'), '">EIBT</span> <span class="flight-value">', gmdate('Hi', $conx['eta']),
                 'Z</span> · Off-block times in UTC · Tight below ', (int) $conx['minimum'], ' min',
                 $conx['partial'] ? ' · Partial data' : '', '</p>';
         }
@@ -290,7 +268,7 @@ function renderFlightRadio(string $callsign, array $frequencies, bool $sayIntent
     echo '</div></div>';
 }
 
-function renderFlightInfoFields(string $heading, array $fields): void
+function renderFlightInfoFields(string $heading, array $fields, array $hints = []): void
 {
     $fields = array_filter($fields, static fn (mixed $value): bool => (is_string($value) && $value !== '') || is_int($value));
     if ($fields === []) {
@@ -298,27 +276,9 @@ function renderFlightInfoFields(string $heading, array $fields): void
     }
     echo '<div class="flight-info-card"><h3>', escape($heading), '</h3><dl>';
     foreach ($fields as $label => $value) {
-        $hint = $heading === 'Time' ? match ($label) {
-            'STD' => 'Scheduled time of departure',
-            'ETD' => 'Estimated time of departure',
-            'EOBT' => 'Estimated off-block time',
-            'TOBT' => 'Target off-block time',
-            'TSAT' => 'Target start-up approval time',
-            'CTOT' => 'Calculated take-off time',
-            'ETOT' => 'Estimated take-off time',
-            'AOBT' => 'Actual off-block time, approximated from first observed movement',
-            'ATOT (observed)' => 'Actual take-off time, approximated from network observations',
-            'ATD' => 'Actual time of departure reported by vAMSYS',
-            'STA' => 'Scheduled time of arrival',
-            'ELDT', 'ELDT basis' => 'Estimated landing time',
-            'ALDT (observed)' => 'Actual landing time, approximated from network observations',
-            'EIBT' => 'Estimated in-block time',
-            'ETA', 'ETA basis' => 'Estimated time of arrival',
-            'ATA' => 'Actual time of arrival',
-            default => null,
-        } : null;
+        $hint = $hints[$label] ?? null;
         echo '<dt>', $hint === null ? escape($label) : '<span title="' . escape($hint) . '">' . escape($label) . '</span>',
-            '</dt>', in_array($label, ['PIC', 'Estimate source', 'Estimate basis'], true) ? '<dd class="flight-text">' : '<dd>',
+            '</dt>', $label === 'PIC' ? '<dd class="flight-text">' : '<dd>',
             escape($value), '</dd>';
     }
     echo '</dl></div>';

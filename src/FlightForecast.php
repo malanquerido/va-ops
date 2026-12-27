@@ -43,7 +43,7 @@ final class FlightForecast
         if ($taxiing && isset($flight['vatsim']['ctot'])) {
             return ['label' => 'CTOT', 'value' => $network['ctot']];
         }
-        if (isset($leg['atd']) && (!$taxiing || $observed === null)) {
+        if (isset($leg['atd']) && $observed === null) {
             return ['label' => 'ATD', 'value' => $leg['atd']];
         }
         if ($observed !== null) {
@@ -55,12 +55,13 @@ final class FlightForecast
         }
         $tobt = $flight['vatsim']['tobt'] ?? null;
         $tsat = $flight['vatsim']['tsat'] ?? null;
-        $off = $tobt ?? $network['eobt'] ?? $leg['eobt'] ?? null;
+        $eobt = $network['eobt'] ?? $leg['eobt'] ?? null;
+        $off = $tobt ?? $eobt ?? $leg['std'] ?? null;
         // Start-up approval can constrain readiness, but cannot make the aircraft ready earlier.
         if ($tsat !== null && ($off === null || FlightPhase::scheduleDifference($off, $tsat) > 0)) {
             return ['label' => 'TSAT', 'value' => $tsat];
         }
-        return $off === null ? null : ['label' => $tobt !== null ? 'TOBT' : 'EOBT', 'value' => $off];
+        return $off === null ? null : ['label' => $tobt !== null ? 'TOBT' : ($eobt !== null ? 'EOBT' : 'STD'), 'value' => $off];
     }
 
     private static function taxiOut(array $flight): ?int
@@ -68,7 +69,7 @@ final class FlightForecast
         return $flight['vamsys']['taxi_out'] ?? $flight['vatsim']['taxi_out'] ?? $flight['ivao']['taxi_out'] ?? null;
     }
 
-    private static function shift(string $clock, int $minutes): string
+    public static function shift(string $clock, int $minutes): string
     {
         return gmdate('Hi', 3600 * (int) substr($clock, 0, 2) + 60 * ((int) substr($clock, 2, 2) + $minutes)) . 'Z';
     }
@@ -107,7 +108,7 @@ final class FlightForecast
         }
         $source = isset($flight['vatsim']) ? 'VATSIM' : 'IVAO';
         $sample = $network['sample'] ?? [];
-        if (!empty($leg['landed']) || isset($sample['landing_at']) || isset($flight['sayintentions']['sample']['landing_at'])) {
+        if (!empty($leg['landed']) || isset($leg['landing_at']) || isset($sample['landing_at']) || isset($flight['sayintentions']['sample']['landing_at'])) {
             return null;
         }
         $airborne = !empty($leg['airborne']) || !empty($sample['airborne']);
@@ -127,37 +128,42 @@ final class FlightForecast
                 $at = $landing + 60 * $taxi;
                 return ['value' => gmdate('Hi', $at) . 'Z', 'at' => $at, 'eldt' => gmdate('Hi', $landing) . 'Z',
                     'source' => isset($leg['eldt_at']) ? 'vAMSYS' : $source,
-                    'basis' => (isset($leg['eldt_at']) ? 'Dist. left' : 'Direct dist.') . ' / GS'];
+                    'gate_calc' => "ELDT + $taxi min taxi-in",
+                    'landing_calc' => (isset($leg['eldt_at']) ? 'Remaining route' : 'Direct distance') . ' / GS + approach profile'];
             }
         }
         if (isset($leg['eta']) && (($airborne && !$initial) || $sta === null)) {
             return ['value' => $leg['eta'], 'at' => $leg['eta_at'] ?? null, 'eldt' => self::shift($leg['eta'], -$taxi),
-                'basis' => 'Reported ETA', 'source' => 'vAMSYS'];
+                'landing_calc' => "Reported gate ETA - $taxi min taxi-in", 'source' => 'vAMSYS'];
         }
         if ($sta !== null) {
             $departure = self::departure($flight);
             $std = $leg['std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
-            if (isset($sample['takeoff_at'])) {
-                $departure = ['label' => 'ATOT', 'value' => gmdate('Hi', $sample['takeoff_at']) . 'Z'];
+            $takeoff = $leg['takeoff_at'] ?? $sample['takeoff_at'] ?? null;
+            if ($takeoff !== null) {
+                $departure = ['label' => 'ATOT', 'value' => gmdate('Hi', $takeoff) . 'Z'];
             } elseif (!$airborne && isset($network['ctot']) && self::takeoff($flight) === $network['ctot']) {
                 $departure = ['label' => 'CTOT', 'value' => $network['ctot']];
             }
             $delay = self::departureDelay($std, $departure, self::taxiOut($flight));
             $label = $delay === null ? null : $departure['label'];
-            $basis = match ($label) {
-                null => 'STA',
-                'CTOT', 'ATOT' => "STA adj. by $label/plan",
-                default => "STA adj. by $label/STD",
-            };
             $origin = match ($label) {
-                null, 'ATD' => 'vAMSYS',
-                'AOBT' => ($sample['off_blocks_at'] ?? null) === self::offBlocksAt($flight) ? $source : 'vAMSYS',
+                null, 'ATD', 'STD' => 'vAMSYS',
+                'ATOT' => $leg['takeoff_source'] ?? $source,
+                'AOBT' => $leg['off_source'] ?? (($sample['off_blocks_at'] ?? null) === self::offBlocksAt($flight) ? $source : 'vAMSYS'),
                 'EOBT' => isset($network['eobt']) ? $source : 'vAMSYS',
+                'CTOT', 'TSAT', 'TOBT' => 'vIFF',
                 default => $source,
             };
             $minutes = $delay ?? 0;
+            $gate = match ($label) {
+                null, 'STD' => 'STA',
+                'CTOT', 'ATOT' => "STA + $label - (STD + " . self::taxiOut($flight) . ' min taxi-out)',
+                default => "STA + $label - STD",
+            };
             return ['value' => self::shift($sta, $minutes), 'eldt' => self::shift($sta, $minutes - $taxi),
-                'at' => isset($leg['sta_at']) ? $leg['sta_at'] + 60 * $minutes : null, 'basis' => $basis, 'source' => $origin];
+                'gate_calc' => $gate, 'landing_calc' => "$gate - $taxi min taxi-in",
+                'at' => isset($leg['sta_at']) ? $leg['sta_at'] + 60 * $minutes : null, 'source' => $origin];
         }
         if (isset($network['filed_eta']) && empty($leg['original_arrival'])) {
             // The feed supplies EOBT and airborne duration, so include taxi-out before take-off.
@@ -165,7 +171,8 @@ final class FlightForecast
             $minutes = FlightPhase::scheduleDifference($network['eobt'] ?? null, $start) ?? 0;
             $landing = self::shift($network['filed_eta'], $minutes);
             return ['value' => self::shift($landing, $taxi), 'at' => null, 'eldt' => $landing,
-                'basis' => 'Filed flight plan', 'source' => $source];
+                'gate_calc' => "ELDT + $taxi min taxi-in", 'landing_calc' => 'Filed duration from take-off',
+                'source' => $source];
         }
         return null;
     }
