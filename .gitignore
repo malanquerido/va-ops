@@ -12,3 +12,4 @@
 *.sqlite3-*
 sess_*
 *.log
+/.github/quality/node_modules/

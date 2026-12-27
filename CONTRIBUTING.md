@@ -16,9 +16,20 @@ node --test tests/ops-actions.test.js
 php cli.php check
 ```
 
-Run `bash tests/web.sh` to check response headers and rate limits. With Apache 2.4 and OpenSSL installed, run `bash tests/apache.sh` to check both document roots. These tests use temporary directories and loopback ports 18481–18484.
+Run `bash tests/web.sh` to check request handling, sessions, response headers and rate limits. With Apache 2.4 and OpenSSL installed, run `bash tests/apache.sh` to check both document roots. These tests use temporary directories and loopback ports 18481–18484.
 
 The regression suites run offline. The configuration check reads your local `.env` and initializes SQLite. Run `php cli.php smoke` against a configured environment when you need to verify provider connectivity.
+
+### Static analysis
+
+Use PHPStan 2.1.33 on your PATH and Node.js 24 with npm. From the repository root, run
+
+```sh
+npm ci --prefix .github/quality --ignore-scripts
+bash .github/quality/check.sh
+```
+
+PHPStan targets PHP 8.2. ESLint checks the browser scripts and Node tests. The baselines in `.github/quality/` record existing findings. Fix new findings and remove obsolete exceptions when touching affected code. Avoid regenerating the baselines to make CI pass.
 
 ## Adding pilot commands
 

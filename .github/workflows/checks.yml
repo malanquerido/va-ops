@@ -33,7 +33,12 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: curl, sqlite3
           coverage: none
-          tools: none
+          tools: ${{ matrix.php == '8.2' && 'phpstan:2.1.33' || 'none' }}
+      - name: Check PHP and JavaScript against the committed baselines
+        if: matrix.php == '8.2'
+        run: |
+          npm ci --prefix .github/quality --ignore-scripts --no-audit --no-fund
+          bash .github/quality/check.sh
       - name: Check syntax
         shell: bash
         run: |

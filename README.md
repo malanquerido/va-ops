@@ -288,7 +288,7 @@ OPS uses each local stylesheet and script’s modification time as its URL versi
 | `php cli.php smoke` | Run regression tests and check configured live providers without sending TELEX or polling the inbox. |
 | `php cli.php help` | List commands for manual TELEX and resolving uncertain Arrival Info deliveries. |
 
-Run `php tests/regression.php` and `node --test tests/ops-actions.test.js` for offline regression coverage. GitHub Actions also checks syntax and the example configuration on PHP 8.2 and 8.5.
+Run `php tests/regression.php` and `node --test tests/ops-actions.test.js` for offline regression coverage. GitHub Actions checks syntax and the example configuration on PHP 8.2 and 8.5. See the [contribution guide](CONTRIBUTING.md#static-analysis) for PHPStan and ESLint checks and the [security policy](SECURITY.md) for private reporting.
 
 Cron reports `OUTAGE` when a feed fails, `OUTAGE ONGOING` at most hourly during continued failures, and `RECOVERED` when it returns. If the dashboard shows **Unknown**, check cron output and `LIVE_DATA_MAX_AGE_SECONDS`. The cache database and events snapshot can be rebuilt. Preserve the settings, ACARS and worker databases when diagnosing an issue.
 
