@@ -49,6 +49,14 @@ jobs:
           php tests/regression.php
           bash tests/web.sh
           node --test tests/ops-actions.test.js
+      - name: Check Apache document roots and HTTPS headers
+        if: matrix.php == '8.2'
+        run: |
+          if ! command -v apache2 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends apache2-bin
+          fi
+          bash tests/apache.sh
       - name: Check installation from the example configuration
         env:
           HOPPIE_LOGON_VATSIM: offline-fixture
