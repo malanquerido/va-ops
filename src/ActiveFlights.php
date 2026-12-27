@@ -243,7 +243,7 @@ final class ActiveFlights
         }
         unset($scheduled);
         $links = $sources['vamsys'] ? FlightMatching::scheduledLinks(
-            $bookingRows, $tracks, $bookings, $previousLegs, $now) : [];
+            $bookingRows, $tracks, $bookings, $previousLegs, $now, $sources) : [];
         [$arrivedLinks, $arrivedSessions] = self::arrivedBookings(
             $bookingRows, $includeBookings, $previousSnapshot, $bookings, $tracks, $history);
         if ($sources['vamsys']) {
@@ -300,7 +300,7 @@ final class ActiveFlights
         }
         unset($booking);
         $previousLegs = FlightMatching::previousLegs($history, $bookings, $tracks, []);
-        $matches = FlightMatching::correlate($bookings, $tracks, $previousMatches, $now, $previousLegs, $sources);
+        $matches = FlightMatching::correlate($bookings, $tracks, $previousMatches, $now, $previousLegs, $sources, $matchState['si'] ?? []);
         $si = FlightMatching::trackers($bookings, $tracks, $matches,
             ($previousMatches['sayintentions'] ?? []) + ($matchState['si'] ?? []), $now);
         // A namesake on a different stand is not a fallback TELEX recipient.
@@ -479,6 +479,9 @@ final class ActiveFlights
                 $key = $m['key'];
                 $call = self::callsign($key);
                 $row[$source] = $feeds[$source][$key];
+                if (!empty($m['drift']['warning'])) {
+                    $row[$source]['position_warning'] = true;
+                }
                 unset($feeds[$source][$key]);
                 $b['network'] = strtoupper($source);
                 if (!$m['ready']) {
@@ -511,6 +514,9 @@ final class ActiveFlights
             if (!empty($si[$id]['ready'])) {
                 $key = $si[$id]['key'];
                 $row['sayintentions'] = $feeds['sayintentions'][$key];
+                if (!empty($si[$id]['drift']['warning'])) {
+                    $row['sayintentions']['position_warning'] = true;
+                }
                 unset($feeds['sayintentions'][$key]);
             }
             $key = isset($result[$call]) ? $call . ':booking-' . $id : $call;
@@ -536,6 +542,9 @@ final class ActiveFlights
             if ($m['ready'] && isset($m['standalone'])) {
                 [$source, $key] = $m['standalone'];
                 $linked[$source][$key] = $feeds['sayintentions'][$m['key']];
+                if (!empty($m['drift']['warning'])) {
+                    $linked[$source][$key]['position_warning'] = true;
+                }
                 unset($feeds['sayintentions'][$m['key']]);
             }
         }

@@ -495,15 +495,22 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
             && !$observeAir(120, $two, ['stamp' => $now + 60])[$source][21]['ready']
             && $observeAir(120, $two)[$source][21]['ready'],
             "$source: require three distinct airborne fixes over two minutes at the inclusive limits.");
-        foreach (['altitude' => 35001, 'position' => [53.17, 10], 'aircraft' => 'A20N',
-            'arrival' => 'ZZZZ', 'departure' => 'EDDM', 'sample' => ['airborne' => true, 'landing_at' => $now]] as $field => $value) {
+        expect($observeAir(120, $two, ['altitude' => 26000, 'arrival' => 'EDDM'])[$source][21]['ready']
+            && $observeAir(120, $two, ['arrival' => 'ZZZZ'])[$source][21]['ready'],
+            "$source: altitude and destination do not identify a flight.");
+        foreach (['position' => [53.17, 10], 'aircraft' => 'B738', 'departure' => 'EDDM', 'sample' => ['airborne' => true, 'landing_at' => $now]] as $field => $value) {
             expect(!$observeAir(120, $two, [$field => $value]), "$source: reject airborne conflict in $field.");
         }
         expect(!$observeAir(120, $two, ['pilot_id' => '22'])[$source][21]['ready']
             && !$observeAir(120, $two, ['session' => 'other'])[$source][21]['ready'],
             "$source: restart the airborne check if the pilot or session changes.");
-        expect(!FlightMatching::correlate([21 => $leg], ['vatsim' => ['EXV21' => $fix], 'ivao' => ['EXV21:ivao' => $fix]], [], $now),
-            'Reject competing ATC tracks on initial airborne contact.');
+        $dual = ['vatsim' => ['EXV21' => $fix], 'ivao' => ['EXV21:ivao' => $fix]];
+        $unselected = [21 => ['network' => ''] + $leg];
+        expect(array_keys(FlightMatching::correlate([21 => $leg], $dual, [], $now)) === [$source]
+            && !FlightMatching::correlate($unselected, $dual, [], $now)
+            && !FlightMatching::correlate($unselected, [$source => [$key => $fix]], [], $now, [], ['ivao' => false, 'vatsim' => true])
+            && isset(FlightMatching::correlate($unselected, [$source => [$key => $fix]], [], $now)[$source][21]),
+            'An explicit network wins. Without one, require all enabled feeds and exactly one candidate.');
     }
     $bothNetworks = FlightMatching::correlate([21 => $b], ['ivao' => ['EXV21:ivao' => $t], 'vatsim' => ['EXV21' => $t]], [], $now);
     expect(array_keys($bothNetworks) === ['vatsim'], 'Only the booked network can establish the first link.');
@@ -537,7 +544,7 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         expect(!$held[$source][21]['ready'] && $observe(60, $held, $returned, $stop)[$source][21]['ready'],
             "$source: returning to the stand cannot bypass the second fix.");
         foreach ([['position' => [53.00226, 10]], ['arrival' => 'ZZZZ'], ['arrival' => 'EDDM'], ['departure' => 'EDDM'],
-            ['aircraft' => 'A20N'], ['on_ground' => false], ['sample' => ['airborne' => true]], ['sample' => ['landing_at' => $now]]] as $bad) {
+            ['aircraft' => 'B738'], ['aircraft' => null], ['on_ground' => false], ['sample' => ['airborne' => true]], ['sample' => ['landing_at' => $now]]] as $bad) {
             $broken = $observe(60, $pending, [], $bad);
             expect(!$broken && !$observe(120, $broken)[$source][21]['ready'], "$source: a conflict resets the taxi check.");
         }
@@ -556,8 +563,21 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
         && !$run($b, ['aircraft' => 'B738'], [], 0, 'EXV22'), 'Require two fixes for one discrepancy and reject two discrepancies.');
     $missing = $run($b, ['departure' => null, 'arrival' => null, 'aircraft' => null]);
     expect($missing['vatsim'][21]['provisional'] && !$missing['vatsim'][21]['ready']
-        && $run($air, ['parked' => false, 'position' => [52, 9]], $missing, 60)['vatsim'][21]['ready']
-        && !$run($air, ['pilot_id' => '22'], $missing, 60), 'Only the same provisional pilot and session can finish in flight.');
+        && !$run($air, ['parked' => false, 'position' => [52, 9]], $missing, 60)
+        && !$run($rolling, $taxi, $missing, 60)['vatsim'][21]['ready']
+        && !$run($air, ['pilot_id' => '22'], $missing, 60), 'A planless preview supplies no evidence after filing.');
+    $mixed = $run($b, ['position' => [53.00135, 10], 'aircraft' => 'A20N'] + $taxi);
+    expect(!$mixed['vatsim'][21]['ready']
+        && $run($b, ['position' => [53.00135, 10], 'aircraft' => 'A20N'] + $taxi, $mixed, 60)['vatsim'][21]['ready'],
+        'Taxi on one side permits 150 m and compatible variants after two observations.');
+    $away = $first;
+    foreach ([60, 120, 180] as $at) {
+        $away = $run($air, ['position' => [54, 10], 'sample' => ['airborne' => true]], $away, $at);
+        expect($away['vatsim'][21]['ready'] && !empty($away['vatsim'][21]['drift']['warning']) === ($at === 180),
+            'A drift warning never revokes confirmation.');
+    }
+    expect(empty($run($air, ['sample' => ['airborne' => true]], $away, 240)['vatsim'][21]['drift']['warning']),
+        'Clear drift after a fresh nearby observation.');
     $rename = $run($air, ['session' => 'new'], $first, 60, 'EXV22');
     expect($rename['vatsim'][21]['former'] === 'EXV21' && $rename['vatsim'][21]['ready'], 'Follow a known CID across a callsign change.');
     $change = $run($air, ['arrival' => 'EDDM'], $first, 60);
@@ -618,6 +638,15 @@ function exerciseFlightIdentity(string $directory, Settings $settings, Cache $ca
     expect(array_column(FlightMatching::trackers([], $atc, [], [], $now), 'ready') === [true]
         && !FlightMatching::trackers([], ['ivao' => ['EXV21:ivao' => $t]] + $atc, [], [], $now),
         'SI may join standalone ATC but cannot choose between two networks.');
+    $viaAtc = static function (int $offset, array $prior) use ($t, $air, $now): array {
+        $live = ['stamp' => $now + $offset, 'sample' => ['airborne' => true], 'parked' => false] + $t;
+        return FlightMatching::trackers([21 => $air], [
+            'vatsim' => ['EXV21' => ['position' => [53.09, 10]] + $live],
+            'sayintentions' => ['EXV21' => ['position' => [53.20, 10], 'arrival' => 'EDDM'] + $live]],
+            ['vatsim' => [21 => ['ready' => true, 'key' => 'EXV21', 'session' => 'session']]], $prior, $now + $offset);
+    };
+    expect($viaAtc(120, $viaAtc(60, $viaAtc(0, [])))[21]['ready'],
+        'A consistent nearby ATC reference can confirm SI beyond 10 NM from Pegasus.');
     $partial = ['arrival' => null, 'sample' => ['airborne' => true], 'registration' => null];
     $seen = $tracker([], 0, $partial);
     expect(empty($seen[21]['ready']) && !$tracker($seen, 59, $partial)[21]['ready']
@@ -1093,8 +1122,8 @@ function exercisePlanlessTracker(Cache $cache): void
         && count($publish(120, $leg, ['flight_plan_destination' => 'EDDF'] + $moving)) === 1
         && count($publish(180, $leg, $moving)) === 1,
         'Keep the same live pair through missing coordinates and a destination appearing and disappearing.');
-    expect(count($publish(240, $leg, ['final_destination' => 'EDDM'] + $moving)) === 2,
-        'Split immediately if SI supplies a conflicting destination.');
+    expect(count($publish(240, $leg, ['final_destination' => 'EDDM'] + $moving)) === 1,
+        'An airborne destination change does not split a confirmed SI flight.');
 
     $leg['progress'] = ['currentPhase' => 'Preflight', 'groundSpeed' => 0, 'latitude' => 60.317, 'longitude' => 24.961];
     $wind = ['flight_id' => 501, 'airspeed' => 18, 'lat' => 60.3172] + $tracker;
@@ -1105,8 +1134,8 @@ function exercisePlanlessTracker(Cache $cache): void
     $push = ['flight_id' => 502, 'airspeed' => 8] + $tracker;
     expect(count($publish(420, $leg, $push)) === 2
         && count($publish(480, $leg, ['lat' => 60.3171] + $push)) === 2
-        && count($publish(540, $leg, ['lat' => 60.3171, 'airspeed' => 0] + $push)) === 2,
-        'Do not match a moving SI aircraft or a taxi stop to a parked booking.');
+        && count($publish(540, $leg, ['lat' => 60.3171, 'airspeed' => 0] + $push)) === 1,
+        'Start a fresh taxi check when SI moves ahead of a parked booking.');
 }
 
 function exerciseScheduledMatching(Cache $cache): void
