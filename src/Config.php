@@ -8,6 +8,9 @@ use RuntimeException;
 
 final class Config
 {
+    public const DEFAULT_TAXI_OUT = 10;
+    public const DEFAULT_TAXI_IN = 8;
+
     private function __construct(private array $values, private string $root, private bool $useEnvironment)
     {
     }
@@ -49,11 +52,29 @@ final class Config
 
     public function number(string $key, int $default, int $min, int $max): int
     {
-        $value = filter_var($this->get($key, (string) $default), FILTER_VALIDATE_INT);
+        return self::parseNumber($key, $this->get($key, (string) $default), $min, $max);
+    }
+
+    private static function parseNumber(string $key, string $raw, int $min, int $max): int
+    {
+        $value = filter_var($raw, FILTER_VALIDATE_INT);
         if ($value === false || $value < $min || $value > $max) {
             throw new RuntimeException("Invalid number for {$key}.");
         }
         return $value;
+    }
+
+    public function taxiOutMinutes(): int
+    {
+        $value = $this->get('TAXI_OUT_MIN');
+        return $value === '' ? self::DEFAULT_TAXI_OUT : self::parseNumber('TAXI_OUT_MIN', $value, 0, 120);
+    }
+
+    public function taxiInMinutes(): int
+    {
+        // Only consult the legacy value when the new setting is absent.
+        $value = $this->get('TAXI_IN_MIN', $this->get('ARRIVAL_ETA_BUFFER_MIN'));
+        return $value === '' ? self::DEFAULT_TAXI_IN : self::parseNumber('TAXI_IN_MIN', $value, 0, 120);
     }
 
     public function databaseDirectory(): string

@@ -18,7 +18,7 @@
 
 - OPS limits sign-in attempts, public API traffic, incoming Hoppie messages and automated replies. Pilots can request different airports or update delay reports immediately. Repeated commands and excess incoming messages are discarded before storage.
 - OPS requires a fresh sign-in after seven days. Existing sessions without a fixed deadline require sign-in after the upgrade.
-- ARRINFO reports estimated landing time (ELDT) as cockpit ETA. OPS and connections use estimated gate arrival (EIBT). `ARRIVAL_ETA_BUFFER_MIN` sets the taxi-in allowance between them (default 8 minutes).
+- ARRINFO reports estimated landing time (ELDT) as cockpit ETA. OPS and connections use estimated gate arrival (EIBT). `TAXI_OUT_MIN` and `TAXI_IN_MIN` default to 10 and 8 minutes respectively.
 - OPS checks parked aircraft within 10 metres on the selected ATC network. SayIntentions can match related aircraft variants and join a flight already under way. Provisional matches show a yellow question mark and split if later flight plans conflict.
 - Scheduled bookings use the regular FLT INFO layout and show when Pegasus tracking or completion is pending. Unmatched bookings disappear two hours after off-block time. Arrived bookings stay linked to their continuing network session.
 - Sort flights by destination and use compact sorting and unread filters on mobile. Active flights use time only to order flights within the same status. ACARS shows its last refresh in UTC.

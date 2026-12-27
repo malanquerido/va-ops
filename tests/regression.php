@@ -70,6 +70,25 @@ function exercise(string $directory): void
 
     $lock = openWorkerLock($directory);
     expect(is_resource($lock) && openWorkerLock($directory) === null, 'Overlapping workers must be skipped.');
+    foreach (['' => [10, 8], "TAXI_OUT_MIN=\nTAXI_IN_MIN=" => [10, 8],
+        'ARRIVAL_ETA_BUFFER_MIN=12' => [10, 12], "TAXI_IN_MIN=\nARRIVAL_ETA_BUFFER_MIN=12" => [10, 8],
+        "TAXI_OUT_MIN=0\nTAXI_IN_MIN=120\nARRIVAL_ETA_BUFFER_MIN=12" => [0, 120]] as $env => $expected) {
+        file_put_contents($directory . '/.env', $env);
+        $config = Config::load($directory, useEnvironment: false);
+        expect([$config->taxiOutMinutes(), $config->taxiInMinutes()] === $expected, 'Apply taxi defaults and overrides.');
+    }
+    foreach (['TAXI_OUT_MIN=-1', 'TAXI_IN_MIN=121', 'TAXI_OUT_MIN=invalid'] as $env) {
+        file_put_contents($directory . '/.env', $env);
+        $config = Config::load($directory, useEnvironment: false);
+        try {
+            $config->taxiOutMinutes();
+            $config->taxiInMinutes();
+            throw new \LogicException('An invalid taxi setting must fail validation.');
+        } catch (RuntimeException $error) {
+            expect(str_contains($error->getMessage(), 'TAXI_'), 'Identify invalid taxi settings.');
+        }
+    }
+    unlink($directory . '/.env');
     $previousSettings = openDatabase($directory, 'settings.sqlite3', migrating: true);
     $previousSettings->exec('CREATE TABLE message_view_preferences (
         actor TEXT PRIMARY KEY, page_size INTEGER NOT NULL CHECK (page_size IN (20, 50)), refresh_seconds INTEGER NOT NULL
@@ -2414,31 +2433,38 @@ function exerciseForecast(Cache $cache): void
     $moving = ActiveFlights::timing($taxi, $sources);
     expect($moving['label'] === 'AOBT' && $moving['value'] === '1034Z'
         && flightInfoSchedule($taxi['vamsys'], $moving)['label'] === 'On time'
-        && flightWatchDelay($taxi['vamsys'], $moving) === null && FlightForecast::takeoff($taxi) === '1049Z'
+        && flightWatchDelay($taxi['vamsys'], $moving) === null && FlightForecast::takeoff($taxi) === '1044Z'
         && $moving['forecast']['value'] === '1234Z' && $moving['forecast']['eldt'] === '1226Z',
         'Observed off-block time replaces the later filed EOBT during taxi.');
     $taxi['vatsim']['ctot'] = '1107Z';
     $slot = ActiveFlights::timing($taxi, $sources);
     expect($slot['label'] === 'CTOT' && FlightForecast::takeoff($taxi) === '1107Z'
-        && flightWatchDelay($taxi['vamsys'], $slot) === 17
-        && flightInfoSchedule($taxi['vamsys'], $slot)['label'] === '17 min late'
-        && $slot['forecast']['value'] === '1252Z' && $slot['forecast']['eldt'] === '1244Z',
-        'Compare a taxi CTOT with 1050Z planned takeoff, even when filed EOBT plus taxi would be later.');
+        && flightWatchDelay($taxi['vamsys'], $slot) === 22
+        && flightInfoSchedule($taxi['vamsys'], $slot)['label'] === '22 min late'
+        && $slot['forecast']['value'] === '1257Z' && $slot['forecast']['eldt'] === '1249Z',
+        'Compare a taxi CTOT with 1045Z planned takeoff, even when filed EOBT plus taxi would be later.');
     $details = renderFlightInfo('EXV810', $taxi, $sources, null, null, time(), false);
-    expect(str_contains($details, '17 min late') && str_contains($details, '>AOBT</span>')
+    expect(str_contains($details, '22 min late') && str_contains($details, '>AOBT</span>')
         && str_contains($details, 'STA adj. by CTOT/plan'), 'Explain observed gate time and runway delay in FLT INFO.');
     $widget = PublicFlights::response(['updated' => time(), 'sources' => $sources, 'flights' => ['EXV810' => $taxi]],
         ['EXV' => 'EXV'], false)['flights'][0];
     expect($widget['departure_time'] === ['kind' => 'ATD', 'utc' => '1034Z', 'observed' => true]
-        && $widget['arrival_time']['delay_minutes'] === 17, 'Publish the observed gate departure and slot-adjusted arrival.');
-    $taxi['vatsim']['ctot'] = '1045Z';
-    expect(FlightForecast::takeoff($taxi) === '1045Z' && FlightForecast::arrival($taxi)['value'] === '1230Z',
-        'Once moving, use CTOT even if less than 15 minutes remain.');
+        && $widget['arrival_time']['delay_minutes'] === 22, 'Publish the observed gate departure and slot-adjusted arrival.');
+    $custom = $taxi;
+    $custom['vamsys'] += ['taxi_out' => 20, 'taxi_in' => 0];
+    $customSlot = ActiveFlights::timing($custom, $sources);
+    expect($customSlot['forecast']['value'] === '1247Z' && $customSlot['forecast']['eldt'] === '1247Z'
+        && flightWatchDelay($custom['vamsys'], $customSlot) === null
+        && flightInfoSchedule($custom['vamsys'], $customSlot)['label'] === 'On time',
+        'Use configured taxi times for the forecast, FLT INFO and Flight Watch.');
+    $taxi['vatsim']['ctot'] = '1040Z';
+    expect(FlightForecast::takeoff($taxi) === '1040Z' && FlightForecast::arrival($taxi)['value'] === '1230Z',
+        'Once moving, use CTOT even if less than 10 minutes remain.');
     unset($taxi['vatsim']['ctot']);
     expect(FlightForecast::arrival($taxi)['value'] === '1234Z', 'A withdrawn CTOT restores the original AOBT.');
     $taxi['vatsim']['sample'] += ['airborne' => true, 'takeoff_at' => strtotime('11:00 UTC')];
     $taxi['vamsys']['atd'] = '1036Z';
-    expect(FlightForecast::arrival($taxi)['value'] === '1245Z', 'Observed takeoff supersedes the taxi estimate.');
+    expect(FlightForecast::arrival($taxi)['value'] === '1250Z', 'Observed takeoff supersedes the taxi estimate.');
     $unobserved = ['vamsys' => ['std' => '1035Z', 'sta' => '1235Z', 'airborne' => true, 'phase' => 'Climbing'],
         'ivao' => ['eobt' => '1055Z', 'sample' => ['airborne' => true, 'off_blocks' => true]]];
     expect(FlightForecast::arrival($unobserved)['value'] === '1235Z',
@@ -2447,10 +2473,10 @@ function exerciseForecast(Cache $cache): void
     expect($ground['label'] === 'TSAT' && $ground['forecast']['value'] === '0212Z'
         && flightWatchDelay($row['vamsys'], $ground) === 22, 'A later TSAT limits TOBT across midnight.');
     $row['vatsim']['ctot'] = '0040Z';
-    expect(FlightForecast::takeoff($row) === '0040Z' && FlightForecast::arrival($row)['value'] === '0225Z'
-        && FlightForecast::arrival($row)['eldt'] === '0217Z', 'Compare CTOT with planned wheels-up across midnight.');
+    expect(FlightForecast::takeoff($row) === '0040Z' && FlightForecast::arrival($row)['value'] === '0230Z'
+        && FlightForecast::arrival($row)['eldt'] === '0222Z', 'Compare CTOT with planned wheels-up across midnight.');
     $row['vatsim']['ctot'] = '0010Z';
-    expect(FlightForecast::takeoff($row) === '0027Z', 'An unreachable CTOT cannot advance readiness.');
+    expect(FlightForecast::takeoff($row) === '0022Z', 'An unreachable CTOT cannot advance readiness.');
     unset($row['vatsim']['ctot']);
     $row['vatsim']['tsat'] = '2358Z';
     expect(ActiveFlights::timing($row, $sources)['forecast']['value'] === '0205Z', 'An early TSAT cannot advance TOBT.');
@@ -2481,7 +2507,7 @@ function exerciseForecast(Cache $cache): void
             'progress' => ['currentPhase' => $phase, 'std' => '2350Z', 'atd' => '0007Z', 'sta' => '2026-06-06T01:50:00Z',
                 'eta' => $eta, 'distanceRemaining' => 300, 'groundSpeed' => 200],
         ]], $vamsys, $vatsim, ['EXV'], static fn (string $message) => throw new RuntimeException($message),
-            now: $at, etaBufferMinutes: 5);
+            now: $at, taxiInMinutes: 5);
         return $publisher->snapshot(now: $at)['flights'];
     };
     $rows = $publish('Climbing', 0);
@@ -2507,7 +2533,7 @@ function exerciseForecast(Cache $cache): void
         'departureAirport' => ['icao' => 'EGLL'], 'arrivalAirport' => ['icao' => 'EDDF'],
         'progress' => ['currentPhase' => 'Descending', 'eta' => '0444Z', 'distanceRemaining' => 10, 'groundSpeed' => 200],
     ]], $vamsys, $vatsim, ['EXV'], static fn (string $message) => throw new RuntimeException($message),
-        now: $now, etaBufferMinutes: 5);
+        now: $now, taxiInMinutes: 5);
     $active = $publisher->snapshot(now: $now)['flights']['EXV810'];
     $active['vatsim'] = ['sample' => ['airborne' => true, 'eta' => $now + 600]];
     $prediction = FlightForecast::arrival($active);

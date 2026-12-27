@@ -168,7 +168,7 @@ runCli(static function (): int {
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
-                etaBufferMinutes: $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120), registry: $log->registry());
+                taxiInMinutes: $config->taxiInMinutes(), taxiOutMinutes: $config->taxiOutMinutes(), registry: $log->registry());
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
             if (!empty($boardSnapshot['sources']['vatsim'])) {

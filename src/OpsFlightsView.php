@@ -63,7 +63,7 @@ function flightWatchDelay(array $leg, ?array $timing): ?int
     }
     $scheduled = $leg[$label === 'ETA' ? 'sta' : 'std'] ?? (!empty($leg['booking_only']) ? ($leg['eobt'] ?? null) : null);
     $minutes = $label === 'ETA' ? FlightPhase::scheduleDifference($scheduled, $timing['value'])
-        : FlightForecast::departureDelay($scheduled, $timing);
+        : FlightForecast::departureDelay($scheduled, $timing, $leg['taxi_out'] ?? Config::DEFAULT_TAXI_OUT);
     return $minutes > 15 ? $minutes : null;
 }
 

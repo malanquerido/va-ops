@@ -74,6 +74,8 @@ function checkInstallation(Config $config, bool $smoke): int
     $networks = $config->flightNetworks();
     $vatsim = new Vatsim($http, $cache, $config->liveDataMaxAgeSeconds(), enabled: $networks['vatsim']);
     $ivao = $networks['ivao'] ? new Ivao($http) : null;
+    $config->taxiOutMinutes();
+    $config->taxiInMinutes();
     new Connections($config);
     foreach ($hoppie as $client) {
         new Arrivals($vamsys, $vatsim, $client, $settings, $delivery, $config, [], null, logLine(...));

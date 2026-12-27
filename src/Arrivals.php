@@ -35,7 +35,7 @@ final class Arrivals
     ) {
         $this->minAltitude = $config->number('ARRIVAL_MIN_ALTITUDE_FT', 10000, 0, 60000);
         $this->maxDistance = $config->number('ARRIVAL_MAX_DISTANCE_NM', 150, 1, 2000);
-        $this->etaBuffer = $config->number('ARRIVAL_ETA_BUFFER_MIN', 8, 0, 120);
+        $this->etaBuffer = $config->taxiInMinutes();
     }
 
     public function run(array $availableStations, ?array $flights = null, array $matches = [],

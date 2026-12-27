@@ -63,17 +63,20 @@ final class FlightForecast
         return $off === null ? null : ['label' => $tobt !== null ? 'TOBT' : 'EOBT', 'value' => $off];
     }
 
-    private const TAXI_OUT = 15;
+    private static function taxiOut(array $flight): int
+    {
+        return $flight['vamsys']['taxi_out'] ?? $flight['vatsim']['taxi_out'] ?? $flight['ivao']['taxi_out'] ?? Config::DEFAULT_TAXI_OUT;
+    }
 
     private static function shift(string $clock, int $minutes): string
     {
         return gmdate('Hi', 3600 * (int) substr($clock, 0, 2) + 60 * ((int) substr($clock, 2, 2) + $minutes)) . 'Z';
     }
 
-    public static function departureDelay(?string $std, ?array $departure): ?int
+    public static function departureDelay(?string $std, ?array $departure, int $taxiOut = Config::DEFAULT_TAXI_OUT): ?int
     {
         $planned = $std !== null && in_array($departure['label'] ?? '', ['CTOT', 'ATOT'], true)
-            ? self::shift($std, self::TAXI_OUT) : $std;
+            ? self::shift($std, $taxiOut) : $std;
         return FlightPhase::scheduleDifference($planned, $departure['value'] ?? null);
     }
 
@@ -84,7 +87,7 @@ final class FlightForecast
             return $departure['value'];
         }
         $off = $departure['value'] ?? $flight['vamsys']['std'] ?? null;
-        $target = $off === null ? null : self::shift($off, self::TAXI_OUT);
+        $target = $off === null ? null : self::shift($off, self::taxiOut($flight));
         $slot = $flight['vatsim']['ctot'] ?? null;
         return $slot !== null && ($target === null || FlightPhase::scheduleDifference($target, $slot) > 0) ? $slot : $target;
     }
@@ -108,7 +111,7 @@ final class FlightForecast
         $initial = $phase === '' || $phase === 'airborne' || !empty($leg['booking_only'])
             ? self::initialClimb($sample['phase'] ?? null, max($sample['cruise_count'] ?? 0, $leg['cruise_count'] ?? 0))
             : self::initialClimb($phase, $leg['cruise_count'] ?? 0);
-        $taxi = $leg['taxi_in'] ?? $network['taxi_in'] ?? 8;
+        $taxi = $leg['taxi_in'] ?? $network['taxi_in'] ?? Config::DEFAULT_TAXI_IN;
         $sta = $leg['sta'] ?? null;
         if ($airborne && !$initial) {
             $landing = $leg['eldt_at'] ?? $sample['eta'] ?? null;
@@ -131,7 +134,7 @@ final class FlightForecast
             } elseif (!$airborne && isset($network['ctot']) && self::takeoff($flight) === $network['ctot']) {
                 $departure = ['label' => 'CTOT', 'value' => $network['ctot']];
             }
-            $delay = self::departureDelay($std, $departure);
+            $delay = self::departureDelay($std, $departure, self::taxiOut($flight));
             $label = $delay === null ? null : $departure['label'];
             $basis = match ($label) {
                 null => 'STA',

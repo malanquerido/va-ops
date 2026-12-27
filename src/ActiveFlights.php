@@ -174,8 +174,9 @@ final class ActiveFlights
         bool $includeBookings = false,
         ?Ukcp $ukcp = null,
         ?Connections $connections = null,
-        int $etaBufferMinutes = 8,
+        int $taxiInMinutes = Config::DEFAULT_TAXI_IN,
         ?FlightRegistry $registry = null,
+        int $taxiOutMinutes = Config::DEFAULT_TAXI_OUT,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);
@@ -267,7 +268,7 @@ final class ActiveFlights
                     'scheduled_off_blocks_at' => FlightPhase::timestamp($progress['eobt'] ?? $flight['booking']['eobt'] ?? $progress['std'] ?? null),
                     'eta' => FlightPhase::utcTime($progress['eta'] ?? null),
                     'ata' => $ata,
-                    'eldt_at' => $estimate, 'taxi_in' => $etaBufferMinutes,
+                    'eldt_at' => $estimate, 'taxi_in' => $taxiInMinutes, 'taxi_out' => $taxiOutMinutes,
                     'landed' => $landed,
                     'airborne' => $airborne,
                     'route_progress' => FlightPhase::vamsysRouteProgress($progress, $airborne, $landed),
@@ -332,7 +333,7 @@ final class ActiveFlights
                         'session' => is_string($pilot['logon_time'] ?? null) ? $pilot['logon_time'] : '',
                         'eobt' => FlightPhase::utcTime($pilot['eobt'] ?? null),
                         'filed_eta' => FlightPhase::filedArrival($pilot['eobt'] ?? null, $pilot['enroute_time'] ?? null),
-                        'sample' => $sample, 'taxi_in' => $etaBufferMinutes,
+                        'sample' => $sample, 'taxi_in' => $taxiInMinutes, 'taxi_out' => $taxiOutMinutes,
                     ];
                     if ($source === 'vatsim') {
                         $rows[$key][$source]['viff_session'] = Viff::flightSession($pilot);
@@ -534,6 +535,11 @@ final class ActiveFlights
         $bookingBoard = $includeBookings ? new BookingBoard($this->cache, $vamsys) : null;
         $bookingRows = $bookingBoard?->publish(
             $rows, $prefixes, $report, $now, FlightMatching::confirmedLandings($history, $tracks, $now)) ?? [];
+        foreach ($bookingRows as &$scheduled) {
+            $scheduled['vamsys']['taxi_out'] = $taxiOutMinutes;
+            $scheduled['vamsys']['taxi_in'] = $taxiInMinutes;
+        }
+        unset($scheduled);
         $links = $sources['vamsys'] ? FlightMatching::scheduledLinks(
             $bookingRows, $tracks, $bookings, $previousLegs, $now) : [];
         foreach (($previousSnapshot['bookings'] ?? []) + $previousFlights as $prior) {

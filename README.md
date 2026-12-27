@@ -107,9 +107,9 @@ On the Flights dashboard, select a count to filter the list. **Open delays** goe
 
 **Forecasts** use gate times for the OPS ETA and EIBT. ARRINFO reports estimated landing (ELDT) as cockpit ETA. FLT INFO shows the source and method. Hover or tap a time abbreviation for its meaning. Observed take-off and landing times are approximate because network reports are periodic.
 
-Before cruise OPS shifts scheduled gate arrival by departure delay. At the gate it uses TOBT or EOBT, constrained by a later TSAT or CTOT. During taxi it uses CTOT when available, otherwise the first observed pushback or taxi time (AOBT) or reported ATD. CTOT is compared with planned take-off (STD plus 15 minutes). After take-off a network observation of ATOT takes priority over ATD. The vAMSYS live feed does not specify whether ATD is off-block or wheels-up, so OPS assumes a gate reference when no ATOT is available.
+Before cruise OPS shifts scheduled gate arrival by departure delay. At the gate it uses TOBT or EOBT, constrained by a later TSAT or CTOT. During taxi it uses CTOT when available, otherwise the first observed pushback or taxi time (AOBT) or reported ATD. CTOT is compared with planned take-off (STD plus `TAXI_OUT_MIN`, default 10 minutes). After take-off a network observation of ATOT takes priority over ATD. The vAMSYS live feed does not specify whether ATD is off-block or wheels-up, so OPS assumes a gate reference when no ATOT is available.
 
-After three consecutive cruise observations, during subsequent step climbs or during descent and approach, OPS uses current groundspeed above 50 kt and remaining distance from vAMSYS, then direct distance from VATSIM or IVAO. The nominal speeds in `src/AircraftSpeeds.php` apply inside 100 NM and are capped at current groundspeed. Inside 5 NM the calculation uses actual groundspeed. No speed history is stored. Missing data or an unknown ICAO type leaves only provider or schedule estimates. SayIntentions airspeed alone cannot supply a forecast. Taxi-in defaults to eight minutes. Set `ARRIVAL_ETA_BUFFER_MIN` to change it.
+After three consecutive cruise observations, during subsequent step climbs or during descent and approach, OPS uses current groundspeed above 50 kt and remaining distance from vAMSYS, then direct distance from VATSIM or IVAO. The nominal speeds in `src/AircraftSpeeds.php` apply inside 100 NM and are capped at current groundspeed. Inside 5 NM the calculation uses actual groundspeed. No speed history is stored. Missing data or an unknown ICAO type leaves only provider or schedule estimates. SayIntentions airspeed alone cannot supply a forecast. Taxi-in defaults to eight minutes. Set `TAXI_IN_MIN` to change it.
 
 **Flight Watch** lists flights with a tight connection or a projected delay of more than 15 minutes. It compares ETA with scheduled arrival in flight and the departure reference with scheduled departure on the ground. A flight with both alerts appears once. These indicators use the existing board data and never send a TELEX. Pilot-reported delays remain in **Open delays**.
 
@@ -227,7 +227,7 @@ If your website uses a Content Security Policy, allow the OPS origin in its `scr
 
 OPS admins see a notice when the scheduled worker finds a newer GitHub release. **Later** and **×** hide that release for 24 hours for the current admin. **Update manually** opens the release page.
 
-**Upgrading to v1.0.2** requires no new `.env` entries. Omit `CONX_MIN_TRANSFER_MIN` to use 45 minutes or set it to an integer from 1 to 180. Shorter connections remain visible and are flagged as tight. An empty value is invalid. The existing `ARRIVAL_ETA_BUFFER_MIN` now represents taxi-in time.
+**Upgrading to v1.0.2** requires no new `.env` entries. Omit `CONX_MIN_TRANSFER_MIN` to use 45 minutes or set it to an integer from 1 to 180. Shorter connections remain visible and are flagged as tight. An empty value is invalid. Existing `ARRIVAL_ETA_BUFFER_MIN` values still apply when `TAXI_IN_MIN` is absent.
 
 1. Create `.maintenance` on the server and back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3`. Use a consistent [SQLite backup](https://www.sqlite.org/backup.html), or let in-flight requests and worker runs finish before copying the files.
 2. Download `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive.
@@ -277,7 +277,8 @@ OPS uses each local stylesheet and script’s modification time as its URL versi
 | `VAMSYS_PILOT_SCOPE` | For OPS | `"identity:basic pilot:read"` | Space-separated permissions requested at sign-in. These two scopes cover the current OPS login. |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Optional | `10000` | Initially trigger Arrival Info above this altitude in feet. Defaults to 10,000. |
 | `ARRIVAL_MAX_DISTANCE_NM` | Optional | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles. Defaults to 150. |
-| `ARRIVAL_ETA_BUFFER_MIN` | Optional | `8` | Estimated taxi-in minutes between landing and gate arrival (0–120). |
+| `TAXI_OUT_MIN` | Optional | `10` | Estimated minutes from gate departure to take-off (0–120). Blank defaults to 10. |
+| `TAXI_IN_MIN` | Optional | `8` | Estimated minutes from landing to gate arrival (0–120). Blank defaults to 8. |
 | `CONX_MIN_TRANSFER_MIN` | Optional | `45` | Flag shorter connections as tight (1–180 minutes). |
 
 ## Diagnostics and tests
