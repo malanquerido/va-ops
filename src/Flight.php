@@ -116,3 +116,13 @@ final readonly class Flight
         return $map;
     }
 }
+
+function validBookingId(mixed $id): bool
+{
+    return (is_int($id) || is_string($id)) && preg_match('/^[1-9][0-9]{0,19}$/D', (string) $id) === 1;
+}
+
+function icaoCode(mixed $value): ?string
+{
+    return is_string($value) && preg_match('/^[A-Z]{4}$/D', $value) ? $value : null;
+}

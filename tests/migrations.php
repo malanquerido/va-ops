@@ -117,6 +117,14 @@ function exerciseMigrations(string $root): void
         expect($backups->createMigration([]) === null && $backups->available() === $kept,
             'No rotation without a completed snapshot.');
 
+        $log = new OpsLog($directory);
+        $log->record('EXV', 'EXV123', 'automatic_in', 'NEXT EDDM', 'received',
+            expiresAt: time() + NextLegStore::BOOKING_TTL);
+        $db = openDatabase($directory, 'worker.sqlite3');
+        $db->exec("INSERT INTO next_leg_bookings (source_booking, destination, request, requested_at)
+            VALUES ('123','EDDM','{}',unixepoch())");
+        $db->exec("INSERT INTO next_leg_connections VALUES ('12','34','fixture','fixture',unixepoch() + 3600)");
+        $db->close();
         $full = $backups->create(['settings', 'acars']);
         $copies = $manuals = [];
         for ($i = 0; $i < 4; ++$i) {
@@ -130,6 +138,18 @@ function exerciseMigrations(string $root): void
             'Rotate manual and restore copies independently without losing other databases or migration sets.');
         expect($backups->create([]) === null && $backups->available() === $kept,
             'No deletion without a new validated backup.');
+        $nextBackup = $backups->create(['worker']);
+        $archived = DatabaseBackups::read("$directory/backups/$nextBackup/worker.sqlite3");
+        expect($archived->querySingle('SELECT count(*) FROM next_leg_bookings') === 0
+            && $archived->querySingle('SELECT count(*) FROM next_leg_connections') === 0,
+            'Keep NEXT booking attempts and revocable consent out of worker snapshots.');
+        $archived->close();
+        $archived = DatabaseBackups::read("$directory/backups/$full/acars.sqlite3");
+        expect($archived->querySingle("SELECT count(*) FROM messages WHERE body='NEXT EDDM'") === 0
+            && $archived->querySingle("SELECT count(*) FROM messages WHERE body='PRESERVE ME'") === 1,
+            'Exclude expiring NEXT TELEX while preserving ordinary ACARS backup data.');
+        $archived->close();
+        $kept = $backups->available();
 
         $db = openDatabase($directory, 'settings.sqlite3');
         $db->exec('PRAGMA user_version = 9999');

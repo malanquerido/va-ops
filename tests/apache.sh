@@ -60,6 +60,6 @@ check() {
 }
 for path in .env db/data db/backups/data sessions/data src/data tests/regression.php tests/nested/data; do check "18481/$path" 403; done
 check "18481/tests/" 403
-for path in flights acars settings ops.css index.php; do check "18482/$path" 200; done
+for path in flights acars settings vamsys VAMSYS ops.css index.php; do check "18482/$path" 200; done
 curl --noproxy '*' -fsS --cacert "$dir/cert.pem" -D "$dir/headers" -o /dev/null https://127.0.0.1:18483/ops.css
 grep -qx 'Strict-Transport-Security: max-age=31536000' <(tr -d '\r' <"$dir/headers")

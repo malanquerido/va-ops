@@ -120,8 +120,13 @@ function renderActiveFlightSortLink(string $field, string $label, string $column
 
 function renderActiveFlightSortHeading(string $field, string $label, string $column, string $order, array $query): void
 {
+    $heading = match ($field) {
+        'origin' => 'Orig.',
+        'destination' => 'Dest.',
+        default => $label,
+    };
     echo '<th scope="col"', $field === $column ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
-        '><div class="message-heading-tools">', escape($label);
+        '><div class="message-heading-tools">', escape($heading);
     renderActiveFlightSortLink($field, $label, $column, $order, $query);
     echo '</div></th>';
 }
@@ -318,8 +323,14 @@ function renderActiveFlights(
         echo '</td>';
         echo '<td data-label="Networks"><div class="flight-networks">';
         $networkRow = isset($flight['vamsys']) ? ($snapshot['networkRows'][$flightKey] ?? $flight) : $flight;
-        foreach (flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
-            renderFlightNetwork(...$network);
+        $networks = flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null);
+        $secondary = array_intersect_key($networks, ['hoppie' => true, 'sayintentions' => true]);
+        foreach (array_filter([array_diff_key($networks, $secondary), $secondary]) as $group) {
+            echo '<div class="flight-network-group">';
+            foreach ($group as $network) {
+                renderFlightNetwork(...$network);
+            }
+            echo '</div>';
         }
         $flightId = FlightRegistry::briefingId($snapshot['networkRows'][$flightKey] ?? $flight, $snapshot['sources']);
         echo '</div></td><td class="flight-action" data-label="Actions"><div class="flight-actions">',

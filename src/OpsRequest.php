@@ -16,24 +16,37 @@ function dispatchResponse(array $result, bool $acarsView): never
     redirect(($acarsView ? './acars?' : './flights?') . http_build_query([...$view, 'sent' => 1]));
 }
 
-function runOps(): never
+function runOps(?Http $http = null): never
 {
     $config = opsConfig();
-    if ($config->get('OPS_ENABLED') !== '1') {
+    $config->validate();
+    if (!$config->enabled('OPS_ENABLED')) {
         page(503, 'The OPS center is disabled.');
     }
-    if (!$config->opsReady() || !extension_loaded('curl') || !extension_loaded('sqlite3')) {
-        page(503, 'OPS requires a configured vAMSYS login, an approved pilot list, and company callsign prefixes.');
+    if (!$config->opsReady()) {
+        page(503, 'OPS configuration is incomplete. Set ' . implode(', ', $config->opsMissingSettings()) . ' in .env.');
+    }
+    if (!extension_loaded('curl') || !extension_loaded('sqlite3')) {
+        page(503, 'OPS requires the PHP cURL and SQLite3 extensions.');
     }
     if (!WebSecurity::isHttps()) {
         page(403, 'OPS requires HTTPS.');
     }
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-    $path = basename((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH));
+    $requestPath = (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+    $path = basename($requestPath);
     $action = $path === 'settings' ? 'settings' : field($_GET, 'action');
     if (!in_array($method, ['GET', 'POST'], true)) {
         header('Allow: GET, POST');
         page(405, 'This request method is not supported.');
+    }
+
+    $http ??= new CurlHttp();
+    $callbackPath = parse_url($config->opsRedirectUri(), PHP_URL_PATH) ?: '/';
+    $nextCallback = $method === 'GET' && $requestPath === $callbackPath
+        && str_starts_with(field($_GET, 'state'), 'next-');
+    if ($nextCallback || strcasecmp($requestPath, Config::NEXT_LEG_PATH) === 0) {
+        connectNextLeg($config, $http, $method, $nextCallback);
     }
 
     $directory = $config->databaseDirectory();
@@ -44,11 +57,10 @@ function runOps(): never
             page(429, 'Too many sign-in requests. Try again in a minute.');
         }
     }
-    $http = new CurlHttp();
     $operations = static function () use ($http, $config): Vamsys {
         static $operations;
         return $operations ??= new Vamsys($http, opsCache(), $config->get('VAMSYS_CLIENT_ID'),
-            $config->get('VAMSYS_CLIENT_SECRET'), $config->get('VAMSYS_SCOPE'));
+            $config->get('VAMSYS_CLIENT_SECRET'), $config->operationsScope());
     };
     $access = new OpsAccess($http, $config, $operations);
     [$actor, $csrf] = authorizeOpsRequest($config, $access, $method, $action);
@@ -83,7 +95,7 @@ function runOps(): never
     }
     if ($action === 'settings') {
         fleetSettings($method, $settings, $operations(), $csrf, $access->redirectUri, $actor,
-            opsDataOutdated($snapshotForOps(), $hoppie), $enabledNetworks);
+            opsDataOutdated($snapshotForOps(), $hoppie), $config);
     }
 
     $preferences = $settings->preferences($actor['id']);

@@ -13,23 +13,20 @@ function renderSettingsHeader(
 }
 
 function renderAdminSettings(
-    string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $disabledPilotRequests,
+    string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable,
+    bool $verifyNext = false, bool $nextVerificationFailed = false,
 ): void {
     echo '<div class="admin-heading"><h2>Admin settings</h2></div>';
     renderTemplateSettings($url, $csrf, $settings->templates());
     echo '<section><h2>Pilot requests</h2><p>Choose which commands receive a reply. ARRINFO and DEPINFO remarks also apply to automatic messages.</p>',
         '<div class="telex-settings">';
     foreach (Settings::TELEX_REPLIES as $name => $description) {
-        if (isset($disabledPilotRequests[$name])) {
-            $reason = escape($disabledPilotRequests[$name]);
-            echo '<label class="filter-toggle"><input type="checkbox" disabled title="', $reason,
-                '" data-disabled-reason="', $reason, '"> ', escape($description), '</label>';
+        if (isset($unavailable[$name])) {
+            renderDisabledSetting($description, $unavailable[$name]);
             continue;
         }
         if ($name === 'METAR') {
-            echo '<label class="filter-toggle"><input type="checkbox" checked disabled aria-label="METAR requests"',
-                ' data-disabled-reason="METAR requests are always available and cannot be disabled.">',
-                escape($description), '</label>';
+            renderDisabledSetting($description, 'METAR requests are always available on configured TELEX routes.', checked: true);
             continue;
         }
         $text = match ($name) {
@@ -39,26 +36,47 @@ function renderAdminSettings(
         };
         renderTelexSetting($url, $csrf, $settings, $name, $description, $text);
     }
+    if ($nextVerificationFailed) {
+        echo '<p role="alert">vAMSYS did not confirm booking access. Check the client scopes and approve the request in vAMSYS.</p>';
+    }
+    if ($verifyNext) {
+        echo '<p>In Orwell → Settings → API → API v3, allow <code>flights:read</code> and <code>flights:write</code> ',
+            'on the Pilot OAuth client used by OPS.</p>',
+            '<form method="post" class="setting" data-save="navigate" data-pending="Opening vAMSYS…" action="', escape($url), '">',
+            '<input type="hidden" name="csrf" value="', escape($csrf), '">',
+            '<button type="submit" name="setting" value="verify_next_scopes">Check vAMSYS booking access</button>',
+            '</form>';
+    }
     echo '</div></section>';
     echo '<section><h2>Automatic TELEX</h2>';
-    settingsCheckbox($url, $csrf, 'automatic_acars', $policy['active'], 'Enable automatic TELEX');
+    settingsCheckbox($url, $csrf, 'automatic_acars', $policy['active'], 'Enable automatic TELEX',
+        reason: $unavailable['automatic_acars'] ?? null);
     echo '<div id="automatic-telex-options" class="fleet-options">';
-    renderAutomaticTelexOptions($url, $csrf, $settings, $vamsys, $policy);
+    renderAutomaticTelexOptions($url, $csrf, $settings, $vamsys, $policy, $unavailable);
     echo '</div></section>';
 }
 
-function renderAutomaticTelexOptions(string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy): void
+function renderAutomaticTelexOptions(
+    string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable = [],
+): void
 {
     if (!$policy['active']) {
         return;
     }
     echo '<p>These controls apply to messages initiated by OPS. Pilot requests have their own settings.</p>';
     foreach (Settings::AUTOMATIC_TELEX as $name => $label) {
-        renderTelexSetting($url, $csrf, $settings, $name, 'Send ' . $label);
+        if (isset($unavailable[$name])) {
+            renderDisabledSetting('Send ' . $label, $unavailable[$name]);
+        } else {
+            renderTelexSetting($url, $csrf, $settings, $name, 'Send ' . $label);
+        }
     }
-    settingsCheckbox($url, $csrf, 'fleet_filter', $policy['enabled'], 'Send automated TELEX only to selected vAMSYS aircraft');
+    settingsCheckbox($url, $csrf, 'fleet_filter', $policy['enabled'], 'Send automated TELEX only to selected vAMSYS aircraft',
+        reason: $unavailable['fleet_filter'] ?? null);
     echo '<div id="fleet-eligibility">';
-    renderFleetOptions($url, $csrf, $vamsys, $policy);
+    if (!isset($unavailable['fleet_filter'])) {
+        renderFleetOptions($url, $csrf, $vamsys, $policy);
+    }
     echo '</div>';
 }
 
@@ -111,14 +129,37 @@ function renderFleetOptions(string $url, string $csrf, Vamsys $vamsys, array $po
     echo '</div>';
 }
 
+function settingLabel(string $label): string
+{
+    $escaped = escape($label);
+    $formatted = strtr($escaped, [
+        'METAR ICAO ·' => 'METAR <var>ICAO</var> ·',
+        'NEXT ICAO ·' => 'NEXT <var>ICAO</var> ·',
+        'DLY m REASON ·' => 'DLY <var>m REASON</var> ·',
+    ]);
+    return $formatted === $escaped ? $escaped : '<span>' . $formatted . '</span>';
+}
+
+function renderDisabledSetting(string $label, string $reason, bool $checked = false): void
+{
+    $reason = escape($reason);
+    echo '<label class="filter-toggle" title="', $reason, '"><input type="checkbox" disabled',
+        $checked ? ' checked' : '', ' data-disabled-reason="', $reason, '"> ', settingLabel($label), '</label>';
+}
+
 function settingsCheckbox(
     string $url,
     string $csrf,
     string $option,
     bool $checked,
     string $label,
-    string $registration = ''
+    string $registration = '',
+    ?string $reason = null,
 ): void {
+    if ($reason !== null) {
+        renderDisabledSetting($label, $reason);
+        return;
+    }
     $master = $registration === '';
     $target = match ($option) {
         'automatic_acars' => 'automatic-telex-options',
@@ -215,7 +256,7 @@ function renderTelexSetting(string $url, string $csrf, Settings $settings, strin
         $controls, '<input type="hidden" name="setting" value="telex_toggle">',
         '<input type="hidden" name="telex_name" value="', escape($name), '">',
         '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"',
-        $settings->telexEnabled($name) ? ' checked' : '', '> ', escape($label), '</label>',
+        $settings->telexEnabled($name) ? ' checked' : '', '> ', settingLabel($label), '</label>',
         '<noscript><button type="submit">Save</button></noscript></form>';
     if ($text !== null) {
         $caption = match ($text) {

@@ -20,6 +20,7 @@ final class Settings
         'ARRINFO' => 'ARRINFO · Arrival info',
         'STANDINFO' => 'STANDINFO · Arrival stand info',
         'DLY' => 'DLY m REASON · Send delay report',
+        'NEXT' => 'NEXT ICAO · Book next flight',
         'CONX' => 'CONX · Possible conn. flights',
         'TEST' => 'TEST · Check ACARS link',
         'HELP' => 'HELP · List of commands',
@@ -27,8 +28,8 @@ final class Settings
     public const TELEX_TEXT = [
         'HELP' => ['text' => '', 'limit' => 24],
         'LOGON' => ['text' => 'LOGON ACCEPTED.', 'limit' => 24],
-        'arr_remark' => ['text' => 'THX FOR YOUR FLT', 'limit' => 48],
-        'dep_remark' => ['text' => 'PLS TRACK FLT', 'limit' => 48],
+        'arr_remark' => ['text' => 'THX FOR YOUR FLT.', 'limit' => 48],
+        'dep_remark' => ['text' => 'PLS TRACK FLT.', 'limit' => 48],
     ];
     public const AUTOMATIC_TELEX = [
         'callsign_notice' => 'callsign mismatch notice',
@@ -73,7 +74,7 @@ final class Settings
             return false;
         }
         $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
-        return (bool) ($result['enabled'] ?? ($name !== 'stand_updates'));
+        return (bool) ($result['enabled'] ?? !in_array($name, ['stand_updates', 'NEXT'], true));
     }
 
     public function setTelexEnabled(string $name, bool $enabled): void

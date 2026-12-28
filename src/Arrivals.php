@@ -33,8 +33,8 @@ final class Arrivals
         private ?Ivao $ivao = null,
         private ?Cache $cache = null,
     ) {
-        $this->minAltitude = $config->number('ARRIVAL_MIN_ALTITUDE_FT', 10000, 0, 60000);
-        $this->maxDistance = $config->number('ARRIVAL_MAX_DISTANCE_NM', 150, 1, 2000);
+        $this->minAltitude = $config->arrivalMinAltitudeFt();
+        $this->maxDistance = $config->arrivalMaxDistanceNm();
         $this->etaBuffer = $config->taxiInMinutes();
     }
 
@@ -243,8 +243,8 @@ final class Arrivals
         if ($old !== null) {
             $lines[] = 'PREVIOUS ' . $old;
         }
-        $lines[] = $stand === null ? 'NO CURRENT ASSIGNMENT' : 'EXPECT ' . $stand;
-        $lines[] = 'SUBJECT TO ATC';
+        $lines[] = telexSentence($stand === null ? 'NO CURRENT ASSIGNMENT' : 'EXPECT ' . $stand);
+        $lines[] = 'SUBJECT TO ATC.';
         $body = frameTelex($station, implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines), 'STAND', $singleLine);
 
         // Reserve before sending. With an uncertain response, never repeat the same update blindly.
@@ -392,11 +392,6 @@ final class Arrivals
     }
 }
 
-function validBookingId(mixed $id): bool
-{
-    return (is_int($id) || is_string($id)) && preg_match('/^[1-9][0-9]{0,19}$/D', (string) $id) === 1;
-}
-
 function telexField(mixed $value, string $fallback = 'N/A'): string
 {
     $clean = is_string($value) ? trim(preg_replace('/[^\x20-\x7e]+/', ' ', $value)) : '';
@@ -408,7 +403,7 @@ function telexLabelLines(string $label, string $text): array
     if ($text === '') {
         return [];
     }
-    $lines = explode("\n", wordwrap($text, 18, "\n", true));
+    $lines = explode("\n", wrapTelexText($text, 18));
     foreach ($lines as $index => &$line) {
         $line = ($index === 0 ? str_pad($label, 6) : '      ') . $line;
     }
@@ -419,7 +414,7 @@ function telexWithWeather(string $station, string $type, array $lines, string $w
 {
     $separator = $singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n";
     $wrapField = static fn (string $field): string => $singleLine ? $field
-        : implode("\n", array_map('trim', explode("\n", wordwrap($field, 24, "\n", true))));
+        : implode("\n", array_map('trim', explode("\n", wrapTelexText($field, 24))));
     if ($singleLine) {
         $lines = array_map(static fn (string $line): string => preg_replace('/^([A-Z]+) {2,}/', '$1 ', trim($line)), $lines);
     }

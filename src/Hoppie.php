@@ -17,6 +17,26 @@ function frameTelex(string $station, string $body, string $type = 'COMPANY MSG',
     return implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n\n", [telexHeading($station, $type), $body, 'END']);
 }
 
+function telexSentence(string $text, int $width = 24): string
+{
+    $text = rtrim($text);
+    $last = substr(strrchr("\n" . $text, "\n"), 1);
+    if ($last === '') {
+        return $text;
+    }
+    if (str_ends_with($last, '.')) {
+        return strlen($last) <= $width ? $text : substr($text, 0, -1);
+    }
+    return strlen($last) < $width && !preg_match('/[!?]$/D', $last) ? $text . '.' : $text;
+}
+
+/** Preserve report data and omit a period when wrapping would leave it on its own line. */
+function wrapTelexText(string $text, int $width): string
+{
+    $lines = explode("\n", wordwrap($text, $width, "\n", true));
+    return implode("\n", array_filter($lines, static fn (string $line): bool => trim($line) !== '.'));
+}
+
 function normalizeTelex(string $text): string
 {
     return strtoupper(strtr($text, [

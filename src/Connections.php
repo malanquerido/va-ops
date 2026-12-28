@@ -11,17 +11,7 @@ final class Connections
 
     public function __construct(Config $config, private ?DeliveryState $delivery = null, private ?Timetable $timetable = null)
     {
-        $this->minimum = $config->number('CONX_MIN_TRANSFER_MIN', 45, 1, 180);
-    }
-
-    private static function clock(?string $utc, int $now): ?int
-    {
-        if ($utc === null || !preg_match('/^([01]\d|2[0-3])([0-5]\d)Z$/D', $utc, $m)) {
-            return null;
-        }
-        // A live clock with no date refers to the nearest UTC day.
-        $seconds = (int) $m[1] * 3600 + (int) $m[2] * 60;
-        return $now + (($seconds - $now % 86400 + 129600) % 86400) - 43200;
+        $this->minimum = $config->minimumTransferMinutes();
     }
 
     public function attach(array &$rows, array $scheduled, int $now, bool $partial, array $links = []): void
@@ -42,7 +32,7 @@ final class Connections
                 $live = $flight['vatsim'] ?? $flight['ivao'] ?? [];
                 $off = $leg['scheduled_off_blocks_at'] ?? null;
                 if ($off === null && empty($leg['booking_only'])) {
-                    $off = self::clock($leg['eobt'] ?? $leg['std'] ?? null, $now);
+                    $off = FlightForecast::nearestUtcClock($leg['eobt'] ?? $leg['std'] ?? null, $now);
                 }
                 if ($off !== null && isset($leg['departure'], $leg['callsign'])) {
                     $booked[$leg['departure']][$leg['callsign']][] = $off;
@@ -64,7 +54,7 @@ final class Connections
                     }
                 }
                 if ($target !== null) {
-                    $off = self::clock($target, $off ?? $now);
+                    $off = FlightForecast::nearestUtcClock($target, $off ?? $now);
                     if ($off !== null) {
                         $booked[$leg['departure']][$leg['callsign']][] = $off;
                     }
@@ -84,7 +74,7 @@ final class Connections
                 continue;
             }
             $forecast = FlightForecast::arrival($flight);
-            $eta = $forecast['at'] ?? self::clock($forecast['value'] ?? null, $now);
+            $eta = $forecast['at'] ?? FlightForecast::nearestUtcClock($forecast['value'] ?? null, $now);
             if ($eta === null || $eta < $now - 59 || $eta > $now + 86400) {
                 continue;
             }
@@ -127,13 +117,13 @@ final class Connections
     {
         $target = RecipientResolver::inbound($board, $network, $callsign);
         if ($target === false) {
-            return frameTelex($station, 'CHECK ACTIVE FLIGHT', 'CONX');
+            return frameTelex($station, 'CHECK ACTIVE FLIGHT.', 'CONX');
         }
         $leg = $target['flight']->booking ?? [];
         $expected = $network === Hoppie::IVAO ? 'IVAO' : 'VATSIM';
         $result = ($leg['network'] ?? '') === $expected && empty($leg['diversion_pending']) ? ($leg['connections'] ?? null) : null;
         if ($result === null || empty($board['sources']['vamsys'])) {
-            return frameTelex($station, "CONX NOT AVAILABLE\nCHECK FLIGHT AND EIBT", 'CONX');
+            return frameTelex($station, "CONX NOT AVAILABLE\nCHECK FLIGHT AND EIBT.", 'CONX');
         }
         $lines = [$result['airport'] . ' EIBT ' . gmdate('Hi', $result['eta']) . 'Z'];
         $footer = [];

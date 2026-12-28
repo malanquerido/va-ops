@@ -156,7 +156,7 @@ final class OpsWorker
                 || !$cache->claim($key . ':notified', FlightMatching::RECONNECT_SECONDS)) {
                 continue;
             }
-            $text = frameTelex($previous, "POSSIBLE CALLSIGN\nMISMATCH DETECTED\n\nPLEASE VERIFY YOUR\nACARS CALLSIGN MATCHES\nYOUR ATC CALLSIGN\n\nIF CORRECT DISREGARD", 'SYSINFO');
+            $text = frameTelex($previous, "POSSIBLE CALLSIGN\nMISMATCH DETECTED.\n\nPLEASE VERIFY YOUR\nACARS CALLSIGN MATCHES\nYOUR ATC CALLSIGN.\n\nIF CORRECT DISREGARD.", 'SYSINFO');
             try {
                 $sent = $this->hoppie->send($previous, $old, $text, automatic: true);
                 $this->log->record($previous, $old, 'automatic_out', $text, $sent ? 'sent' : 'rejected',

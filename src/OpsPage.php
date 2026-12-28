@@ -62,23 +62,24 @@ function opsAsset(string $url): string
         . (isset($parts[1]) ? '#' . $parts[1] : '');
 }
 
-function beginPage(): void
+function beginPage(string $base = '', bool $pilotOAuth = false): void
 {
     ['name' => $name, 'images' => $branding] = opsAppearance();
     $sources = array_unique(array_column(array_filter($branding), 'origin'));
     $imageSource = $sources === [] ? "'none'" : implode(' ', $sources);
-    header("Content-Security-Policy: default-src 'none'; img-src {$imageSource}; style-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    $formSources = $pilotOAuth ? "'self' https://vamsys.io" : "'self'";
+    header("Content-Security-Policy: default-src 'none'; img-src {$imageSource}; style-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; form-action {$formSources}; base-uri 'none'; frame-ancestors 'none'");
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        '<title>', escape($name), '</title><link rel="stylesheet" href="', escape(opsAsset('ops.css')), '">',
-        '<link rel="manifest" href="', escape(opsAsset('?action=manifest')), '">';
+        '<title>', escape($name), '</title><link rel="stylesheet" href="', escape($base . opsAsset('ops.css')), '">',
+        '<link rel="manifest" href="', escape($base . opsAsset('?action=manifest')), '">';
     if (isset($branding['icon'])) {
         $icon = escape(opsAsset($branding['icon']['url']));
         echo '<link rel="icon" href="', $icon, '"><link rel="apple-touch-icon" href="', $icon, '">';
     }
-    echo '</head><body data-notification-worker="', escape(opsAsset('ops-notifications.js')), '"><main><header class="branding">';
+    echo '</head><body data-notification-worker="', escape($base . opsAsset('ops-notifications.js')), '"><main><header class="branding">';
     if (isset($branding['logo'])) {
-        echo '<a href="./" aria-label="OPS home"><img src="', escape(opsAsset($branding['logo']['url'])),
+        echo '<a href="', escape($base ?: './'), '" aria-label="OPS home"><img src="', escape(opsAsset($branding['logo']['url'])),
             '" alt="" referrerpolicy="no-referrer"></a>';
     }
     echo '<h1>', escape($name), '</h1></header>';
@@ -105,7 +106,7 @@ function endPage(string ...$scripts): never
 
 function opsManifest(): never
 {
-    $name = opsAppearance()['name'];
+    $name = opsConfig()->opsName();
     header('Content-Type: application/manifest+json; charset=UTF-8');
     echo json_encode([
         'name' => $name,

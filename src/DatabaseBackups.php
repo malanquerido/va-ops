@@ -65,6 +65,7 @@ final class DatabaseBackups
                 if (!$source->backup($copy)) {
                     throw new RuntimeException("Could not back up $name.");
                 }
+                self::excludeNextData($copy, $name);
                 self::validate($copy);
                 $versions[$name] = $copy->querySingle('PRAGMA user_version');
             } finally {
@@ -93,6 +94,21 @@ final class DatabaseBackups
         $marker = $kind === 'migration' ? $kind : $kind . '-' . implode('-', $files);
         $this->markAndRotate($id, $marker, $kind !== 'restore');
         return $id;
+    }
+
+    private static function excludeNextData(SQLite3 $copy, string $name): void
+    {
+        // Keep short-lived NEXT data and revocable credentials out of long-lived snapshots.
+        if ($name === 'worker' && $copy->querySingle("SELECT 1 FROM sqlite_master WHERE name = 'next_leg_bookings'")) {
+            $copy->exec('PRAGMA secure_delete = ON');
+            $copy->exec('DELETE FROM next_leg_bookings');
+            $copy->exec('DELETE FROM next_leg_connections');
+        }
+        if ($name === 'acars' && $copy->querySingle("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'expires_at'")) {
+            $copy->exec('PRAGMA secure_delete = ON');
+            $copy->exec('PRAGMA foreign_keys = ON');
+            $copy->exec('DELETE FROM messages WHERE expires_at IS NOT NULL');
+        }
     }
 
     private function markAndRotate(string $current, string $kind, bool $rotate): void

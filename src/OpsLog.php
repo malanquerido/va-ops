@@ -81,12 +81,13 @@ final class OpsLog
         ?string $error = null,
         ?string $dispatcherName = null,
         ?int $stamp = null,
+        ?int $expiresAt = null,
     ): int {
         $flight = FlightRegistry::resolve($this->board, $aircraft, $network);
         $this->query(
-            'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor, operational_flight_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM operational_flights WHERE id = ?))',
-            [$stamp ?? time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor, $flight]
+            'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor, operational_flight_id, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM operational_flights WHERE id = ?), ?)',
+            [$stamp ?? time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor, $flight, $expiresAt]
         );
         $id = $this->db->lastInsertRowID();
         if ($flight !== null && isset(Hoppie::LABELS[$network])) {
@@ -372,6 +373,19 @@ final class OpsLog
                 AND COALESCE(d.network, 'hoppie') = ? ORDER BY m.id", [$station, $network]);
     }
 
+    /** @return array<string, array<string, true>> Stations and recipients with queued DEPINFO on this network. */
+    public function pendingDepartureRecipients(string $network): array
+    {
+        $recipients = [];
+        foreach ($this->rows('SELECT m.station, m.aircraft FROM ' . self::MESSAGE_TABLES . "
+            JOIN automatic_messages queued ON queued.message_id = m.id
+            WHERE m.status = 'pending' AND queued.delivery_key GLOB ? AND COALESCE(d.network, 'hoppie') = ?",
+            [self::DEPARTURE_KEY_PREFIX . '*', $network]) as $row) {
+            $recipients[$row['station']][$row['aircraft']] = true;
+        }
+        return $recipients;
+    }
+
     public function expirePendingDeparture(array $message, int $now): bool
     {
         $std = $message['departure_std'];
@@ -410,6 +424,11 @@ final class OpsLog
     public function pruneContacts(int $now): void
     {
         $this->query('DELETE FROM arrival_contacts WHERE landed_at <= ?', [$now - 86400]);
+    }
+
+    public function pruneExpiredMessages(int $now): void
+    {
+        $this->query('DELETE FROM messages WHERE expires_at <= ?', [$now]);
     }
 
     public function pruneHistory(int $cutoff): void
@@ -452,7 +471,8 @@ final class OpsLog
 
     public static function canResend(array $message, array $stations): bool
     {
-        return in_array($message['kind'], ['automatic_out', 'automatic_reply_out'], true)
+        return ($message['expires_at'] ?? PHP_INT_MAX) > time()
+            && in_array($message['kind'], ['automatic_out', 'automatic_reply_out'], true)
             && isset(Hoppie::LABELS[$message['network']]) && $message['type'] === 'telex'
             && in_array($message['status'], ['sent', 'rejected', 'unknown', 'expired'], true)
             && in_array($message['station'], $stations, true)
@@ -488,7 +508,7 @@ final class OpsLog
                 throw new InvalidArgumentException('Set the Hoppie logon for this TELEX route in .env to resend.');
             }
             $id = $this->record($original['station'], $original['aircraft'], 'manual_out', $original['body'], 'unknown', $actor,
-                network: $original['network'], dispatcherName: $dispatcherName);
+                network: $original['network'], dispatcherName: $dispatcherName, expiresAt: $original['expires_at']);
             $this->query('INSERT INTO message_dispatches VALUES (?, ?)', [$id, $submission]);
         });
     }

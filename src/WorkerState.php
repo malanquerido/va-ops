@@ -82,6 +82,12 @@ final class WorkerState
         $this->query('DELETE FROM cron_events WHERE stamp < ?', [$cutoff]);
     }
 
+    public function pruneNextLeg(int $now): void
+    {
+        $this->query('DELETE FROM next_leg_bookings WHERE requested_at <= ?', [$now - NextLegStore::BOOKING_TTL]);
+        $this->query('DELETE FROM next_leg_connections WHERE refresh_expires_at <= ?', [$now]);
+    }
+
     public function markPruned(string $task, string $period): void
     {
         $this->query('INSERT OR REPLACE INTO maintenance VALUES (?, ?)', [$task, $period]);
@@ -100,7 +106,8 @@ function pruneHistory(WorkerState $worker, DeliveryState $delivery, OpsLog $ops,
     $day = $now->format('Y-m-d');
     if (!$worker->pruned('history', $day)) {
         $worker->pruneCronEvents($now->modify('-30 days')->getTimestamp());
-        $ops->pruneHistory($now->modify('-365 days')->getTimestamp());
+        $cutoff = $now->modify('-365 days')->getTimestamp();
+        $ops->pruneHistory($cutoff);
         $worker->markPruned('history', $day);
     }
 }

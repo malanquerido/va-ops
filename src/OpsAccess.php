@@ -5,57 +5,37 @@ declare(strict_types=1);
 namespace VaAcars;
 
 use Closure;
-use RuntimeException;
 
 final class OpsAccess
 {
     public const SESSION_LIFETIME = 86400;
     private const SESSION_IDLE_SECONDS = 43200;
     public const ACTOR_CACHE_SECONDS = 120;
-    private const BASE_URL = 'https://vamsys.io';
     private const REFRESH_MARGIN = 60;
+    private PilotOAuth $oauth;
     private array $allowedPilots;
     private array $adminPilots;
     public readonly string $redirectUri;
 
     /** @param Closure(): Vamsys $operations */
-    public function __construct(private Http $http, private Config $config, private Closure $operations)
+    public function __construct(Http $http, private Config $config, private Closure $operations)
     {
-        $pattern = '/^(?:[1-9][0-9]{0,19}|[A-Z][A-Z0-9_-]*)$/D';
-        $this->allowedPilots = $config->list('OPS_DISPATCHERS', $pattern);
-        $this->adminPilots = $config->list('OPS_ADMINS', $pattern);
-        $this->redirectUri = $config->get('OPS_REDIRECT_URI');
-        $url = parse_url($this->redirectUri);
-        if (filter_var($this->redirectUri, FILTER_VALIDATE_URL) === false
-            || ($url['scheme'] ?? null) !== 'https'
-            || isset($url['user']) || isset($url['fragment']) || isset($url['query'])) {
-            throw new RuntimeException('Invalid OPS redirect URI.');
-        }
+        $this->allowedPilots = $config->list('OPS_DISPATCHERS', Config::OPS_PILOT_PATTERN);
+        $this->adminPilots = $config->list('OPS_ADMINS', Config::OPS_PILOT_PATTERN);
+        $this->redirectUri = $config->opsRedirectUri();
+        $this->oauth = PilotOAuth::configured($http, $config);
     }
 
-    public function authorize(string $state, string $verifier): string
+    public function authorize(string $state, string $verifier, ?string $scope = null): string
     {
-        $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
-        return self::BASE_URL . '/oauth/authorize?' . http_build_query([
-            'client_id' => $this->config->get('VAMSYS_PILOT_CLIENT_ID'),
-            'response_type' => 'code',
-            'redirect_uri' => $this->redirectUri,
-            'scope' => $this->config->get('VAMSYS_PILOT_SCOPE'),
-            'state' => $state,
-            'code_challenge' => $challenge,
-            'code_challenge_method' => 'S256',
-        ], '', '&', PHP_QUERY_RFC3986);
+        return $this->oauth->authorize($state, $verifier, $scope ?? $this->config->pilotScope());
     }
 
-    public function exchange(string $code, string $verifier): array
+    public function exchange(string $code, string $verifier, ?string $scope = null): array
     {
         $now = time();
-        return $this->requestSession([
-            'grant_type' => 'authorization_code',
-            'redirect_uri' => $this->redirectUri,
-            'code' => $code,
-            'code_verifier' => $verifier,
-        ], $now, $now + self::SESSION_LIFETIME, $now + 7 * 86400);
+        return $this->oauth->exchange($code, $verifier, $now, $scope ?? $this->config->pilotScope())
+            + ['expires' => $now + self::SESSION_LIFETIME, 'absolute_expiry' => $now + 7 * 86400];
     }
 
     public function maintainSession(array $session, ?int $now = null): ?array
@@ -65,16 +45,32 @@ final class OpsAccess
         if ($expires <= $now || ($session['absolute_expiry'] ?? 0) <= $now) {
             return null;
         }
+        if (isset($session['pilot_connection'])) {
+            if (!$this->config->nextLegReady()) {
+                return null;
+            }
+            $store = new NextLegStore($this->config);
+            $connection = $store->browserConnection($session['pilot_connection'], $now);
+            if ($connection === null) {
+                return null;
+            }
+            try {
+                $token = $store->pilotToken($this->oauth, $connection, $now);
+            } catch (ApiFailure $error) {
+                if ($connection['token_expires'] <= $now) {
+                    throw $error;
+                }
+                $token = $connection['token'];
+            }
+            return $token === null ? null : ['token' => $token] + $session;
+        }
         $tokenExpires = $session['token_expires'] ?? $expires;
         $refreshToken = $session['refresh_token'] ?? null;
         if ($tokenExpires > $now + self::REFRESH_MARGIN || $refreshToken === null) {
             return $tokenExpires > $now ? $session : null;
         }
         try {
-            return $this->requestSession([
-                'grant_type' => 'refresh_token',
-                'refresh_token' => $refreshToken,
-            ], $now, $expires, $session['absolute_expiry'], $refreshToken);
+            return $this->oauth->refresh($refreshToken, $now) + $session;
         } catch (ApiFailure $error) {
             if (in_array($error->status, [400, 401, 403], true)) {
                 return null;
@@ -97,37 +93,30 @@ final class OpsAccess
         return min($absolute, max($expires, $now + self::SESSION_IDLE_SECONDS));
     }
 
-    private function requestSession(array $grant, int $now, int $expires, int $absoluteExpiry, ?string $previousRefreshToken = null): array
+    public function profile(string $token): array
     {
-        $body = $this->http->request('vAMSYS Pilot OAuth', self::BASE_URL . '/oauth/token', form: [
-            'client_id' => $this->config->get('VAMSYS_PILOT_CLIENT_ID'),
-            ...$grant,
-        ], headers: ['Accept: application/json']);
-        $response = jsonResponse($body, 'vAMSYS Pilot OAuth');
-        $token = $response['access_token'] ?? null;
-        $refreshToken = $response['refresh_token'] ?? $previousRefreshToken;
-        $ttl = filter_var($response['expires_in'] ?? null, FILTER_VALIDATE_INT);
-        if (!is_string($token) || !preg_match('/^[A-Za-z0-9._~+\/-]+=*$/D', $token) || $ttl < 1
-            || ($refreshToken !== null && (!is_string($refreshToken) || !preg_match('/^[\x21-\x7e]{1,8192}$/D', $refreshToken)))) {
-            throw new ApiFailure('vAMSYS Pilot OAuth: invalid token response.');
+        return $this->oauth->profile($token);
+    }
+
+    /** Save the booking grant only after dispatcher access has been verified. */
+    public function rememberNextConsent(array $session, array $profile, Cache $cache): ?string
+    {
+        $pilot = $profile['pilot_id'] ?? $profile['id'] ?? null;
+        $airline = $profile['airline_id'] ?? null;
+        if (!validBookingId($pilot) || !validBookingId($airline)
+            || !empty($profile['banned']) || empty($session['refresh_token'])
+            || !Config::hasNextPilotScopes($session['scope'] ?? '')
+            || !NextLeg::enabled($this->config, new Settings($this->config->databaseDirectory()), $cache)) {
+            return null;
         }
-        return [
-            'token' => $token,
-            'refresh_token' => $refreshToken,
-            'token_expires' => $now + $ttl,
-            'expires' => $expires,
-            'absolute_expiry' => $absoluteExpiry,
-        ];
+        $tokens = array_intersect_key($session, ['token' => true, 'refresh_token' => true, 'token_expires' => true]);
+        return (new NextLegStore($this->config))->connect((string) $pilot, (string) $airline, $tokens);
     }
 
     /** @return array{id: string, name: string, admin: bool}|null */
-    public function actor(string $token): ?array
+    public function actor(string $token, ?array $profile = null): ?array
     {
-        $body = $this->http->request('vAMSYS Pilot profile', self::BASE_URL . '/api/v3/pilot/profile', headers: [
-            'Accept: application/json', 'Authorization: Bearer ' . $token,
-        ]);
-        $response = jsonResponse($body, 'vAMSYS Pilot profile');
-        $profile = $response['data'] ?? $response;
+        $profile ??= $this->profile($token);
         $pilot = $profile['pilot_id'] ?? $profile['id'] ?? null;
         if ((!is_string($pilot) && !is_int($pilot)) || !preg_match('/^[1-9][0-9]{0,19}$/D', (string) $pilot)) {
             return null;

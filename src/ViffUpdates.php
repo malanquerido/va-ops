@@ -141,7 +141,7 @@ final class ViffUpdates
             $onRejection = $current;
             foreach (['tobt' => 'TOBT', 'tsat' => 'TSAT', 'ctot' => 'CTOT', 'runway' => 'RWY', 'sid' => 'SID'] as $type => $label) {
                 if ($type === 'tsat' && $current['is_cdm'] === false) {
-                    $lines[] = 'ACDM NO MEASURE';
+                    $lines[] = 'ACDM NO MEASURE.';
                 } elseif (isset($changed[$type]) || ($current[$type] !== null
                     && (($type === 'tobt' && isset($observed['tobt'])) || ($type === 'runway' && isset($changed['sid']))))) {
                     $suffix = in_array($type, ['runway', 'sid'], true) ? '' : 'Z';

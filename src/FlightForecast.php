@@ -154,6 +154,15 @@ final class FlightForecast
         return self::later($target, $slot) ? $slot : $target;
     }
 
+    public static function nearestUtcClock(?string $utc, int $now): ?int
+    {
+        if ($utc === null || !preg_match('/^([01]\d|2[0-3])([0-5]\d)Z$/D', $utc, $parts)) {
+            return null;
+        }
+        $seconds = (int) $parts[1] * 3600 + (int) $parts[2] * 60;
+        return $now + (($seconds - $now % 86400 + 129600) % 86400) - 43200;
+    }
+
     /** value and at always refer to the gate. ARRINFO uses eldt instead. */
     public static function arrival(array $flight): ?array
     {

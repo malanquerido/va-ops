@@ -41,8 +41,8 @@ function configuredVamsys(Config $config, Http $http, Cache $cache): ?Vamsys
 {
     $id = $config->get('VAMSYS_CLIENT_ID');
     $secret = $config->get('VAMSYS_CLIENT_SECRET');
-    return $id === '' || $secret === ''
-        ? null : new Vamsys($http, $cache, $id, $secret, $config->get('VAMSYS_SCOPE'));
+    return $id === '' || $secret === '' || !$config->operationsReadScope()
+        ? null : new Vamsys($http, $cache, $id, $secret, $config->operationsScope());
 }
 
 function issueReporter(array &$issues): Closure

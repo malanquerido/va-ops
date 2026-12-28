@@ -58,7 +58,7 @@ try {
     $root = dirname(__DIR__);
     require_once $root . '/src/Config.php';
     $config = Config::load($root);
-    if ($config->get($setting) !== '1') {
+    if (!$config->enabled($setting)) {
         publicApiResponse(404, ['message' => 'Resource not found.']);
         return;
     }
@@ -66,6 +66,9 @@ try {
     $directory = $config->databaseDirectory();
     require_once $root . '/src/Runtime.php';
     loadRuntime('public-' . $resource);
+    if ($available) {
+        $config->validate();
+    }
     if ($resource === 'flights') {
         $networks = $config->flightNetworks();
         $snapshot = null;
@@ -78,7 +81,8 @@ try {
     } else {
         $clientId = $config->get('VAMSYS_CLIENT_ID');
         $events = new PublicEvents($directory, $clientId);
-        $response = $events->response($available && $clientId !== '' && $config->get('VAMSYS_CLIENT_SECRET') !== '');
+        $response = $events->response($available && $clientId !== '' && $config->get('VAMSYS_CLIENT_SECRET') !== ''
+            && $config->operationsReadScope());
         $cacheControl = 'public, max-age=60, must-revalidate';
     }
     if ($response['status'] === 'unavailable') {

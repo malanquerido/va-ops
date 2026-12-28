@@ -42,7 +42,7 @@ Choose one of `settings`, `acars`, `worker`, or `cache` per command. Restore rel
 
 OPS keeps three migration sets overall, three manual sets per combination of databases and three pre-restore copies per database in `db/backups/`. Rotation runs after a successful operation with a verified replacement. A partial manual backup cannot displace a full one.
 
-Retention is count-based. Backups can contain deleted messages indefinitely if no new backups are made. Review disk usage and remove obsolete unmarked or incomplete sets manually. Keep separate backups of your configuration. SQLite snapshots exclude `.env` and sessions.
+Retention is count-based. Backups can contain deleted messages indefinitely if no new backups are made. Review disk usage and remove obsolete unmarked or incomplete sets manually. Keep separate backups of your configuration. SQLite snapshots exclude `.env`, sessions, NEXT booking attempts, NEXT TELEX and NEXT consent. Pilots reconnect after restoring a worker database.
 
 ## Live data retention
 
@@ -51,8 +51,8 @@ The worker checks expiry on operational reads, removes expired operational recor
 | Database | Retention |
 |---|---|
 | Settings | Preferences, templates and fleet configuration persist until changed or removed. |
-| ACARS | Messages and related records have a 365-day cutoff. Arrival and departure delivery records have a 48-hour cutoff since the last update. A landing blocks automatic delivery per network and callsign for at most 24 hours. An observed TELEX or PDC ends the hold earlier. |
-| Worker | Cron events have a 30-day cutoff. Outage state clears on recovery. The last cleanup day is overwritten. |
+| ACARS | Messages and related records have a 365-day cutoff. NEXT requests and replies expire after 24 hours and are removed on the next regular worker run. Arrival and departure delivery records have a 48-hour cutoff since the last update. A landing blocks automatic delivery per network and callsign for at most 24 hours. An observed TELEX or PDC ends the hold earlier. |
+| Worker | Cron events have a 30-day cutoff. Outage state clears on recovery. The last cleanup day is overwritten. The worker removes NEXT booking attempts after 24 hours and deletes encrypted NEXT consent when it expires. Disconnect and detected revocation delete consent immediately. |
 | Cache | Each regular run removes expired entries. The flight board lasts twice the configured live data age. Confirmed matches support reconnection for 24 hours. Some snapshots such as airports, fleet and UKCP stands remain until replaced. |
 
 [ACARS migration 002](../migrations/acars/002_operations.php) adds flight IDs and records when pending drafts change or expire. Earlier drafts and expirations show the original recorded time until updated. Retry deadlines still use the original queue time. Successful delivery replaces the displayed time with the send time.

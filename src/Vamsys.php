@@ -48,6 +48,53 @@ final class Vamsys
         }
     }
 
+    public function booking(string $id): array
+    {
+        $response = $this->get('vAMSYS NEXT source booking', '/bookings/' . $id);
+        return $response['data'] ?? $response;
+    }
+
+    public function bookingAircraft(string $id): array
+    {
+        $response = $this->get('vAMSYS NEXT aircraft', '/aircraft/' . $id);
+        return $response['data'] ?? $response;
+    }
+
+    public function nextRoutes(string $origin, string $destination, string $fleet, int $departure): array
+    {
+        $query = [
+            'filter[departure_id]' => $origin,
+            'filter[arrival_id]' => $destination,
+            'filter[fleet_id]' => $fleet,
+            'filter[service_day]' => strtolower(gmdate('l', $departure)),
+            'filter[hidden]' => 'false',
+            'page[size]' => 50,
+        ];
+        $routes = [];
+        foreach ($this->pages('vAMSYS NEXT routes', '/routes', $query) as $route) {
+            if (count($routes) >= 100) {
+                throw new ApiFailure('vAMSYS NEXT routes: too many matches.');
+            }
+            $routes[] = $route;
+        }
+        return $routes;
+    }
+
+    public function nextBookingCandidates(string $pilot, array $request, int $requestedAt): array
+    {
+        $response = $this->get('vAMSYS NEXT booking lookup', '/bookings', [
+            'filter[status]' => 'current',
+            'filter[pilot_id]' => $pilot,
+            'filter[aircraft_id]' => $request['aircraft_id'],
+            'filter[created_at][gte]' => gmdate(DATE_ATOM, $requestedAt - 60),
+            'page[size]' => 50,
+        ]);
+        if (!is_array($response['data'] ?? null) || !empty($response['meta']['next_cursor'])) {
+            throw new ApiFailure('vAMSYS NEXT booking lookup: incomplete results.');
+        }
+        return $response['data'];
+    }
+
     /** @param 'pilot'|'airport'|'fleet' $kind */
     public function bookingReference(string $kind, string $id): array
     {

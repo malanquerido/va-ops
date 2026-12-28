@@ -36,6 +36,9 @@ HELP;
     }
 
     $config = Config::load(__DIR__);
+    if (!isset($maintenance[$command]) && !in_array($command, ['arrivals-pending', 'arrival-resolve'], true)) {
+        $config->validate();
+    }
     if (isset($maintenance[$command]) || in_array($command, ['check', 'smoke'], true)) {
         requireExtension('sqlite3');
         return databaseCommand($config, $command, $argv);
