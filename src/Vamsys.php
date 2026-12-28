@@ -54,9 +54,9 @@ final class Vamsys
         return $response['data'] ?? $response;
     }
 
-    public function bookingAircraft(string $id): array
+    public function bookingAircraft(string $fleetId, string $aircraftId): array
     {
-        $response = $this->get('vAMSYS NEXT aircraft', '/aircraft/' . $id);
+        $response = $this->get('vAMSYS NEXT aircraft', "/fleet/{$fleetId}/aircraft/{$aircraftId}");
         return $response['data'] ?? $response;
     }
 

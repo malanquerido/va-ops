@@ -42,7 +42,7 @@ After three consecutive cruise observations, during subsequent step climbs or du
 
 ## Book the next flight by TELEX
 
-Send `NEXT EDDM` during a confirmed airborne vAMSYS flight. Include the four-letter ICAO code. If OPS sends a connection link, select **Allow** at `/vamsys`, authorize the app in vAMSYS and send the command again.
+Send `NEXT EDDM` while airborne. Include the four-letter ICAO code. If OPS sends a connection link, select **Allow** at `/vamsys`, authorize the app in vAMSYS and resend the command before landing. After touchdown, book any remaining onward flight directly in vAMSYS.
 
 OPS remembers your consent and can make one booking per active leg. It uses the current destination, the same aircraft and Hoppie network, and a departure time 45 minutes after estimated gate arrival. It selects the compatible company route closest to that time and uses the callsign assigned by vAMSYS. If two routes are equally close, book in vAMSYS. After a timeout, check vAMSYS for the booking before creating one manually.
 

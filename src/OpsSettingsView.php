@@ -179,7 +179,7 @@ function renderPersonalSettings(
     string $url, string $csrf, array $preferences, ?bool $nextConnected = null, bool $nextEnabled = false,
 ): void
 {
-    echo '<section><h2>Personal settings</h2>';
+    echo '<section class="personal-settings-panel"><h2>Personal settings</h2>';
     if ($nextConnected !== null) {
         $label = 'Allow creation of vAMSYS bookings for me';
         if (!$nextConnected && !$nextEnabled) {
@@ -195,18 +195,16 @@ function renderPersonalSettings(
     if (field($_GET, 'notice') === 'next-consent-failed') {
         echo '<p role="alert">Booking access was not granted. Sign in with the same vAMSYS pilot account and approve the booking permissions.</p>';
     }
-    echo '<form method="post" class="personal-settings" data-save="inline"',
+    echo '<div class="personal-settings"><div class="settings-fields"><div class="personal-toggles">';
+    settingsCheckbox($url, $csrf, 'alerts', (bool) $preferences['alerts'], 'Show unread message count in the browser tab');
+    settingsCheckbox($url, $csrf, 'system_alerts', (bool) $preferences['system_alerts'], 'Show system notifications for new messages');
+    echo '</div><p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',
+        '<button type="button" data-notification-permission>Allow notifications on this device</button>',
+        '<p class="action-status" data-notification-status role="status"></p></div>',
+        '<form method="post" class="settings-fields" data-save="inline"',
         ' data-pending="Saving preferences…" data-success="Preferences saved." action="', escape($url),
         '"><input type="hidden" name="csrf" value="', escape($csrf),
         '"><input type="hidden" name="setting" value="personal">',
-        '<div class="settings-fields">',
-        '<label class="checkbox-label"><input type="checkbox" name="alerts" value="1"',
-        $preferences['alerts'] ? ' checked' : '', '> Show unread message count in the browser tab</label>',
-        '<label class="checkbox-label"><input type="checkbox" name="system_alerts" value="1"',
-        $preferences['system_alerts'] ? ' checked' : '', '> Show system notifications for new messages</label>',
-        '<p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',
-        '<button type="button" data-notification-permission>Allow notifications on this device</button>',
-        '<p class="action-status" data-notification-status role="status"></p></div><div class="settings-fields">',
         '<fieldset><legend>Quiet hours (local device time)</legend><div class="form-pair">',
         '<label>From<span class="temporal-field"><input type="time" name="quiet_start" value="', escape($preferences['quiet_start']), '"></span></label>',
         '<label>Until<span class="temporal-field"><input type="time" name="quiet_end" value="', escape($preferences['quiet_end']), '"></span></label>',
@@ -223,7 +221,7 @@ function renderPersonalSettings(
         $rates[$seconds] = $seconds . ' seconds';
     }
     renderOptions($rates, (string) $preferences['refresh_seconds']);
-    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button></div></form></section>';
+    echo '</select></label></div><div class="personal-save"><button>Save preferences</button></div></form></div></section>';
 }
 
 function renderTemplateSettings(string $url, string $csrf, array $templates): void

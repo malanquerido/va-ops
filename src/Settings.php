@@ -175,10 +175,18 @@ final class Settings
         ];
     }
 
+    public function saveNotificationPreference(string $actor, string $preference, bool $enabled): void
+    {
+        if (!in_array($preference, ['alerts', 'system_alerts'], true)) {
+            throw new InvalidArgumentException('Choose an available notification preference.');
+        }
+        $unread = $preference === 'alerts';
+        $this->query("INSERT INTO notification_preferences VALUES (?, ?, ?, '', '') ON CONFLICT(actor)
+            DO UPDATE SET $preference = excluded.$preference", [$actor, (int) (!$unread || $enabled), (int) (!$unread && $enabled)]);
+    }
+
     public function savePreferences(
         string $actor,
-        bool $alerts,
-        bool $systemAlerts,
         string $quietStart,
         string $quietEnd,
         int $pageSize = self::DEFAULT_PAGE_SIZE,
@@ -197,10 +205,8 @@ final class Settings
         }
         $this->db->exec('BEGIN IMMEDIATE');
         try {
-            $this->query('INSERT INTO notification_preferences VALUES (?, ?, ?, ?, ?) ON CONFLICT(actor)
-                DO UPDATE SET alerts = excluded.alerts, system_alerts = excluded.system_alerts,
-                quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end',
-                [$actor, (int) $alerts, (int) $systemAlerts, $quietStart, $quietEnd]);
+            $this->query('INSERT INTO notification_preferences VALUES (?, 1, 0, ?, ?) ON CONFLICT(actor)
+                DO UPDATE SET quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end', [$actor, $quietStart, $quietEnd]);
             $this->query('INSERT INTO message_view_preferences (actor, page_size, refresh_seconds) VALUES (?, ?, ?)
                 ON CONFLICT(actor) DO UPDATE SET page_size = excluded.page_size, refresh_seconds = excluded.refresh_seconds',
                 [$actor, $pageSize, $refreshSeconds]);

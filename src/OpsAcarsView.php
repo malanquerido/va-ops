@@ -68,14 +68,15 @@ function messageTimeBound(string $value, bool $isEnd): ?int
 }
 
 function messagePage(OpsLog $log, array $filters, array $actor, array $routes, int $size, int $page, ?array $flights = null,
-    array $hoppieNetworks = [Hoppie::VATSIM]): array
+    array $hoppie = []): array
 {
     $total = $log->countMessages($filters, $actor['id']);
     $lastPage = max(1, (int) ceil($total / $size));
     $page = min($page, $lastPage);
     $rows = $log->latest($filters, $actor['id'], $size, ($page - 1) * $size);
     ob_start();
-    renderMessageRows($rows, $routes, $actor['admin'], $flights, $hoppieNetworks, $actor['id']);
+    $online = array_map(static fn (Hoppie $client): array => $client->recentOnline(), $hoppie);
+    renderMessageRows($rows, $routes, $actor['admin'], $flights, array_keys($hoppie), $actor['id'], $online);
     $messages = ob_get_clean();
 
     $query = messageFilterQuery();
@@ -120,7 +121,7 @@ function renderAcarsTable(
         '<button type="button" class="message-filter-toggle" data-message-filter-toggle',
         ' aria-expanded="false" aria-controls="message-filter-row" hidden>Show filters</button>',
         '<a class="button" data-unread-toggle href="./acars?type=unread#messages-dashboard" hidden>Show unread</a></div>';
-    $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], opsPageNumber('message_page'), $flights, array_keys($hoppie));
+    $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], opsPageNumber('message_page'), $flights, $hoppie);
     $order = ($filters['order'] ?? '') === 'asc' ? 'asc' : 'desc';
     $sort = ($filters['sort'] ?? '') === 'callsign' ? 'callsign' : 'time';
     echo '<form method="get" data-message-filters action="./acars">',
@@ -234,18 +235,49 @@ function compactTelexPreview(string $message): ?string
     return null;
 }
 
-function messageFlight(array $message, ?array $snapshot): ?array
+function messageFlight(array $message, ?array $snapshot, array $online = []): ?array
 {
     $id = $message['operational_flight_id'] ?? null;
-    if (!$id) {
+    $key = $id ? FlightRegistry::activeKey($snapshot, $id, forMessage: true) : null;
+    $rows = $snapshot['flights'] ?? [];
+    $sources = array_filter($snapshot['sources'] ?? []);
+    if ($key !== null) {
+        $fresh = array_intersect_key($rows[$key], $sources);
+        if ($fresh && (count($fresh) > 1 || empty($fresh['vamsys']['booking_only']))) {
+            return ['key' => $key, 'tooltip' => messageFlightTooltip($fresh)];
+        }
+    }
+
+    // Looking up the current callsign is only for the briefing. It never changes message ownership.
+    $network = $message['network'] ?? null;
+    $source = match ($network) {
+        Hoppie::VATSIM => 'vatsim', Hoppie::IVAO => 'ivao', 'sayintentions' => 'sayintentions', default => null,
+    };
+    if ($source === null) {
         return null;
     }
-    $key = FlightRegistry::activeKey($snapshot, $id, forMessage: true);
-    if ($key === null) {
-        return null;
+    $callsign = $message['aircraft'];
+    $matches = [];
+    foreach ($rows as $candidate => $row) {
+        $fresh = array_intersect_key($row, $sources);
+        if (ActiveFlights::callsign($candidate) !== $callsign && RecipientResolver::address($candidate, $fresh) !== $callsign) {
+            continue;
+        }
+        if (isset($fresh[$source])) {
+            $matches[$source][$candidate] = $fresh;
+        } elseif (!empty($fresh['vamsys']) && empty($fresh['vamsys']['booking_only']) && ActiveFlights::hoppieRoute($fresh) === $network) {
+            $matches['vamsys'][$candidate] = $fresh;
+        }
     }
-    $fresh = array_intersect_key($snapshot['flights'][$key], array_filter($snapshot['sources']));
-    return ['key' => $key, 'tooltip' => messageFlightTooltip($fresh)];
+    $current = $matches[$source] ?? $matches['vamsys'] ?? [];
+    $label = 'Open current FLT INFO';
+    if (count($current) === 1) {
+        $tooltip = messageFlightTooltip(reset($current));
+        return ['key' => array_key_first($current), 'label' => $label,
+            'tooltip' => $tooltip === null ? $label : $label . "\n" . $tooltip];
+    }
+    return $current === [] && !isset($rows[$callsign]) && isset($online[$network][$callsign])
+        ? ['key' => $callsign, 'label' => $label] : null;
 }
 
 function messageFlightTooltip(array $flight): ?string
@@ -266,7 +298,7 @@ function messageFlightTooltip(array $flight): ?string
 }
 
 function renderMessageRows(array $messages, ?array $routes = null, bool $canDelete = false, ?array $flights = null,
-    array $hoppieNetworks = [Hoppie::VATSIM], string $actorId = ''): void
+    array $hoppieNetworks = [Hoppie::VATSIM], string $actorId = '', array $online = []): void
 {
     if ($messages === []) {
         echo '<tr><td class="empty-messages" colspan="', $routes === null ? 4 : 5, '">No messages found.</td></tr>';
@@ -274,7 +306,7 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
     }
     foreach ($messages as $row) {
         $incoming = str_ends_with($row['kind'], '_in');
-        $match = messageFlight($row, $flights);
+        $match = $routes === null ? null : messageFlight($row, $flights, $online);
         $incomingTelex = $incoming && $row['type'] === 'telex';
         $dispatcher = ($row['kind'] === 'manual_out') ? ($row['dispatcher_name'] ?? null) : null;
         $unread = !empty($row['unread']);
@@ -327,9 +359,10 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             '<td data-label="Station ↔ Callsign"><span class="message-token">', escape($row['station']),
             $incoming ? ' ←' : ' →', '</span> ';
         if ($match) {
+            $label = $match['label'] ?? 'Open FLT INFO';
             echo '<button type="button" class="message-token message-callsign" aria-haspopup="dialog" data-flight-info="',
                 escape($match['key']), '" data-flight-message="', (int) $row['id'], '" title="',
-                escape($match['tooltip'] ?? 'Open FLT INFO'), '" aria-label="Open FLT INFO for ', escape($row['aircraft']),
+                escape($match['tooltip'] ?? $label), '" aria-label="', escape($label . ' for ' . $row['aircraft']),
                 '">', escape($row['aircraft']), '</button>';
         } else {
             echo '<span class="message-token message-callsign">', escape($row['aircraft']), '</span>';

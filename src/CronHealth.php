@@ -49,7 +49,7 @@ final class CronHealth implements Http
             if ($hoppie && $error->status === 429) {
                 $this->report($error->getMessage(), service: HoppieThrottle::SERVICE);
             }
-            throw new ApiFailure($error->getMessage(), $error->status, $check, $error->retryAfter);
+            throw new ApiFailure($error->getMessage(), $error->status, $check, $error->retryAfter, $error->providerCode);
         }
     }
 
@@ -61,6 +61,9 @@ final class CronHealth implements Http
     public function report(string $message, ?ApiFailure $error = null, ?string $service = null): void
     {
         $key = $service ?? $error->service ?? 'Cron worker';
+        if ($error?->providerCode !== null) {
+            $message .= ' Provider code: ' . $error->providerCode . '.';
+        }
         $this->outcomes[$key] ??= trim(preg_replace('/[\r\n\x00]+/', ' ', $message));
     }
 

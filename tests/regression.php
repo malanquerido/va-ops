@@ -137,7 +137,7 @@ function exercise(string $directory): void
         && $settings->preferences('previous-dispatcher')['refresh_seconds'] === 180,
         'Preserve stored page size and refresh interval when expanding selectable sizes.');
     foreach ([10, 20, 30, 40, 50] as $size) {
-        $settings->savePreferences('page-size-fixture', true, false, '', '', $size);
+        $settings->savePreferences('page-size-fixture', '', '', $size);
         expect($settings->preferences('page-size-fixture')['page_size'] === $size, 'Save each supported page size.');
     }
     expect($settings->telexText('dep_remark') === 'PLS TRACK FLT.'
@@ -257,7 +257,7 @@ function exercise(string $directory): void
     expect(messageFlight(['operational_flight_id' => 1] + $message, $snapshot)['tooltip']
         === "PIC: Example Pilot\nDEP: EDDH\nARR: EGLL\nA/C: A321\nSTS: Climbing"
         && messageFlight($message, $snapshot) === null,
-        'Only stored flight associations link to live details, even with matching timestamps.');
+        'Use the saved flight identity and require a network for a callsign lookup.');
     $snapshot['sources']['ivao'] = true;
     $snapshot['flights']['EXV123:ivao']['ivao'] = ['callsign' => 'EXV123', 'ops_id' => 2, 'departure' => 'EDDM'];
     expect(FlightRegistry::resolve($snapshot, 'EXV123', null) === null
@@ -265,6 +265,13 @@ function exercise(string $directory): void
         && FlightRegistry::resolve($snapshot, 'EXV123', Hoppie::VATSIM) === 1
         && messageFlight(['operational_flight_id' => 2] + $message, $snapshot)['key'] === 'EXV123:ivao',
         'Only associate a unique recipient on the correct network and preserve the network suffix.');
+    expect(messageFlight(['network' => Hoppie::VATSIM] + $message, $snapshot)['key'] === 'EXV123'
+        && messageFlight(['network' => Hoppie::IVAO] + $message, $snapshot)['key'] === 'EXV123:ivao',
+        'Unassigned ACARS messages can open the current flight on their own network.');
+    $stale = array_replace($snapshot, ['sources' => array_replace($snapshot['sources'], ['ivao' => false])]);
+    expect(messageFlight(['network' => Hoppie::IVAO] + $message, $stale) === null
+        && messageFlight(['network' => Hoppie::IVAO, 'aircraft' => 'EXV999'], $snapshot, [Hoppie::IVAO => ['EXV999' => 'EXVOPS']])['key'] === 'EXV999',
+        'Never choose a flight on the other network, and allow a fresh Hoppie-only callsign.');
     $snapshot['flights']['EXV456'] = $snapshot['flights']['EXV123'];
     expect(FlightRegistry::activeKey($snapshot, 1) === null, 'Never choose between duplicate flight identities.');
     unset($snapshot['flights']['EXV123']);
@@ -1513,6 +1520,16 @@ function exerciseScheduledMatching(Cache $cache): void
             expect(count($list['flights']) === 1 && !empty($badges[$source]['provisional'])
                 && str_contains($badges[$source]['tooltip'], 'position update')
                 && !isset($list['flights'][$callsign][$source]), "$source: preview only, without attaching telemetry.");
+            $info = renderFlightInfo($callsign, $list['flights'][$callsign], $list['sources'], null, null, $now + 180, false);
+            $tracker = $source === 'vatsim' ? 'https://vatsim-radar.com/?pilot=' . $id : Ivao::trackingUrl($callsign);
+            expect(str_contains($info, 'data-state="online" href="' . $tracker . '"')
+                && str_contains($info, 'class="provisional-match"')
+                && str_contains($info, 'Provisional match. Waiting for another position update.'),
+                "$source: keep the provisional tracker link and yellow question mark while awaiting a position update.");
+            ob_start();
+            renderFlightNetworks([$source => $badges[$source]], []);
+            expect(str_contains(ob_get_clean(), 'Waiting for another position update. Tracking link unavailable.'),
+                "$source: use a single period in the tooltip if the tracker link is unavailable.");
             $live['progress']['groundSpeed'] = 0;
             $second = $publish([$live], $now + 240, $itinerary, true, $position, 70);
             $joined = $board->snapshot(now: $now + 240)['flights'];
@@ -2233,6 +2250,14 @@ function exerciseViffUpdates(string $directory, Cache $cache, \Closure $report):
     $settings->setAutomaticAcars(true);
     $settings->setFleetFilter(false);
     $ops = new OpsLog($directory);
+    $sources = ['vatsim' => true, 'vamsys' => true];
+    $logon = gmdate('c', $now - 180);
+    $rows = [
+        'EXV500' => ['vamsys' => ['session' => 'slot-test-booking', 'network' => 'VATSIM', 'no_live_telex' => true] + $base],
+        'EXV500:vatsim' => ['vatsim' => ['session' => $logon, 'viff_session' => Viff::flightSession(['logon_time' => $logon] + $base)] + $base],
+    ];
+    $ops->registry()->sync($rows, $sources, $now);
+    $ops->useFlights(['flights' => $rows, 'sources' => $sources]);
     $vatsim = new Vatsim($http, $cache);
     $airports = new Airports($http, $cache);
     $hoppie = new Hoppie($http, 'test-logon', ['EXV']);
@@ -2254,7 +2279,7 @@ function exerciseViffUpdates(string $directory, Cache $cache, \Closure $report):
         'Use the public read-only callsign lookup and pause after an authorization failure.');
     $sends = array_values(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'Hoppie telex'));
     $packets = array_column(array_column($sends, 'form'), 'packet');
-    $footer = "\nADVS EOBT CHANGE VIA\nhttps://vats.im/vdgs";
+    $footer = "\nADVS TOBT CHANGE VIA\nhttps://vats.im/vdgs";
     $expected = ["TOBT  0935Z\nTSAT  0938Z\nCTOT  1010Z\nRWY   23\nSID   NOLGO2A", "TOBT  0936Z\nCTOT  1020Z\nRWY   24\nSID   NOLGO3A",
         "ACDM NO MEASURE.\nCTOT  1020Z", "ACDM NO MEASURE.\nCTOT  1020Z", "TOBT  0940Z\nTSAT  0944Z\nRWY   05"];
     expect($packets === array_map(static fn (string $body): string =>
@@ -2266,6 +2291,8 @@ function exerciseViffUpdates(string $directory, Cache $cache, \Closure $report):
             'The multiline vIFF TELEX uses at most 24 characters per line.');
     }
     $recorded = $ops->history('EXV500', ['EXV']);
+    expect(array_unique(array_column($recorded, 'operational_flight_id')) === [$rows['EXV500:vatsim']['vatsim']['ops_id']],
+        'Keep SLOTINFO on its exact VATSIM session while the vAMSYS match is pending.');
     expect(array_column($recorded, 'status') === ['unknown', 'sent', 'rejected', 'sent', 'sent'],
         'Log vIFF delivery results when Ops is enabled.');
 
@@ -2309,7 +2336,9 @@ function exerciseRuntimeStorage(string $directory): void
     $cache = new Cache($directory);
 
     $settings->setAutomaticAcars(false);
-    $settings->savePreferences('42', false, true, '', '', 50, 180);
+    $settings->saveNotificationPreference('42', 'alerts', false);
+    $settings->saveNotificationPreference('42', 'system_alerts', true);
+    $settings->savePreferences('42', '', '', 50, 180);
     $ops->record('EXV', 'EXV123', 'manual_in', 'Existing TELEX', 'received');
     expect($delivery->reserveArrival('42'), 'Reserve a delivery in the ACARS database.');
     $delivery->finishArrival('42', true);
@@ -2380,7 +2409,8 @@ function exerciseOperationalFlights(string $directory): void
     $log->useFlights($board);
     $next = $log->record('EXV', 'EXV94', 'manual_out', 'SECOND LEG', 'sent');
     $new = $log->flightMessage($next)['operational_flight_id'];
-    expect($new && $new !== $id && messageFlight($log->flightMessage($out), $board) === null
+    expect($new && $new !== $id && $log->flightMessage($out)['operational_flight_id'] === $id
+        && str_starts_with(messageFlight($log->flightMessage($out), $board)['tooltip'], 'Open current FLT INFO')
         && array_column($log->history('EXV94', ['EXV'], flightId: $new), 'id') === [$next],
         'Same ATC session with another booking starts a clean conversation.');
     expect(!FlightRegistry::draftMatches((string) $id, $new, $new)
@@ -3532,7 +3562,9 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
         === ['station' => 'EXV9OPS', 'aircraft' => 'EXV987', 'network' => Hoppie::VATSIM], 'Replies use the current route for the longest prefix.');
     expect(conversationTarget($log, ['DLH' => 'DLHOPS'], null, $manual, '') === null,
         'Calls not matching a configured prefix cannot open an Ops reply.');
-    $settings->savePreferences('123', false, true, '22:30', '06:00', 50, 180);
+    $settings->saveNotificationPreference('123', 'system_alerts', true);
+    $settings->savePreferences('123', '22:30', '06:00', 50, 180);
+    $settings->saveNotificationPreference('123', 'alerts', false);
     expect($settings->preferences('123') === ['alerts' => 0, 'system_alerts' => 1, 'quiet_start' => '22:30', 'quiet_end' => '06:00',
         'page_size' => 50, 'refresh_seconds' => 180] && $settings->preferences('456')['system_alerts'] === 0
         && $settings->preferences('456')['page_size'] === 20 && $settings->preferences('456')['refresh_seconds'] === 60,

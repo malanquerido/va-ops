@@ -123,7 +123,7 @@ function runOps(?Http $http = null): never
         $messagePage = opsPageNumber('message_page');
         if (!$flightsView && (field($_GET, 'refresh') === '1' || $data['flightUpdate'] !== (int) field($_GET, 'flight_update')
             || ($messagePage === 1 && $latestMessage !== (int) field($_GET, 'after')))) {
-            $data['listing'] = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], $messagePage, $snapshot, array_keys($hoppie));
+            $data['listing'] = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], $messagePage, $snapshot, $hoppie);
         }
         respond($data);
     }
@@ -248,9 +248,13 @@ function handleFlightInfoRequest(
     Config $config, Http $http, Cache $cache, bool $vatsimEnabled, bool $showTelex,
 ): never {
     $key = ActiveFlights::lookupKey(field($_GET, 'aircraft'));
+    $messageNetwork = null;
     if (isset($_GET['flight_message'])) {
         $message = $showTelex ? $log->flightMessage((int) field($_GET, 'flight_message')) : null;
-        $key = $message ? (messageFlight($message, $snapshot)['key'] ?? null) : null;
+        $messageNetwork = $message['network'] ?? null;
+        $client = $hoppie[$messageNetwork] ?? null;
+        $online = $client === null ? [] : [$client->network() => $client->recentOnline()];
+        $key = $message ? (messageFlight($message, $snapshot, $online)['key'] ?? null) : null;
         if ($key === null) {
             page(404, 'This message no longer matches an active flight.');
         }
@@ -286,7 +290,7 @@ function handleFlightInfoRequest(
     $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
     $recipient = RecipientResolver::address($key, $flight);
     $station = Config::stationForCallsign($recipient, $routes);
-    $only = ActiveFlights::hoppieRoute($flight);
+    $only = ActiveFlights::hoppieRoute($flight) ?? ($flight === [] ? $messageNetwork : null);
     $blockedReason = flightTelexBlockedReason($flight);
     $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $recipient, $only);
     $liveRoutes = array_keys($options, null, true);

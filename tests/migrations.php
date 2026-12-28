@@ -47,7 +47,8 @@ function exerciseMigrations(string $root): void
         expect($runner->versions() === Schema::TARGETS && !$backups->available(), 'Fresh install without backups.');
         $settings = new Settings($directory);
         $settings->setAutomaticAcars(false);
-        $settings->savePreferences('sample', true, true, '', '', 40, 120);
+        $settings->savePreferences('sample', '', '', 40, 120);
+        $settings->saveNotificationPreference('sample', 'system_alerts', true);
         $settings->saveTemplate(0, 'Fixture', 'EXISTING TEMPLATE');
         unset($settings);
         $log = new OpsLog($directory);

@@ -532,8 +532,8 @@ a.flight-connection.button { text-decoration: none; }
 .form-pair > label { min-width: 0; }
 .template-insert { grid-area: template; }
 .template-insert { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
-.checkbox-label { font-weight: 500; }
-.checkbox-label input { accent-color: #85dec6; }
+.personal-settings-panel .filter-toggle { min-height: var(--control-height); }
+.personal-toggles { display: grid; }
 .disabled-control { display: inline-flex; position: relative; vertical-align: middle; }
 .disabled-control > :disabled { pointer-events: none; }
 .disabled-control-hint { position: absolute; inset: 0; border-radius: .35rem; }
@@ -545,7 +545,7 @@ a.flight-connection.button { text-decoration: none; }
     gap: .85rem clamp(1.25rem, 3vw, 2.5rem);
 }
 .settings-fields { display: grid; gap: .65rem; min-width: 0; justify-items: start; }
-.settings-fields > label:not(.checkbox-label), .settings-fields > .form-pair { width: 100%; }
+.settings-fields > label, .settings-fields > .form-pair { width: 100%; }
 .settings-fields p { margin: 0; }
 .personal-settings fieldset {
     box-sizing: border-box;
@@ -555,7 +555,7 @@ a.flight-connection.button { text-decoration: none; }
     border-radius: .35rem;
     margin: 0;
 }
-.personal-save { grid-column: 1 / -1; }
+.personal-save { justify-self: end; }
 .template-editor { grid-template-areas: "editor list"; }
 .template-list { grid-area: list; min-width: 0; }
 .template-list select { margin-top: .25rem; }
@@ -758,8 +758,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .responsive-table .telex[data-label]::before { position: static; display: block; margin-bottom: .25rem; }
     .personal-settings, .template-editor { grid-template-columns: minmax(0, 1fr); }
     .personal-settings .form-pair { grid-template-columns: minmax(0, 1fr); width: 100%; }
-    .personal-settings .checkbox-label { display: flex; align-items: flex-start; gap: .5rem; }
-    .personal-settings .checkbox-label input { flex-shrink: 0; margin: .35em 0 0; }
+    .personal-save { justify-self: stretch; }
     .personal-save > button, .personal-save > .disabled-control, .personal-save > .disabled-control > button { width: 100%; }
     .template-editor { grid-template-areas: "list" "editor"; }
     [data-message-filters] .messages thead {

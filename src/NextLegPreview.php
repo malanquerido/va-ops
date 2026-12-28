@@ -78,8 +78,9 @@ final class NextLegPreview
     {
         $origin = $this->reference('airport', $booking['departure_id'] ?? null);
         $destination = $this->reference('airport', $booking['arrival_id'] ?? null);
-        $aircraft = $this->reference('aircraft', $booking['aircraft_id'] ?? null);
-        $fleet = $this->reference('fleet', $booking['fleet_id'] ?? $aircraft['fleet_id'] ?? null);
+        $fleetId = $booking['fleet_id'] ?? null;
+        $aircraft = $this->reference('aircraft', $booking['aircraft_id'] ?? null, $fleetId);
+        $fleet = $this->reference('fleet', $fleetId);
         return [
             'callsign' => (string) ($booking['callsign'] ?? ''),
             'origin' => icaoCode($origin['icao'] ?? null),
@@ -91,19 +92,19 @@ final class NextLegPreview
         ];
     }
 
-    private function reference(string $kind, mixed $id): array
+    private function reference(string $kind, mixed $id, mixed $fleetId = null): array
     {
-        if (!validBookingId($id)) {
+        if (!validBookingId($id) || ($kind === 'aircraft' && !validBookingId($fleetId))) {
             return [];
         }
-        $key = "vamsys-booking-reference:{$kind}:{$id}";
+        $key = "vamsys-booking-reference:{$kind}:{$id}" . ($kind === 'aircraft' ? ':' . $fleetId : '');
         $cached = $this->cache->cached($key);
         if ($cached !== null) {
             return $cached;
         }
         try {
             $record = match ($kind) {
-                'aircraft' => $this->operations->bookingAircraft((string) $id),
+                'aircraft' => $this->operations->bookingAircraft((string) $fleetId, (string) $id),
                 'airport' => $this->operations->bookingReference('airport', (string) $id),
                 'fleet' => $this->operations->bookingReference('fleet', (string) $id),
                 default => [],
@@ -111,7 +112,7 @@ final class NextLegPreview
         } catch (ApiFailure) {
             return [];
         }
-        $fields = array_intersect_key($record, ['icao' => true, 'registration' => true, 'fleet_id' => true, 'code' => true, 'name' => true]);
+        $fields = array_intersect_key($record, ['icao' => true, 'registration' => true, 'code' => true, 'name' => true]);
         $this->cache->store($key, $fields, $fields === [] ? 300 : 3600);
         return $fields;
     }

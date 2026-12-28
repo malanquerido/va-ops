@@ -20,8 +20,16 @@
 - **vAMSYS access** — Disable features when their required OAuth scopes are missing. [Scope reference](docs/configuration.md#vamsys-oauth-scopes)
 - **Pilot requests** — Show italic command arguments in OPS settings for NEXT, METAR and DLY.
 - **NEXT connection** — Open `/vamsys` to connect and see the preflight steps for a NEXT booking.
+- **NEXT replies** — Name the command to resend after authorization and retain vAMSYS failure codes in the worker.
+- **NEXT cutoff** — Accept follow-on booking requests in flight until touchdown.
+- **FLT INFO tracker links** — Keep VATSIM and IVAO tracker links available while a flight match awaits another position update.
+- **ACARS callsigns** — Open current flight details from messages even when they have no saved association with the active flight.
+- **Personal preferences** — Save notification checkboxes immediately and keep the save button beside the remaining fields.
+- **SLOTINFO** — Refer pilots to TOBT changes in the slot update.
+- **NEXT aircraft lookup** — Read the aircraft through its fleet so the booking and preview can use the supported vAMSYS endpoint.
 - **NEXT permissions** — Enable configured NEXT by default and let pilots turn off their booking consent in Personal settings or on the connection page.
 - **Personal settings** — Put the booking permission first as **Allow creation of vAMSYS bookings for me**.
+- **Personal settings layout** — Match the size and alignment of booking access and notification checkboxes.
 - **Flights layout** — Fit narrower screens while keeping the flight action buttons side by side.
 - **Network badges** — Show the active ATC network and group the badges consistently in Flights and FLT INFO.
 

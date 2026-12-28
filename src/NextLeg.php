@@ -39,7 +39,9 @@ final class NextLeg
         $leg = $flight->booking;
         $network = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
         $source = (string) ($leg['session'] ?? '');
-        if (!validBookingId($source) || empty($leg['airborne']) || !empty($leg['landed'])
+        $landing = $leg['landing_at'] ?? $flight->atc['sample']['landing_at'] ?? $flight->si['sample']['landing_at'] ?? null;
+        if (!validBookingId($source) || empty($leg['airborne']) || !empty($leg['landed']) || $landing !== null
+            || !empty($leg['completed']) || strtolower($leg['phase'] ?? '') === 'completed'
             || !empty($leg['booking_only']) || !empty($leg['crew']) || !empty($leg['no_live_telex'])
             || ($leg['network'] ?? null) !== strtoupper($network)
             || !$this->settings->telexEnabled('NEXT')) {
@@ -54,6 +56,7 @@ final class NextLeg
             $pilot = (string) ($booking['pilot_id'] ?? '');
             $airline = (string) ($booking['airline_id'] ?? '');
             $aircraftId = (string) ($booking['aircraft_id'] ?? '');
+            $fleet = (string) ($booking['fleet_id'] ?? '');
             if ((string) ($booking['id'] ?? '') !== $source || !validBookingId($pilot)
                 || !validBookingId($airline) || !empty($booking['deleted_at']) || !empty($booking['pirep_id'])) {
                 return null;
@@ -66,24 +69,31 @@ final class NextLeg
             $connection = $this->store->connection($pilot, $airline, $now);
             $token = $connection === null ? null : $this->pilotToken($connection, $now);
             if ($token === null) {
-                return $this->connectionNotice($station);
+                return $this->connectionNotice($station, $destination);
             }
             $origin = icaoCode($leg['arrival'] ?? null);
-            $forecast = FlightForecast::arrival($flight->row);
-            $eibt = $forecast['at'] ?? FlightForecast::nearestUtcClock($forecast['value'] ?? null, $now);
-            if ($origin === null || !empty($leg['diversion_pending']) || $eibt === null || $eibt < $now - 59 || $eibt > $now + 86400
-                || !validBookingId($aircraftId) || (string) (int) $aircraftId !== $aircraftId || $registration === '') {
-                return $failure;
+            if ($origin === null || !empty($leg['diversion_pending'])) {
+                return $this->preflightFailure($failure, 'The arrival airport is missing or a diversion is still pending.');
             }
-            $aircraft = $this->operations->bookingAircraft($aircraftId);
-            $fleet = (string) ($aircraft['fleet_id'] ?? '');
+            $departure = FlightForecast::nextLegDeparture($flight, $now);
+            if ($departure === null) {
+                return $this->preflightFailure($failure, 'The estimated in-block time is missing or outside the booking window.');
+            }
+            if (!validBookingId($aircraftId) || (string) (int) $aircraftId !== $aircraftId || $registration === '') {
+                return $this->preflightFailure($failure, 'The current leg has no usable aircraft ID or registration.');
+            }
+            if (!validBookingId($fleet)) {
+                return $this->preflightFailure($failure, 'The current vAMSYS booking has no usable fleet ID.');
+            }
+            $aircraft = $this->operations->bookingAircraft($fleet, $aircraftId);
+            if (!empty($aircraft['hide_in_phoenix'])) {
+                return $this->preflightFailure($failure, 'The aircraft is hidden in Phoenix.');
+            }
             if ((string) ($aircraft['id'] ?? '') !== $aircraftId || (string) ($aircraft['airline_id'] ?? '') !== $airline
-                || strtoupper((string) ($aircraft['registration'] ?? '')) !== $registration
-                || !empty($aircraft['hide_in_phoenix']) || !validBookingId($fleet)) {
-                return $failure;
+                || strtoupper((string) ($aircraft['registration'] ?? '')) !== $registration || (string) ($aircraft['fleet_id'] ?? '') !== $fleet) {
+                return $this->preflightFailure($failure, 'The vAMSYS aircraft does not match the current leg or its fleet.');
             }
 
-            $departure = $eibt - $eibt % 60 + 45 * 60;
             $originId = $this->operations->airportId($origin);
             $destinationId = $origin === $destination ? null : $this->operations->airportId($destination);
             $routes = $originId === null || $destinationId === null ? []
@@ -94,7 +104,7 @@ final class NextLeg
                     "NO COMPANY ROUTE AVAIL.\n\nPLS REQ OTHER DEST OR\nCREATE NEW COMPANY RTE");
             }
             if ($route === false) {
-                return $failure;
+                return $this->preflightFailure($failure, 'Multiple company routes are equally close to the estimated departure time.');
             }
 
             $request = ['route_id' => $route, 'aircraft_id' => (int) $aircraftId,
@@ -134,7 +144,7 @@ final class NextLeg
                 }
                 if ($token === null) {
                     $this->store->rejected($source);
-                    return $this->connectionNotice($station);
+                    return $this->connectionNotice($station, $destination);
                 }
                 $booking = $this->submit($token, $request);
             }
@@ -150,7 +160,7 @@ final class NextLeg
                 $this->store->rejected($source);
                 if (in_array($error->status, [401, 403], true)) {
                     $this->store->disconnect($connection['connection']);
-                    return $this->connectionNotice($station);
+                    return $this->connectionNotice($station, $destination);
                 }
                 return self::notice($station, $destination, 'PLS BOOK MANUALLY');
             }
@@ -244,11 +254,17 @@ final class NextLeg
         return isset($ids[1]) && $candidates[$ids[0]] === $candidates[$ids[1]] ? false : $ids[0];
     }
 
-    private function connectionNotice(string $station): string
+    private function preflightFailure(string $reply, string $reason): string
+    {
+        ($this->report)($reason, null, 'vAMSYS NEXT preflight');
+        return $reply;
+    }
+
+    private function connectionNotice(string $station, string $destination): string
     {
         $link = substr($this->config->nextLegUrl(), strlen('https://'));
         return frameTelex($station, "PLS VERIFY IDENTITY AT\n" . implode("\n", str_split($link, 23))
-            . "\nTO ALLOW NEXT FLT\n" . telexSentence('AUTO-DISPATCH'));
+            . "\n\n" . telexSentence('AFT VERIFY PLS RESEND') . "\nNEXT {$destination}");
     }
 
     private static function notice(string $station, string $destination, string $message): string

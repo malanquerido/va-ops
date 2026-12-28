@@ -20,7 +20,7 @@ At the stand, connect with your flight callsign and send `LOGON` or `START` to y
 
 ### Book the next flight by TELEX
 
-Send `NEXT EDDM` during a confirmed airborne vAMSYS flight. If asked to connect, follow the link to `/vamsys`, select **Allow** and resend the command. During preflight for the next leg, use **Open VAMSYS booking** to generate a SimBrief OFP if needed and file your network flight plan. [Booking and preflight guide](docs/ops-guide.md#book-the-next-flight-by-telex)
+Send `NEXT EDDM` while airborne, before touchdown. If asked to connect, follow the link to `/vamsys`, select **Allow** and resend the command before landing. During preflight for the next leg, use **Open VAMSYS booking** to generate a SimBrief OFP if needed and file your network flight plan. [Booking and preflight guide](docs/ops-guide.md#book-the-next-flight-by-telex)
 
 OPS has one **Sign in with vAMSYS** button. When NEXT is enabled and vAMSYS grants the configured booking permissions, signing in also enables booking access unless you previously opted out. To stop it, clear **Allow creation of vAMSYS bookings for me** at the top of **Personal settings** or select **Disconnect** at `/vamsys`. [Manage booking access](docs/ops-guide.md#manage-your-booking-access)
 

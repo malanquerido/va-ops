@@ -57,7 +57,7 @@ function notifyNewMessage(id, preferences) {
 
 function initNotificationSettings(button) {
     const status = document.querySelector('[data-notification-status]');
-    const checkbox = button.form.elements.system_alerts;
+    const checkbox = document.querySelector('input[name="setting"][value="system_alerts"]').form.elements.enabled;
     const supported = 'Notification' in window && 'serviceWorker' in navigator;
     const updateStatus = () => {
         const permission = supported ? Notification.permission : 'unsupported';
@@ -78,8 +78,10 @@ function initNotificationSettings(button) {
         try {
             if (await Notification.requestPermission() === 'granted') {
                 await registerNotificationWorker();
-                checkbox.checked = true;
-                report('success', 'Permission granted. Save preferences to enable notifications.');
+                report('success', 'Notification permission granted.');
+                if (!checkbox.checked) {
+                    checkbox.click();
+                }
             } else {
                 report('error', 'Your browser did not grant notification permission.');
             }

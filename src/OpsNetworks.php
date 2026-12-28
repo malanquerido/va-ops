@@ -70,7 +70,7 @@ function canOpenFlightTelex(Config $config, array $flight, array $sources, ?stri
 function flightNetworks(array $flight, array $sources, ?string $presence, bool $showHoppie = true): array
 {
     foreach ($flight as $data) {
-        foreach ($data['preview_sources'] ?? [] as $source => $child) {
+        foreach (array_keys($data['preview_sources'] ?? []) as $source) {
             $flight[$source] ??= ['provisional' => true, 'position_pending' => true];
         }
     }
@@ -155,7 +155,7 @@ function renderFlightNetworks(array $networks, ?array $links = null): void
             } else {
                 $reason = $network['tooltip'] ?? ($network['label'] . ': ' . $status);
                 if ($status === 'Online') {
-                    $reason .= '. Tracking link unavailable.';
+                    $reason = rtrim($reason, '.') . '. Tracking link unavailable.';
                 }
                 $reason = escape($reason);
                 echo ' type="button" disabled title="', $reason, '" data-disabled-reason="', $reason, '"';

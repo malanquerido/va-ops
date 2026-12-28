@@ -137,6 +137,15 @@ grep -q 'disabled.*data-disabled-reason="Include flights:read and flights:write 
 [[ $(request "$settings_fixture" -b "$cookie" -d "$next_toggle&enabled=1") == 409 ]]
 [[ $(request 'vamsys?secure') == 404 ]]
 
+# Notification checkboxes save independently of the remaining personal preferences.
+[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=alerts') == 204 ]]
+[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=system_alerts&enabled=1') == 204 ]]
+[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=personal&quiet_start=22:00&quiet_end=06:00&page_size=40&refresh_seconds=120') == 204 ]]
+[[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
+grep -qF 'aria-label="Show unread message count in the browser tab">' "$dir/body"
+grep -qF 'aria-label="Show system notifications for new messages" checked>' "$dir/body"
+grep -qF 'name="quiet_start" value="22:00"' "$dir/body"
+
 cp "$dir/.env" "$dir/base.env"
 printf '\nVAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"\n' >> "$dir/.env"
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]

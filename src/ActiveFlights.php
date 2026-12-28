@@ -123,7 +123,7 @@ final class ActiveFlights
             $snapshot['flights'] = array_filter($snapshot['flights']) + ($snapshot['bookings'] ?? []);
         }
         if ($includeBookings) {
-            // Decorate badges only. Keep both identities available for history and dispatch.
+            // Decorate badges and tracker links. Keep both identities available for history and dispatch.
             foreach ($snapshot['previews'] ?? [] as $target => $owners) {
                 foreach ($owners as $owner => $pending) {
                     if (empty($snapshot['sources'][$owner]) || !isset($snapshot['flights'][$target][$owner])) {
@@ -131,10 +131,11 @@ final class ActiveFlights
                     }
                     foreach ($pending as $source => $call) {
                         $child = isset($snapshot['flights'][$call][$source]) ? $call : $call . ':' . $source;
+                        $track = $snapshot['flights'][$child][$source] ?? null;
                         if (!empty($snapshot['sources'][$source]) && $child !== $target
-                            && isset($snapshot['flights'][$child][$source]) && count($snapshot['flights'][$child]) === 1
+                            && $track !== null && count($snapshot['flights'][$child]) === 1
                             && !isset($snapshot['previews'][$child]) && !isset($snapshot['flights'][$target][$source])) {
-                            $snapshot['flights'][$target][$owner]['preview_sources'][$source] = $child;
+                            $snapshot['flights'][$target][$owner]['preview_sources'][$source] = ['key' => $child, 'cid' => $track['cid'] ?? null];
                         }
                     }
                 }
@@ -151,7 +152,8 @@ final class ActiveFlights
         $snapshot['hidden_planless_callsigns'] = [];
         foreach ($snapshot['flights'] as $row) {
             foreach ($row as $data) {
-                foreach ($data['preview_sources'] ?? [] as $child) {
+                foreach ($data['preview_sources'] ?? [] as $preview) {
+                    $child = $preview['key'];
                     unset($snapshot['flights'][$child]);
                     $snapshot['hidden_planless_callsigns'][self::callsign($child)] = true;
                 }

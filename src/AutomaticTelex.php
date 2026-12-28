@@ -39,6 +39,7 @@ function retryAutomaticTelex(
     Closure $report,
     bool $isReply = false,
     ?Closure $refreshBody = null,
+    ?int $flightId = null,
 ): string {
     if (($message['network'] ?? Hoppie::VATSIM) !== $hoppie->network()) {
         return 'pending';
@@ -49,7 +50,7 @@ function retryAutomaticTelex(
         $log->expireAutomatic($now);
         return 'expired';
     }
-    if ($log->belongsToAnotherFlight($message)) {
+    if ($log->belongsToAnotherFlight($message, $flightId)) {
         $log->setStatus($id, 'pending', 'Waiting for the original flight to be confirmed.');
         return 'pending';
     }

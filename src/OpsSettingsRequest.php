@@ -19,11 +19,14 @@ function fleetSettings(
     $unavailable = dispatchSettingBlockers($config);
     $option = field($_POST, 'setting');
     $enabled = field($_POST, 'enabled') === '1';
+    if ($method === 'POST' && in_array($option, ['alerts', 'system_alerts'], true)) {
+        $settings->saveNotificationPreference($actor['id'], $option, $enabled);
+        completeSettingsSave($url);
+    }
     if ($method === 'POST' && $option === 'personal') {
         $refresh = field($_POST, 'refresh_seconds');
         try {
-            $settings->savePreferences($actor['id'], field($_POST, 'alerts') === '1', field($_POST, 'system_alerts') === '1',
-                field($_POST, 'quiet_start'), field($_POST, 'quiet_end'), (int) field($_POST, 'page_size'),
+            $settings->savePreferences($actor['id'], field($_POST, 'quiet_start'), field($_POST, 'quiet_end'), (int) field($_POST, 'page_size'),
                 $refresh === '' ? Settings::DEFAULT_REFRESH_SECONDS : (int) filter_var($refresh, FILTER_VALIDATE_INT));
         } catch (\InvalidArgumentException $error) {
             page(422, $error->getMessage());

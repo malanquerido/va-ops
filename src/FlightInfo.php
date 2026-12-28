@@ -215,13 +215,15 @@ function renderFlightInfo(
 function renderFlightConnections(string $callsign, array $flight, array $sources, ?string $hoppie, array $vamsys, array $vatsim,
     ?string $hoppieRoute = null, bool $showHoppie = true): void
 {
-    $cid = (int) ($vatsim['cid'] ?? 0);
+    $previews = $vamsys['preview_sources'] ?? [];
+    $cid = (int) ($vatsim['cid'] ?? $previews['vatsim']['cid'] ?? 0);
+    $ivaoCallsign = $flight['ivao']['callsign'] ?? ActiveFlights::callsign($previews['ivao']['key'] ?? $callsign);
     $flightId = filter_var($vamsys['flight_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     $vamsysMap = 'https://vamsys.io/phoenix/flight-center/map';
     $links = [
         'vamsys' => $flightId ? $vamsysMap . '/' . $flightId : $vamsysMap,
         'vatsim' => $cid > 0 ? 'https://vatsim-radar.com/?pilot=' . $cid : null,
-        'ivao' => Ivao::trackingUrl($callsign),
+        'ivao' => Ivao::trackingUrl($ivaoCallsign),
         'sayintentions' => 'https://tracker.sayintentions.ai/',
         'hoppie' => $hoppieRoute === null ? null : 'https://www.hoppie.nl/acars/system/callsign.html?' . http_build_query([
             'network' => $hoppieRoute === Hoppie::IVAO ? 'IVAO' : 'VATSIM', 'callsign' => $vamsys['hoppie_callsign'] ?? $callsign,

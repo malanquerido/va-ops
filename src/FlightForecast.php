@@ -163,6 +163,14 @@ final class FlightForecast
         return $now + (($seconds - $now % 86400 + 129600) % 86400) - 43200;
     }
 
+    public static function nextLegDeparture(Flight $flight, int $now): ?int
+    {
+        $forecast = self::arrival($flight->row);
+        $inBlock = $forecast['at'] ?? self::nearestUtcClock($forecast['value'] ?? null, $now);
+        return $inBlock === null || $inBlock < $now - 59 || $inBlock > $now + 86400
+            ? null : intdiv($inBlock, 60) * 60 + 45 * 60;
+    }
+
     /** value and at always refer to the gate. ARRINFO uses eldt instead. */
     public static function arrival(array $flight): ?array
     {
