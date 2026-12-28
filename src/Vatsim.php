@@ -190,6 +190,19 @@ final class Vatsim
     }
 }
 
+function atisTransitionLevel(string $atis): ?string
+{
+    $flightLevel = '(?:(?:FL|FLIGHT[ \t]+LEVEL)[ \t]*)?';
+    preg_match_all('~\b(?:TRL|TL|TRANS(?:ITION)?[ \t]+(?:LEVEL|LVL))\b[\s:=.]*(?:IS[ \t]+)?'
+        . $flightLevel . '(\d{2,3})\b(?![ \t]*(?:FT\b|FEET\b|(?:[/\-]|OR\b)[ \t]*' . $flightLevel . '\d))~i',
+        $atis, $matches);
+    $levels = array_unique(array_map('intval', $matches[1]));
+    if (count($levels) !== 1 || $levels[0] === 0) {
+        return null;
+    }
+    return sprintf('FL%03d', $levels[0]);
+}
+
 function atisRunways(string $atis, string $direction): string
 {
     $spoken = ['ZERO' => '0', 'ONE' => '1', 'TWO' => '2', 'THREE' => '3', 'TREE' => '3', 'FOUR' => '4',

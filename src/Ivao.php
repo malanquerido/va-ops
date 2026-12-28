@@ -20,6 +20,12 @@ final class Ivao
 
     public function runways(string $icao, string $direction): string
     {
+        return $this->atisInfo($icao, $direction)['runways'];
+    }
+
+    /** @return array{runways: string, transitionLevel: ?string} */
+    public function atisInfo(string $icao, string $direction): array
+    {
         $positions = match ($direction) {
             'arr' => ['A_ATIS', 'ATIS', 'TWR', 'APP'],
             'dep' => ['D_ATIS', 'ATIS', 'TWR', 'DEP', 'GND', 'DEL'],
@@ -40,16 +46,26 @@ final class Ivao
             }
             $runways = atisRunways($text, $direction);
             if ($runways !== 'BY ATC') {
-                $available[$position][$runways] = true;
+                $available['runways'][$position][$runways] = true;
+            }
+            if ($direction === 'arr' && ($level = atisTransitionLevel($text)) !== null) {
+                $available['transitionLevel'][$position][$level] = true;
             }
         }
-        foreach ($positions as $position) {
-            if (isset($available[$position])) {
-                // Leave conflicting runway assignments to the controller.
-                return count($available[$position]) === 1 ? (string) array_key_first($available[$position]) : 'BY ATC';
+        $info = ['runways' => 'BY ATC', 'transitionLevel' => null];
+        foreach (array_keys($info) as $field) {
+            foreach ($positions as $position) {
+                if (!isset($available[$field][$position])) {
+                    continue;
+                }
+                // Leave conflicts between controllers of the same priority to ATC.
+                if (count($available[$field][$position]) === 1) {
+                    $info[$field] = (string) array_key_first($available[$field][$position]);
+                }
+                break;
             }
         }
-        return 'BY ATC';
+        return $info;
     }
 
     public function flights(): array

@@ -15,6 +15,7 @@
 
 - **TELEX punctuation** — End built-in statements with a period when it fits on the same line.
 - **ACARS logon** — Include the configured acknowledgement in waiting DEPINFO when both can be sent together.
+- **ARRINFO** — Show the transition level from VATSIM or IVAO ATIS below the weather when available.
 - **vAMSYS access** — Disable features when their required OAuth scopes are missing. [Scope reference](docs/configuration.md#vamsys-oauth-scopes)
 - **Pilot requests** — Show italic command arguments in OPS settings for NEXT, METAR and DLY.
 - **NEXT connection** — Open `/vamsys` to connect and see the preflight steps for a NEXT booking.

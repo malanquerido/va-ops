@@ -338,6 +338,17 @@ function exercise(string $directory): void
     expect(count($delivery->pendingArrivals()) === 1, 'An already sent or unresolved booking is never resent automatically.');
     expect(atisRunways('DEPARTURE RWY 27R. LANDING RUNWAYS 09L/09R', 'arr') === '09L, 09R', 'Prefer arrival runways.');
     foreach ([
+        "LDG RWY 15\nTRL 70" => 'FL070',
+        'Transition Level is FL 080' => 'FL080',
+        'TL: 65. TRANS LVL FL065.' => 'FL065',
+        'TA 5000 FT. QNH 1022.' => null,
+        'TRL 5000 FT' => null,
+        'TRL 70/80' => null,
+        'TRL FL070. TRANSITION LEVEL FL080.' => null,
+    ] as $atis => $level) {
+        expect(atisTransitionLevel($atis) === $level, "Read an unambiguous transition level from {$atis}.");
+    }
+    foreach ([
         "EXPECT ILS APCH\nLDG 15 TKOF 23\nTRL 70" => '15',
         "ILS APCH RWY 25R OR ILS APCH RWY 25L\nRWY 25R 25L\nDO NOT MISTAKE TWY M FOR RWY 25C" => '25R, 25L',
         "RWY 09R 09L\nDEPENDENT PARALLEL APPROACHES IN PROGRESS" => '09R, 09L',
@@ -1580,8 +1591,8 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
     $arrivalHttp = new FakeHttp([
         'Hoppie ping' => ["ok {{$station} {$callsign}}"], 'Hoppie telex' => ['ok'],
         'VATSIM feed' => [['pilots' => [], 'atis' => [
-            ['callsign' => 'EGLL_D_ATIS', 'text_atis' => ['DEP RWY 27L']],
-            ['callsign' => 'EGLL_A_ATIS', 'text_atis' => ['EXPECT ILS APCH RWY 27R']],
+            ['callsign' => 'EGLL_D_ATIS', 'text_atis' => ['DEP RWY 27L. TRL 80']],
+            ['callsign' => 'EGLL_A_ATIS', 'text_atis' => ['EXPECT ILS APCH RWY 27R', 'TRL FL070']],
         ]]],
         'VATSIM METAR' => ['METAR EGLL 242150Z 26009KT CAVOK 09/06 Q1022'],
     ]);
@@ -1602,7 +1613,7 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
     $arrivals->run([$station], [$flight(9301, 'Arriving'), $flight(9302, 'Taxiing to gate'), $flight(9303, 'Arriving')]);
     $arrinfo = $arrivalHttp->calls[3]['form']['packet'] ?? '';
     expect(count($arrivalHttp->calls) === 4 && str_contains($arrinfo, 'RWY   27R') && !str_contains($arrinfo, '09L')
-        && str_contains($arrinfo, 'ETA   1417Z')
+        && str_contains($arrinfo, 'ETA   1417Z') && str_contains($arrinfo, "Q1022\nTRL   FL070")
         && $log->deferredAutomatic('arrival:9301')['body'] === $arrinfo
         && $log->deferredAutomatic('arrival:9301')['status'] === 'sent'
         && $log->deferredAutomatic('arrival:9302')['status'] === 'expired'
@@ -1618,12 +1629,12 @@ function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \
     $controller = static fn (string $callsign, string $text): array => ['callsign' => $callsign, 'atis' => ['lines' => [$text]]];
     $http = new FakeHttp([
         'IVAO feed' => [['clients' => ['pilots' => [], 'atcs' => [
-            $controller('EDDF_D_ATIS', 'RWY 25C 18'),
-            $controller('EDDF_A_ATIS', 'RNP X APCH RWY 25L'),
+            $controller('EDDF_D_ATIS', 'RWY 25C 18. TL 70'),
+            $controller('EDDF_A_ATIS', 'RNP X APCH RWY 25L. TRANSITION LEVEL FL080'),
             $controller('EDDF_TWR', 'ARR RWY 25R DEP RWY 25C'),
-            $controller('EDDH_D_ATIS', 'RWY 23'),
-            $controller('EGLL_N_TWR', 'ARR RWY 27 DEP RWY 09'),
-            $controller('EGLL_S_TWR', 'ARR RWY 27 DEP RWY 27'),
+            $controller('EDDH_D_ATIS', 'RWY 23. TRL 60'),
+            $controller('EGLL_N_TWR', 'ARR RWY 27 DEP RWY 09. TL 70'),
+            $controller('EGLL_S_TWR', 'ARR RWY 27 DEP RWY 27. TL 80'),
         ]]]],
         'VATSIM METAR' => [
             'METAR EDDF 242150Z 26009KT CAVOK 09/06 Q1022',
@@ -1638,11 +1649,15 @@ function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \
     $arrivals = new Arrivals(null, $vatsim, $hoppie, $settings, $delivery, Config::load($directory, useEnvironment: false),
         $routes, null, $report, ivao: $ivao);
     $departures = new Departures($vatsim, new Airports($http, $cache), $hoppie, $settings, $delivery, $routes, $report, ivao: $ivao);
-    expect(str_contains($arrivals->message('EXV', 'EXV103', 'EDDF', []), 'RWY   25L')
-        && str_contains($departures->message('EXV', 'EXV103', 'EDDF', ['source' => 'IVAO'], []), 'RWY   25C, 18')
-        && str_contains($arrivals->message('EXV', 'EXV103', 'EDDH', []), 'RWY   BY ATC'),
-        'Use each dedicated IVAO ATIS in its own direction and retain BY ATC when only the other direction is available.');
+    $arrival = $arrivals->message('EXV', 'EXV103', 'EDDF', [], singleLine: true);
+    $departure = $departures->message('EXV', 'EXV103', 'EDDF', ['source' => 'IVAO'], []);
+    $withoutArrivalAtis = $arrivals->message('EXV', 'EXV103', 'EDDH', []);
+    expect(str_contains($arrival, 'RWY 25L') && str_contains($arrival, 'Q1022 / TRL FL080 /')
+        && str_contains($departure, 'RWY   25C, 18') && !str_contains($departure, 'TRL')
+        && str_contains($withoutArrivalAtis, 'RWY   BY ATC') && !str_contains($withoutArrivalAtis, 'TRL'),
+        'Use arrival ATIS for TRL, including single-line output, and ignore departure-only transition levels.');
     expect($ivao->runways('EGLL', 'arr') === '27' && $ivao->runways('EGLL', 'dep') === 'BY ATC'
+        && $ivao->atisInfo('EGLL', 'arr')['transitionLevel'] === null
         && array_column($http->calls, 'service') === ['IVAO feed', 'VATSIM METAR', 'VATSIM METAR'],
         'Reuse a single IVAO feed and leave conflicting controller runway assignments to ATC.');
 }

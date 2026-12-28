@@ -322,7 +322,7 @@ final class Arrivals
         $booking = $flight['booking'] ?? [];
         $progress = $flight['progress'] ?? [];
         $aircraft = $flight['aircraft'] ?? [];
-        $atis = null;
+        $transitionLevel = null;
         $position = 'BY ATC';
         $runways = 'BY ATC';
         try {
@@ -330,8 +330,9 @@ final class Arrivals
                 $atis = $this->vatsim->atis($icao, 'arr');
                 $position = $atis === null ? 'Y/D' : 'BY ATC';
                 $runways = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'arr');
+                $transitionLevel = $atis === null ? null : atisTransitionLevel($atis);
             } elseif ($this->ivao !== null) {
-                $runways = $this->ivao->runways($icao, 'arr');
+                ['runways' => $runways, 'transitionLevel' => $transitionLevel] = $this->ivao->atisInfo($icao, 'arr');
             }
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
@@ -388,7 +389,7 @@ final class Arrivals
             $lines[] = 'BELT  ' . random_int(1, 9);
         }
         return telexWithWeather($station, 'ARRINFO', $lines, telexField($metar, "{$icao} N/A"),
-            $this->settings->telexText('arr_remark'), $singleLine);
+            $this->settings->telexText('arr_remark'), $singleLine, $transitionLevel);
     }
 }
 
@@ -410,8 +411,9 @@ function telexLabelLines(string $label, string $text): array
     return $lines;
 }
 
-function telexWithWeather(string $station, string $type, array $lines, string $weather, string $remark, bool $singleLine): string
-{
+function telexWithWeather(
+    string $station, string $type, array $lines, string $weather, string $remark, bool $singleLine, ?string $transitionLevel = null,
+): string {
     $separator = $singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n";
     $wrapField = static fn (string $field): string => $singleLine ? $field
         : implode("\n", array_map('trim', explode("\n", wrapTelexText($field, 24))));
@@ -421,6 +423,10 @@ function telexWithWeather(string $station, string $type, array $lines, string $w
     $weatherLabel = $singleLine ? 'WX ' : 'WX    ';
     $remarkLabel = $singleLine ? 'RMK ' : 'RMK   ';
     $body = implode($separator, [...$lines, $wrapField($weatherLabel . $weather)]);
+    if ($transitionLevel !== null) {
+        $label = $singleLine ? 'TRL ' : 'TRL   ';
+        $body .= $separator . $label . $transitionLevel;
+    }
     if ($remark !== '') {
         $withRemark = frameTelex($station, $body . $separator . $wrapField($remarkLabel . $remark), $type, $singleLine);
         if (strlen($withRemark) <= Hoppie::TELEX_MAX_LENGTH) {
