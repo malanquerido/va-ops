@@ -95,7 +95,7 @@ function runOps(?Http $http = null): never
     }
     if ($action === 'settings') {
         fleetSettings($method, $settings, $operations(), $csrf, $access->redirectUri, $actor,
-            opsDataOutdated($snapshotForOps(), $hoppie), $config);
+            opsDataOutdated($snapshotForOps(), $hoppie), $config, $http);
     }
 
     $preferences = $settings->preferences($actor['id']);

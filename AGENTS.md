@@ -6,7 +6,7 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 
 - Check the branch and working tree first. Preserve existing edits and keep commits focused. Follow [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests) for branches, reviews and approvals.
 - Agree on substantial changes before implementation. Verify that Git uses the intended contributor identity. Obtain authorization before pushing, merging, tagging or publishing.
-- Write public documentation in concise English. Keep setup and usage in [README.md](README.md). Keep personal instructions and deployment-specific details outside the repository.
+- Write public documentation in concise English. Keep the quick start and usage overview in [README.md](README.md) and detailed guides in [docs/](docs/). Keep personal instructions and deployment-specific details outside the repository.
 - Record user-facing changes under the upcoming version marked `(Unreleased)` in [CHANGELOG.md](CHANGELOG.md). Use short bullets with a bold topic and one clear outcome. Put required upgrade steps first and link to detailed instructions.
 
 ## Releases
@@ -18,11 +18,11 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 
 ## Configuration and deployment
 
-- Keep live credentials and organization-specific settings in the local `.env`. Keep the section order and comments aligned across `.env`, `.env.example` and the README configuration reference. Explain required and optional settings with public-safe examples.
+- Keep live credentials and organization-specific settings in the local `.env`. Keep the section order and comments aligned across `.env`, `.env.example` and the [configuration reference](docs/configuration.md#environment-variables). Explain required and optional settings with public-safe examples.
 - Keep deployment configuration and access lists in `.env`. Manage personal preferences, aircraft eligibility, automatic TELEX options and templates in OPS. Enforce admin permissions on the server.
 - Keep authorization, CSRF checks, validation and delivery rules on the server. Treat browser input as untrusted. Keep public widget feeds limited to explicitly published fields and presentation in the embedding site's CSS.
 - Keep real credentials, production URLs, logs, database contents, session files and production examples with identifying details out of Git and public artifacts. Track only placeholders in `db/` and `sessions/`. Keep the server’s `.well-known/` outside deployment artifacts.
-- Serve `httpdocs/` as the document root. Schedule `cron.php` as a PHP script once per minute without arguments. Keep diagnostics in `cli.php`. Use the deployment procedure in [README.md](README.md) so updates preserve runtime files and work without hosting-specific post-deploy hooks.
+- Serve `httpdocs/` as the document root. Schedule `cron.php` as a PHP script once per minute without arguments. Keep diagnostics in `cli.php`. Follow the [deployment guide](docs/deployment.md) so updates preserve runtime files and work without hosting-specific post-deploy hooks.
 - A deployed `.maintenance` marker triggers the target environment’s smoke checks on the next cron run. The worker clears it on success and keeps it on failure. `MAINTENANCE=1` deliberately pauses both processing and the deployment smoke checks.
 - Preserve installed data across upgrades. Follow [SQLite upgrades and recovery](docs/database-upgrades.md). Add ordered migrations under `migrations/`, update `Schema::TARGETS` and test both fresh installations and upgrades. Get owner approval before any `settings.sqlite3` schema change.
 - Keep `httpdocs/index.php` as the entry point. Register modules in `src/Runtime.php` and keep maintenance boot independent of providers and databases. Follow [the OPS architecture guide](CONTRIBUTING.md#working-on-ops) and retain the linked footer credit.
@@ -31,7 +31,7 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 ## Behavior to preserve
 
 - Read [flight matching](docs/flight-matching.md) before changing flight identity, previews, diversions or routing. A callsign can be reused. Keep message history tied to the confirmed flight. A provisional display link alone cannot authorize delivery.
-- Keep estimates and time selection in `FlightForecast` and `FlightTimes`. Follow [the time and connection rules](README.md#onward-flights-and-ops-overview). ARRINFO uses ELDT for cockpit ETA and CONX uses EIBT.
+- Keep estimates and time selection in `FlightForecast` and `FlightTimes`. Follow [the time and connection rules](docs/ops-guide.md#onward-flights-and-ops-overview). ARRINFO uses ELDT for cockpit ETA and CONX uses EIBT.
 - Follow [the pilot command guide](CONTRIBUTING.md#adding-pilot-commands) for every new command. Preserve shared limits, cooldowns, opt-outs and the need for fresh contact after landing.
 - Match company callsigns by configured prefix. Station overrides apply to sending and receiving. Optional integrations stay disabled when their required configuration is absent.
 - Refresh live feeds in the worker. Use freshness rules for dashboard **Unknown** states and retain the last successful long-lived catalogue until a replacement is available. Report outages at onset, hourly while ongoing, and on recovery through cron output.

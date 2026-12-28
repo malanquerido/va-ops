@@ -95,9 +95,6 @@ function checkInstallation(Config $config, bool $smoke): int
     $report = issueReporter($issues);
     $nextBlocker = $config->nextLegCommandBlocker();
     $nextEnabled = $settings->telexEnabled('NEXT');
-    if ($nextEnabled && $nextBlocker === null && !NextLeg::scopesVerified($config, $cache)) {
-        $nextBlocker = 'Allow flights:read and flights:write on the Pilot OAuth client in Orwell, then check vAMSYS booking access in OPS Admin settings.';
-    }
     echo 'vAMSYS NEXT: ' . ($nextBlocker === null && $nextEnabled ? 'enabled' : 'disabled')
         . ($nextEnabled && $nextBlocker !== null ? ' (' . $nextBlocker . ')' : '') . PHP_EOL;
     if ($publicEvents && $vamsys === null) {

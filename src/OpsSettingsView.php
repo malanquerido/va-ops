@@ -6,15 +6,15 @@ namespace VaAcars;
 
 function renderSettingsHeader(
     string $url, string $csrf, string $home, array $actor, bool $dataOutdated, string $notice, Settings $settings,
+    ?bool $nextConnected, bool $nextEnabled,
 ): void {
-    beginPage();
+    beginPage(pilotOAuth: $nextConnected !== null && $nextEnabled);
     navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice);
-    renderPersonalSettings($url, $csrf, $settings->preferences($actor['id']));
+    renderPersonalSettings($url, $csrf, $settings->preferences($actor['id']), $nextConnected, $nextEnabled);
 }
 
 function renderAdminSettings(
     string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable,
-    bool $verifyNext = false, bool $nextVerificationFailed = false,
 ): void {
     echo '<div class="admin-heading"><h2>Admin settings</h2></div>';
     renderTemplateSettings($url, $csrf, $settings->templates());
@@ -35,17 +35,6 @@ function renderAdminSettings(
             default => isset(Settings::TELEX_TEXT[$name]) ? $name : null,
         };
         renderTelexSetting($url, $csrf, $settings, $name, $description, $text);
-    }
-    if ($nextVerificationFailed) {
-        echo '<p role="alert">vAMSYS did not confirm booking access. Check the client scopes and approve the request in vAMSYS.</p>';
-    }
-    if ($verifyNext) {
-        echo '<p>In Orwell → Settings → API → API v3, allow <code>flights:read</code> and <code>flights:write</code> ',
-            'on the Pilot OAuth client used by OPS.</p>',
-            '<form method="post" class="setting" data-save="navigate" data-pending="Opening vAMSYS…" action="', escape($url), '">',
-            '<input type="hidden" name="csrf" value="', escape($csrf), '">',
-            '<button type="submit" name="setting" value="verify_next_scopes">Check vAMSYS booking access</button>',
-            '</form>';
     }
     echo '</div></section>';
     echo '<section><h2>Automatic TELEX</h2>';
@@ -186,7 +175,9 @@ function settingsCheckbox(
     echo '<noscript><button type="submit">Save</button></noscript></form>';
 }
 
-function renderPersonalSettings(string $url, string $csrf, array $preferences): void
+function renderPersonalSettings(
+    string $url, string $csrf, array $preferences, ?bool $nextConnected = null, bool $nextEnabled = false,
+): void
 {
     echo '<section><h2>Personal settings</h2><form method="post" class="personal-settings" data-save="inline"',
         ' data-pending="Saving preferences…" data-success="Preferences saved." action="', escape($url),
@@ -216,8 +207,23 @@ function renderPersonalSettings(string $url, string $csrf, array $preferences): 
         $rates[$seconds] = $seconds . ' seconds';
     }
     renderOptions($rates, (string) $preferences['refresh_seconds']);
-    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button>',
-        '</div></form></section>';
+    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button></div></form>';
+    if (field($_GET, 'notice') === 'next-consent-failed') {
+        echo '<p role="alert">Booking access was not granted. Sign in with the same vAMSYS pilot account and approve the booking permissions.</p>';
+    }
+    if ($nextConnected !== null) {
+        $label = 'Allow ACARS & OPS to create vAMSYS bookings for me';
+        if (!$nextConnected && !$nextEnabled) {
+            renderDisabledSetting($label, 'Next flight booking is disabled.');
+        } else {
+            echo '<form method="post" class="setting" data-save="navigate" data-pending="Updating booking access…" action="', escape($url), '">',
+                '<input type="hidden" name="csrf" value="', escape($csrf), '">',
+                '<input type="hidden" name="setting" value="personal_next">',
+                '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"', $nextConnected ? ' checked' : '',
+                '> ', escape($label), '</label><noscript><button>Save booking access</button></noscript></form>';
+        }
+    }
+    echo '</section>';
 }
 
 function renderTemplateSettings(string $url, string $csrf, array $templates): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
+use Closure;
 use RuntimeException;
 use SQLite3;
 use SQLite3Result;
@@ -59,14 +60,50 @@ final class NextLegStore
         return $this->key = hash_hmac('sha256', 'vamsys-pilot:' . $this->config->get('VAMSYS_PILOT_CLIENT_ID'), $secret, true);
     }
 
-    public function connect(string $pilot, string $airline, array $tokens, ?int $now = null): string
+    /** @return ($onSignIn is true ? string|null : string) */
+    public function connect(string $pilot, string $airline, array $tokens, ?int $now = null, bool $onSignIn = false): ?string
     {
         $id = bin2hex(random_bytes(24));
-        $this->query('INSERT INTO next_leg_connections (pilot, airline, connection, tokens, refresh_expires_at) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(pilot, airline) DO UPDATE SET connection = excluded.connection, tokens = excluded.tokens,
-                refresh_expires_at = excluded.refresh_expires_at',
-            [$pilot, $airline, $id, $this->seal($id, $tokens), ($now ?? time()) + self::REFRESH_TTL]);
-        return $id;
+        return $this->changeConsent(function () use ($pilot, $airline, $id, $tokens, $now, $onSignIn): ?string {
+            if ($onSignIn && $this->query('SELECT 1 FROM next_leg_opt_outs WHERE pilot = ? AND airline = ?', [$pilot, $airline])
+                ->fetchArray(SQLITE3_NUM) !== false) {
+                return null;
+            }
+            $this->query('INSERT INTO next_leg_connections (pilot, airline, connection, tokens, refresh_expires_at) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(pilot, airline) DO UPDATE SET connection = excluded.connection, tokens = excluded.tokens,
+                    refresh_expires_at = excluded.refresh_expires_at',
+                [$pilot, $airline, $id, $this->seal($id, $tokens), ($now ?? time()) + self::REFRESH_TTL]);
+            if (!$onSignIn) {
+                $this->query('DELETE FROM next_leg_opt_outs WHERE pilot = ? AND airline = ?', [$pilot, $airline]);
+            }
+            return $id;
+        });
+    }
+
+    public function stopBookings(string $pilot, string $airline): void
+    {
+        $this->changeConsent(function () use ($pilot, $airline): void {
+            $this->query('INSERT OR IGNORE INTO next_leg_opt_outs (pilot, airline) VALUES (?, ?)', [$pilot, $airline]);
+            $this->query('DELETE FROM next_leg_connections WHERE pilot = ? AND airline = ?', [$pilot, $airline]);
+        });
+    }
+
+    /**
+     * @template T
+     * @param Closure(): T $change
+     * @return T
+     */
+    private function changeConsent(Closure $change): mixed
+    {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $result = $change();
+            $this->db->exec('COMMIT');
+            return $result;
+        } catch (\Throwable $error) {
+            $this->db->exec('ROLLBACK');
+            throw $error;
+        }
     }
 
     public function connection(string $pilot, string $airline, ?int $now = null): ?array

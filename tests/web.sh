@@ -68,6 +68,9 @@ request() {
   shift
   curl --noproxy '*' -sS -D "$dir/headers" -o "$dir/body" -w '%{http_code}' "$@" "$base/$page"
 }
+csrf_from_body() {
+  sed -nE 's/.*name="csrf" value="([^"]+)".*/\1/p' "$dir/body" | head -1
+}
 for page in index.php api.php; do
   request "$page?secure" >/dev/null
   grep -qx 'Strict-Transport-Security: max-age=31536000' <(tr -d '\r' <"$dir/headers")
@@ -123,38 +126,23 @@ grep -q 'Incoming message limit reached at 01:00 UTC' "$dir/body"
 grep -q 'messages-dashboard' "$dir/body"
 [[ $(request 'index.php?secure&action=flight-info&aircraft=EXV1' -b "$cookie") == 404 ]]
 
-# The Admin switch requires a verified grant from vAMSYS, using only base scopes in .env.
+# NEXT defaults to enabled with both requested booking scopes and the Admin preference persists.
 settings_fixture='settings?secure&settings-fixture=1&dispatcher=1'
+next_toggle='csrf=fixture&setting=telex_toggle&telex_name=NEXT'
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
-grep -q 'disabled.*data-disabled-reason="Allow flights:read and flights:write on the Pilot OAuth client in Orwell' "$dir/body"
-grep -qF 'Orwell → Settings → API → API v3' "$dir/body"
-grep -qF 'Check vAMSYS booking access</button>' "$dir/body"
-[[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=fixture&setting=telex_toggle&telex_name=NEXT&enabled=1') == 409 ]]
-[[ $(request 'settings?secure&settings-fixture=1' -b "$cookie" -d 'csrf=fixture&setting=verify_next_scopes') == 403 ]]
-[[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=wrong&setting=verify_next_scopes') == 403 ]]
-for grant in partial full; do
-  [[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=fixture&setting=verify_next_scopes') == 303 ]]
-  grep -q '^Location: https://vamsys.io/oauth/authorize?.*flights%3Aread.*flights%3Awrite' "$dir/headers"
-  verify_state=$(sed -nE 's/^Location: .*&state=([0-9a-f]{64})&.*/\1/p' "$dir/headers")
-  [[ -n "$verify_state" ]]
-  verify_callback="?secure&state=$verify_state&code=fixture-authorized&dispatcher=1"
-  if [[ "$grant" == partial ]]; then
-    [[ $(request "$verify_callback&partial-grant=1" -b "$cookie") == 303 ]]
-    grep -q '^Location: /settings?notice=next-scopes-unverified' "$dir/headers"
-    [[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=fixture&setting=telex_toggle&telex_name=NEXT&enabled=1') == 409 ]]
-  else
-    [[ $(request "$verify_callback" -b "$cookie") == 303 ]]
-    grep -q '^Location: /settings?notice=next-scopes-verified' "$dir/headers"
-    if grep -q '^Set-Cookie: VAOPSNEXT=' "$dir/headers"; then exit 1; fi
-  fi
-done
-[[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
-grep -q 'id="telex-NEXT"' "$dir/body"
-grep -q 'disabled checked.*data-disabled-reason="METAR requests' "$dir/body"
+grep -q 'disabled.*data-disabled-reason="Include flights:read and flights:write in VAMSYS_PILOT_SCOPE' "$dir/body"
+[[ $(request "$settings_fixture" -b "$cookie" -d "$next_toggle&enabled=1") == 409 ]]
 [[ $(request 'vamsys?secure') == 404 ]]
-grep -qF 'Next flight booking is disabled.' "$dir/body"
-(cd "$dir" && php -r 'require "src/Runtime.php"; VaAcars\loadRuntime("ops"); $config = VaAcars\Config::load(__DIR__); exit((new VaAcars\NextLegStore($config))->connection("123", "1") === null ? 0 : 1);')
-[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=telex_toggle&telex_name=NEXT&enabled=1') == 204 ]]
+
+cp "$dir/.env" "$dir/base.env"
+printf '\nVAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"\n' >> "$dir/.env"
+[[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
+grep -qF 'name="telex_name" value="NEXT"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
+grep -qF 'Allow ACARS &amp; OPS to create vAMSYS bookings for me' "$dir/body"
+grep -q 'disabled checked.*data-disabled-reason="METAR requests' "$dir/body"
+[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d "$next_toggle") == 204 ]]
+[[ $(request 'vamsys?secure') == 404 ]]
+[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d "$next_toggle&enabled=1") == 204 ]]
 cp "$dir/.env" "$dir/configured.env"
 printf '\nHOPPIE_LOGON_VATSIM=""\n' >> "$dir/.env"
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
@@ -172,7 +160,7 @@ next_session=$(cd "$dir" && php <<'PHP'
 require 'src/Runtime.php';
 VaAcars\loadRuntime('ops');
 $config = VaAcars\Config::load(__DIR__, useEnvironment: false);
-$connection = (new VaAcars\NextLegStore($config))->connect('123', '1', [
+$connection = (new VaAcars\NextLegStore($config))->connect('789', '1', [
     'token' => 'offline-fixture', 'refresh_token' => 'offline-refresh-fixture', 'token_expires' => time() + 3600,
 ]);
 mkdir(__DIR__ . '/sessions/next');
@@ -218,38 +206,78 @@ if grep -qF 'Send <strong>NEXT' "$dir/body"; then exit 1; fi
 [[ $(request 'vamsys?secure' -b "VAOPSNEXT=$next_session" -d 'action=disconnect&csrf=next-fixture') == 303 ]]
 [[ $(request 'vamsys?secure' -b "VAOPSNEXT=$next_session") == 404 ]]
 
-# OPS sign-in requests the configured scopes through the same sign-in button.
+# OPS consent is automatic only for a complete grant and stays disabled after either opt-out.
 (cd "$dir" && php -r 'require "src/Runtime.php"; VaAcars\loadRuntime("ops"); (new VaAcars\Settings(__DIR__ . "/db"))->setTelexEnabled("NEXT", true);')
-[[ $(request 'index.php?secure') == 401 ]]
-[[ $(grep -o 'Sign in with vAMSYS</a>' "$dir/body" | wc -l) == 1 ]]
-if grep -q 'action=login&amp;next=' "$dir/body"; then exit 1; fi
-[[ $(request 'index.php?secure&action=login') == 303 ]]
-grep -q 'scope=identity%3Abasic%20pilot%3Aread&' "$dir/headers"
-ops_cookie=$(sed -nE 's/^Set-Cookie: (VAOPS=[^;]*);.*/\1/p' "$dir/headers")
-ops_state=$(sed -nE 's/^Location: .*&state=([0-9a-f]{64})&.*/\1/p' "$dir/headers")
-[[ $(request "?secure&state=$ops_state&code=fixture-authorized&dispatcher=1" -b "$ops_cookie") == 303 ]]
-if grep -q '^Set-Cookie: VAOPSNEXT=' "$dir/headers"; then exit 1; fi
-cp "$dir/.env" "$dir/configured.env"
-printf '\nVAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"\n' >> "$dir/.env"
-[[ $(request 'index.php?secure&action=login') == 303 ]]
-grep -q 'Location: https://vamsys.io/oauth/authorize?.*flights%3Awrite' "$dir/headers"
-ops_cookie=$(sed -nE 's/^Set-Cookie: (VAOPS=[^;]*);.*/\1/p' "$dir/headers")
-ops_state=$(sed -nE 's/^Location: .*&state=([0-9a-f]{64})&.*/\1/p' "$dir/headers")
-[[ -n "$ops_cookie" && -n "$ops_state" ]]
-[[ $(request "?secure&state=$ops_state&code=fixture-authorized&dispatcher=1" -b "$ops_cookie") == 303 ]]
-ops_cookie=$(sed -nE 's/^Set-Cookie: (VAOPS=[^;]*);.*/\1/p' "$dir/headers")
-dispatcher_next_cookie=$(sed -nE 's/^Set-Cookie: (VAOPSNEXT=[^;]*);.*/\1/p' "$dir/headers")
-[[ -n "$ops_cookie" && -n "$dispatcher_next_cookie" ]]
-[[ $(request 'index.php?secure' -b "$ops_cookie") == 200 ]]
-grep -q 'Welcome, Example Pilot' "$dir/body"
-ops_csrf=$(sed -nE 's/.*name="csrf" value="([^"]+)".*/\1/p' "$dir/body" | head -1)
+rm "$dir/db/login.limit"
+ops_login() {
+  [[ $(request 'index.php?secure&action=login') == 303 ]]
+  grep -q 'Location: https://vamsys.io/oauth/authorize?.*flights%3Awrite' "$dir/headers"
+  ops_cookie=$(sed -nE 's/^Set-Cookie: (VAOPS=[^;]*);.*/\1/p' "$dir/headers")
+  local state
+  state=$(sed -nE 's/^Location: .*&state=([0-9a-f]{64})&.*/\1/p' "$dir/headers")
+  [[ -n "$ops_cookie" && -n "$state" ]]
+  [[ $(request "?secure&state=$state&code=fixture-authorized&dispatcher=1${1:-}" -b "$ops_cookie") == 303 ]]
+  ops_cookie=$(sed -nE 's/^Set-Cookie: (VAOPS=[^;]*);.*/\1/p' "$dir/headers")
+  dispatcher_next_cookie=$(sed -nE 's/^Set-Cookie: (VAOPSNEXT=[^;]*);.*/\1/p' "$dir/headers")
+  [[ -n "$ops_cookie" ]]
+}
+ops_login '&partial-grant=1'
+[[ -z "$dispatcher_next_cookie" ]]
+ops_login
+[[ -n "$dispatcher_next_cookie" ]]
+[[ $(request 'vamsys?secure' -b "$dispatcher_next_cookie") == 200 ]]
+grep -qF 'Connection established.' "$dir/body"
+[[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
+grep -qF 'name="setting" value="personal_next"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
+ops_csrf=$(csrf_from_body)
 [[ -n "$ops_csrf" ]]
 [[ $(request 'index.php?secure' -b "$ops_cookie" -d "action=logout&csrf=$ops_csrf") == 303 ]]
 [[ $(request 'index.php?secure' -b "$ops_cookie") == 401 ]]
 [[ $(request 'vamsys?secure' -b "$dispatcher_next_cookie") == 200 ]]
-grep -q 'Connection established' "$dir/body"
+grep -qF 'Connection established.' "$dir/body"
+ops_login
+[[ -n "$dispatcher_next_cookie" ]]
+[[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
+ops_csrf=$(csrf_from_body)
+[[ $(request "$settings_fixture" -b "$ops_cookie" -H 'Accept: application/json' -d "setting=personal_next&csrf=$ops_csrf") == 200 ]]
+grep -qF 'settings?notice=next-disconnected' "$dir/body"
+[[ $(request 'index.php?secure' -b "$ops_cookie") == 401 ]]
+[[ $(request 'vamsys?secure' -b "$dispatcher_next_cookie") == 200 ]]
+grep -qF 'value="allow">Allow' "$dir/body"
+ops_login
+[[ -z "$dispatcher_next_cookie" ]]
+[[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
+ops_csrf=$(csrf_from_body)
+grep -qF 'name="setting" value="personal_next"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1">' "$dir/body"
+for grant in 'partial' 'different-account' 'full'; do
+  [[ $(request "$settings_fixture" -b "$ops_cookie" -d "setting=personal_next&csrf=$ops_csrf&enabled=1") == 303 ]]
+  grep -q 'Location: https://vamsys.io/oauth/authorize?.*flights%3Awrite' "$dir/headers"
+  consent_cookie=$(sed -nE 's/^Set-Cookie: (VAOPSNEXT=[^;]*);.*/\1/p' "$dir/headers")
+  consent_state=$(sed -nE 's/^Location: .*&state=(next-[0-9a-f]{64})&.*/\1/p' "$dir/headers")
+  [[ -n "$consent_cookie" && -n "$consent_state" ]]
+  callback="?secure&state=$consent_state&code=fixture-authorized"
+  if [[ "$grant" == partial ]]; then callback+='&dispatcher=1&partial-grant=1'; fi
+  if [[ "$grant" == full ]]; then callback+='&dispatcher=1'; fi
+  [[ $(request "$callback" -b "$consent_cookie") == 303 ]]
+  if [[ "$grant" == full ]]; then
+    grep -q '^Location: /settings?notice=next-connected' "$dir/headers"
+    dispatcher_next_cookie=$(sed -nE 's/^Set-Cookie: (VAOPSNEXT=[^;]*);.*/\1/p' "$dir/headers")
+  else
+    grep -q '^Location: /settings?notice=next-consent-failed' "$dir/headers"
+  fi
+done
+[[ -n "$dispatcher_next_cookie" ]]
+[[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
+grep -qF 'name="setting" value="personal_next"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
+[[ $(request 'vamsys?secure' -b "$dispatcher_next_cookie") == 200 ]]
+disconnect_csrf=$(csrf_from_body)
+[[ $(request 'vamsys?secure' -b "$dispatcher_next_cookie" -d "action=disconnect&csrf=$disconnect_csrf") == 303 ]]
+[[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
+grep -qF 'name="setting" value="personal_next"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1">' "$dir/body"
+ops_login
+[[ -z "$dispatcher_next_cookie" ]]
 
-mv "$dir/configured.env" "$dir/.env"
+mv "$dir/base.env" "$dir/.env"
 [[ $(request 'index.php?secure&action=login') == 303 ]]
 grep -q 'scope=identity%3Abasic%20pilot%3Aread&' "$dir/headers"
 for endpoint in login api; do

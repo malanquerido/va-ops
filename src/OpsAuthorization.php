@@ -55,64 +55,33 @@ function startOpsSession(Config $config, OpsAccess $access, string $method, stri
     }
 }
 
-function beginOpsOAuth(Config $config, OpsAccess $access, ?string $verifyPilot = null): never
-{
-    $state = bin2hex(random_bytes(32));
-    $verifier = bin2hex(random_bytes(32));
-    $scope = $verifyPilot !== null ? Config::nextPilotScope() : $config->pilotScope();
-    $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600,
-        'scope' => $scope, 'verify_pilot' => $verifyPilot];
-    redirect($access->authorize($state, $verifier, $scope));
-}
-
 function handleOpsSignIn(Config $config, OpsAccess $access, string $method, string $action): void
 {
     if ($method === 'GET' && $action === 'login') {
-        beginOpsOAuth($config, $access);
+        $state = bin2hex(random_bytes(32));
+        $verifier = bin2hex(random_bytes(32));
+        $scope = $config->pilotScope();
+        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600, 'scope' => $scope];
+        redirect($access->authorize($state, $verifier, $scope));
     }
     if ($method === 'GET' && (isset($_GET['code']) || isset($_GET['error']) || isset($_GET['state']))) {
         $oauth = $_SESSION['oauth'] ?? [];
         unset($_SESSION['oauth']);
         $code = field($_GET, 'code');
-        if (($oauth['expires'] ?? 0) <= time() || !hash_equals($oauth['state'], field($_GET, 'state'))) {
+        if (($oauth['expires'] ?? 0) <= time() || $code === '' || strlen($code) > 4096
+            || !hash_equals($oauth['state'], field($_GET, 'state')) || isset($_GET['error'])) {
             page(403, 'The vAMSYS sign-in request is invalid or has expired.', $access->redirectUri . '?action=login');
         }
-        $verifyPilot = $oauth['verify_pilot'] ?? null;
-        if ($code === '' || strlen($code) > 4096 || isset($_GET['error'])) {
-            if ($verifyPilot !== null) {
-                redirect('/settings?notice=next-scopes-unverified');
-            }
-            page(403, 'The vAMSYS sign-in request is invalid or has expired.', $access->redirectUri . '?action=login');
-        }
-        $previousSession = $_SESSION['access'] ?? [];
-        if ($verifyPilot !== null && min($previousSession['expires'] ?? 0, $previousSession['absolute_expiry'] ?? 0) <= time()) {
-            opsSignInPage($access, 'Sign in to OPS before verifying NEXT permissions.');
-        }
-        try {
-            $session = $access->exchange($code, $oauth['verifier'], $oauth['scope'] ?? null);
-            $profile = $access->profile($session['token']);
-            $actor = $access->actor($session['token'], $profile);
-        } catch (ApiFailure $error) {
-            if ($verifyPilot !== null) {
-                redirect('/settings?notice=next-scopes-unverified');
-            }
-            throw $error;
-        }
-        if ($verifyPilot !== null) {
-            if ($actor === null || !$actor['admin'] || $actor['id'] !== $verifyPilot
-                || !Config::hasNextPilotScopes($session['scope']) || empty($session['refresh_token'])) {
-                redirect('/settings?notice=next-scopes-unverified');
-            }
-            NextLeg::rememberScopeVerification($config, opsCache());
-            redirect('/settings?notice=next-scopes-verified');
-        }
+        $session = $access->exchange($code, $oauth['verifier'], $oauth['scope'] ?? null);
+        $profile = $access->profile($session['token']);
+        $actor = $access->actor($session['token'], $profile);
         if ($actor === null) {
             denyStaff();
         }
         if (!session_regenerate_id(true)) {
             throw new \RuntimeException('Could not renew the OPS session ID.');
         }
-        $connection = $access->rememberNextConsent($session, $profile, opsCache());
+        $connection = $access->rememberNextConsent($session, $profile);
         if ($connection !== null) {
             // Store rotating credentials in one place for the dispatcher and worker.
             unset($session['token'], $session['refresh_token']);
@@ -129,7 +98,7 @@ function handleOpsSignIn(Config $config, OpsAccess $access, string $method, stri
     }
 }
 
-/** @return array{array{id: string, name: string, admin: bool}, string} Verified actor and CSRF token. */
+/** @return array{array{id: string, name: string, admin: bool, airline?: string}, string} Verified actor and CSRF token. */
 function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, string $action): array
 {
     startOpsSession($config, $access, $method, $action);
@@ -180,21 +149,6 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
     if ($expires > $renewed['expires']) {
         $_SESSION['access']['expires'] = $expires;
         writeOpsSessionCookie(session_id(), $expires);
-    }
-    if ($method === 'POST' && $action === 'settings' && field($_POST, 'setting') === 'verify_next_scopes') {
-        if (!$actor['admin']) {
-            page(403, 'Only OPS admins can verify NEXT permissions.');
-        }
-        $blocker = $config->nextLegCommandBlocker();
-        if ($blocker !== null) {
-            page(409, $blocker);
-        }
-        $retry = WebSecurity::retryAfter($config->databaseDirectory(), 'login', $_SERVER['REMOTE_ADDR'] ?? '');
-        if ($retry) {
-            header("Retry-After: $retry");
-            page(429, 'Too many sign-in requests. Try again in a minute.');
-        }
-        beginOpsOAuth($config, $access, $actor['id']);
     }
     session_write_close();
     return [$actor, $csrf];

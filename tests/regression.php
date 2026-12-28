@@ -93,9 +93,9 @@ function exercise(string $directory): void
 {
     $root = dirname(__DIR__);
     $example = parse_ini_file($root . '/.env.example', false, INI_SCANNER_RAW);
-    preg_match_all('/^\| `([A-Z][A-Z0-9_]*)` \|/m', file_get_contents($root . '/README.md'), $rows);
+    preg_match_all('/^\| `([A-Z][A-Z0-9_]*)` \|/m', file_get_contents($root . '/docs/configuration.md'), $rows);
     expect(is_array($example) && array_keys($example) === $rows[1],
-        'The README must document every environment setting in template order.');
+        'The configuration guide must document every environment setting in template order.');
 
     $lock = openWorkerLock($directory);
     expect(is_resource($lock) && openWorkerLock($directory) === null, 'Overlapping workers must be skipped.');

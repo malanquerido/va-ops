@@ -106,7 +106,7 @@ runCli(static function (): int {
         }
         $log->expireAutomatic(time());
         $limits = new TelexLimits($cache);
-        $nextLeg = $vamsys !== null && NextLeg::enabled($config, $settings, $cache)
+        $nextLeg = $vamsys !== null && NextLeg::enabled($config, $settings)
             ? new NextLeg($config, $http, $vamsys, $settings, $report) : null;
         $dispatchers = [];
         $lastPollStarted = null;

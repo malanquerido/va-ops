@@ -56,6 +56,11 @@ function exerciseMigrations(string $root): void
         $db = openDatabase($directory, 'acars.sqlite3');
         $db->exec('PRAGMA user_version = 1');
         $db->close();
+        $db = openDatabase($directory, 'worker.sqlite3');
+        $db->exec('DROP TABLE next_leg_opt_outs');
+        $db->exec("INSERT INTO next_leg_connections VALUES ('12','34','fixture','fixture',unixepoch() + 3600)");
+        $db->exec('PRAGMA user_version = 2');
+        $db->close();
         $path = $directory . '/settings.sqlite3';
         $db = openDatabase($directory, 'settings.sqlite3');
         $db->exec('PRAGMA user_version = 0');
@@ -68,8 +73,13 @@ function exerciseMigrations(string $root): void
         expectMigrationFailure($runner->migrate(...), 'lock unavailable');
         fclose($reader);
         $snapshot = $runner->migrate();
-        expect($backups->available()[$snapshot] === ['settings' => 0, 'acars' => 1], 'Only pending files are backed up.');
+        expect($backups->available()[$snapshot] === ['settings' => 0, 'acars' => 1, 'worker' => 2], 'Only pending files are backed up.');
         expect($runner->migrate() === null && count($backups->available()) === 1, 'Repeat runs do nothing.');
+        $db = openDatabase($directory, 'worker.sqlite3');
+        expect($db->querySingle("SELECT count(*) FROM next_leg_connections WHERE pilot = '12' AND airline = '34'") === 1,
+            'Adding pilot opt-outs preserves existing NEXT credentials on upgrade.');
+        $db->exec("INSERT INTO next_leg_opt_outs VALUES ('56', '34')");
+        $db->close();
         $settings = new Settings($directory);
         expect(!$settings->aircraftPolicy()['active'] && count($settings->templates()) === 4
             && $settings->preferences('sample')['page_size'] === 40
@@ -123,7 +133,6 @@ function exerciseMigrations(string $root): void
         $db = openDatabase($directory, 'worker.sqlite3');
         $db->exec("INSERT INTO next_leg_bookings (source_booking, destination, request, requested_at)
             VALUES ('123','EDDM','{}',unixepoch())");
-        $db->exec("INSERT INTO next_leg_connections VALUES ('12','34','fixture','fixture',unixepoch() + 3600)");
         $db->close();
         $full = $backups->create(['settings', 'acars']);
         $copies = $manuals = [];
@@ -141,8 +150,9 @@ function exerciseMigrations(string $root): void
         $nextBackup = $backups->create(['worker']);
         $archived = DatabaseBackups::read("$directory/backups/$nextBackup/worker.sqlite3");
         expect($archived->querySingle('SELECT count(*) FROM next_leg_bookings') === 0
-            && $archived->querySingle('SELECT count(*) FROM next_leg_connections') === 0,
-            'Keep NEXT booking attempts and revocable consent out of worker snapshots.');
+            && $archived->querySingle('SELECT count(*) FROM next_leg_connections') === 0
+            && $archived->querySingle("SELECT count(*) FROM next_leg_opt_outs WHERE pilot = '56' AND airline = '34'") === 1,
+            'Preserve personal opt-outs in worker snapshots and omit booking attempts and tokens.');
         $archived->close();
         $archived = DatabaseBackups::read("$directory/backups/$full/acars.sqlite3");
         expect($archived->querySingle("SELECT count(*) FROM messages WHERE body='NEXT EDDM'") === 0

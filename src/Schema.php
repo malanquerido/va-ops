@@ -10,7 +10,7 @@ use SQLite3;
 final class Schema
 {
     // Explicit targets catch a missing last migration in an incomplete deployment.
-    public const TARGETS = ['settings' => 2, 'acars' => 3, 'worker' => 2, 'cache' => 1];
+    public const TARGETS = ['settings' => 2, 'acars' => 3, 'worker' => 3, 'cache' => 1];
 
     public static function requireCurrent(SQLite3 $db, string $name): void
     {

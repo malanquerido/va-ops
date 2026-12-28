@@ -99,21 +99,21 @@ final class OpsAccess
     }
 
     /** Save the booking grant only after dispatcher access has been verified. */
-    public function rememberNextConsent(array $session, array $profile, Cache $cache): ?string
+    public function rememberNextConsent(array $session, array $profile): ?string
     {
         $pilot = $profile['pilot_id'] ?? $profile['id'] ?? null;
         $airline = $profile['airline_id'] ?? null;
         if (!validBookingId($pilot) || !validBookingId($airline)
             || !empty($profile['banned']) || empty($session['refresh_token'])
             || !Config::hasNextPilotScopes($session['scope'] ?? '')
-            || !NextLeg::enabled($this->config, new Settings($this->config->databaseDirectory()), $cache)) {
+            || !NextLeg::enabled($this->config, new Settings($this->config->databaseDirectory()))) {
             return null;
         }
         $tokens = array_intersect_key($session, ['token' => true, 'refresh_token' => true, 'token_expires' => true]);
-        return (new NextLegStore($this->config))->connect((string) $pilot, (string) $airline, $tokens);
+        return (new NextLegStore($this->config))->connect((string) $pilot, (string) $airline, $tokens, onSignIn: true);
     }
 
-    /** @return array{id: string, name: string, admin: bool}|null */
+    /** @return array{id: string, name: string, admin: bool, airline?: string}|null */
     public function actor(string $token, ?array $profile = null): ?array
     {
         $profile ??= $this->profile($token);
@@ -138,6 +138,8 @@ final class OpsAccess
             return null;
         }
         $name = is_string($record['name'] ?? null) ? trim($record['name']) : '';
-        return ['id' => (string) $pilot, 'name' => $name === '' ? $username : $name, 'admin' => $admin];
+        $airline = $profile['airline_id'] ?? null;
+        return ['id' => (string) $pilot, 'name' => $name === '' ? $username : $name, 'admin' => $admin]
+            + (validBookingId($airline) ? ['airline' => (string) $airline] : []);
     }
 }

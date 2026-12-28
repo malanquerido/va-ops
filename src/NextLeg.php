@@ -9,7 +9,6 @@ use Closure;
 final class NextLeg
 {
     public const BOOKING_URL = 'https://vamsys.io/api/v3/pilot/bookings';
-    private const SCOPE_ACTIVATION_TTL = 600;
     private int $remaining = 4;
     private PilotOAuth $oauth;
     private NextLegStore $store;
@@ -30,26 +29,9 @@ final class NextLeg
         return Config::stationForCallsign($callsign, $this->config->routes()) === $station;
     }
 
-    private static function scopeVerificationKey(Config $config): string
+    public static function enabled(Config $config, Settings $settings): bool
     {
-        return 'vamsys-next-scopes:' . hash('sha256', $config->get('VAMSYS_PILOT_CLIENT_ID') . "\0" . $config->opsRedirectUri());
-    }
-
-    public static function rememberScopeVerification(Config $config, Cache $cache): void
-    {
-        $cache->store(self::scopeVerificationKey($config), ['verified_at' => time()]);
-    }
-
-    public static function scopesVerified(Config $config, Cache $cache, bool $forActivation = false): bool
-    {
-        $proof = $cache->cached(self::scopeVerificationKey($config));
-        return isset($proof['verified_at']) && (!$forActivation || $proof['verified_at'] > time() - self::SCOPE_ACTIVATION_TTL);
-    }
-
-    public static function enabled(Config $config, Settings $settings, Cache $cache): bool
-    {
-        return $settings->telexEnabled('NEXT') && $config->nextLegCommandBlocker() === null
-            && self::scopesVerified($config, $cache);
+        return $settings->telexEnabled('NEXT') && $config->nextLegCommandBlocker() === null;
     }
 
     public function reply(string $station, string $network, string $destination, Flight $flight, int $now): ?string

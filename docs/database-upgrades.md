@@ -4,7 +4,7 @@ Keep `db/` private and persistent across releases. Give the worker and OPS acces
 
 ## Schema versions
 
-For v1.0.2, [Schema::TARGETS](../src/Schema.php) specifies version 2 for Settings and ACARS and version 1 for Worker and Cache. Each SQLite file stores its installed version in `PRAGMA user_version`. Run `php cli.php migrate:status` from the application root to compare installed and target versions.
+Each SQLite file stores its installed version in `PRAGMA user_version`. Run `php cli.php migrate:status` from the application root to compare the installed versions with the targets for your build. [Schema targets](../src/Schema.php)
 
 ## Deploying a release
 
@@ -52,7 +52,7 @@ The worker checks expiry on operational reads, removes expired operational recor
 |---|---|
 | Settings | Preferences, templates and fleet configuration persist until changed or removed. |
 | ACARS | Messages and related records have a 365-day cutoff. NEXT requests and replies expire after 24 hours and are removed on the next regular worker run. Arrival and departure delivery records have a 48-hour cutoff since the last update. A landing blocks automatic delivery per network and callsign for at most 24 hours. An observed TELEX or PDC ends the hold earlier. |
-| Worker | Cron events have a 30-day cutoff. Outage state clears on recovery. The last cleanup day is overwritten. The worker removes NEXT booking attempts after 24 hours and deletes encrypted NEXT consent when it expires. Disconnect and detected revocation delete consent immediately. |
+| Worker | Cron events have a 30-day cutoff. Outage state clears on recovery. The last cleanup day is overwritten. The worker removes NEXT booking attempts after 24 hours and deletes encrypted NEXT consent when it expires. Disconnect and detected revocation delete consent immediately. A personal opt-out retains the pilot and airline IDs until the pilot explicitly reconnects. |
 | Cache | Each regular run removes expired entries. The flight board lasts twice the configured live data age. Confirmed matches support reconnection for 24 hours. Some snapshots such as airports, fleet and UKCP stands remain until replaced. |
 
 [ACARS migration 002](../migrations/acars/002_operations.php) adds flight IDs and records when pending drafts change or expire. Earlier drafts and expirations show the original recorded time until updated. Retry deadlines still use the original queue time. Successful delivery replaces the displayed time with the send time.

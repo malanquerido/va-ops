@@ -13,15 +13,10 @@ function fleetSettings(
     array $actor,
     bool $dataOutdated,
     Config $config,
+    Http $http,
 ): never {
     $url = './settings';
     $unavailable = dispatchSettingBlockers($config);
-    $nextActive = $settings->telexEnabled('NEXT');
-    $verifyNext = !isset($unavailable['NEXT'])
-        && !NextLeg::scopesVerified($config, opsCache(), forActivation: !$nextActive);
-    if ($verifyNext) {
-        $unavailable['NEXT'] = 'Allow flights:read and flights:write on the Pilot OAuth client in Orwell, then check vAMSYS booking access.';
-    }
     $option = field($_POST, 'setting');
     $enabled = field($_POST, 'enabled') === '1';
     if ($method === 'POST' && $option === 'personal') {
@@ -35,6 +30,27 @@ function fleetSettings(
         }
         completeSettingsSave($url . '?notice=preferences-saved');
     }
+    $nextEnabled = !isset($unavailable['NEXT']) && $settings->telexEnabled('NEXT');
+    if ($method === 'POST' && $option === 'personal_next') {
+        if (!isset($actor['airline'])) {
+            page(409, 'Your vAMSYS pilot account could not be identified.');
+        }
+        $store = new NextLegStore($config);
+        if (!$enabled) {
+            $store->stopBookings($actor['id'], $actor['airline']);
+            redirect($url . '?notice=next-disconnected');
+        }
+        if (!$nextEnabled) {
+            page(409, 'Next flight booking is disabled.');
+        }
+        if ($store->connection($actor['id'], $actor['airline']) !== null) {
+            redirect($url);
+        }
+        startNextLegSession($config);
+        beginNextLegConsent($config, PilotOAuth::configured($http, $config), $actor);
+    }
+    $nextConnected = isset($actor['airline']) && extension_loaded('sodium')
+        ? (new NextLegStore($config))->connection($actor['id'], $actor['airline']) !== null : null;
     if (!$actor['admin'] && $method === 'POST') {
         page(403, 'Only OPS admins can change dispatch settings.');
     }
@@ -57,11 +73,12 @@ function fleetSettings(
         'preferences-saved' => 'Preferences saved.',
         'template-saved' => 'TELEX template saved.',
         'template-deleted' => 'TELEX template deleted.',
-        'next-scopes-verified' => 'vAMSYS booking permissions verified.',
+        'next-connected' => 'vAMSYS booking access enabled.',
+        'next-disconnected' => 'vAMSYS booking access disabled.',
         default => '',
     };
     if (!$actor['admin']) {
-        renderSettingsHeader($url, $csrf, $home, $actor, $dataOutdated, $notice, $settings);
+        renderSettingsHeader($url, $csrf, $home, $actor, $dataOutdated, $notice, $settings, $nextConnected, $nextEnabled);
         endSettings();
     }
     if ($method === 'POST' && $option === 'automatic_acars') {
@@ -128,9 +145,8 @@ function fleetSettings(
         completeSettingsSave($url);
     }
 
-    renderSettingsHeader($url, $csrf, $home, $actor, $dataOutdated, $notice, $settings);
-    renderAdminSettings($url, $csrf, $settings, $vamsys, $policy, $unavailable, $verifyNext,
-        field($_GET, 'notice') === 'next-scopes-unverified');
+    renderSettingsHeader($url, $csrf, $home, $actor, $dataOutdated, $notice, $settings, $nextConnected, $nextEnabled);
+    renderAdminSettings($url, $csrf, $settings, $vamsys, $policy, $unavailable);
     endSettings();
 }
 

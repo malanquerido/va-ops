@@ -28,8 +28,7 @@ ENV
     $store = new NextLegStore($config);
     expect(!is_file($config->databaseDirectory() . '/vamsys.key'), 'An unused NEXT store does not create a key.');
     $now = strtotime('2026-04-04T23:40:00Z');
-    expect($config->nextLegCommandBlocker() === null && !$settings->telexEnabled('NEXT'),
-        'A fully configured NEXT command is available and defaults to disabled.');
+    expect(NextLeg::enabled($config, $settings), 'A fully configured NEXT command is enabled by default.');
     exerciseAdminSettingRequirements($root, $config);
     $settings->setTelexEnabled('NEXT', true);
     $flight = new Flight(['vamsys' => [
@@ -270,11 +269,12 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
     $operations = new Vamsys($http, $cache, '1', 'fixture-secret', 'ops:read');
     $access = new OpsAccess($http, $config, static fn (): Vamsys => $operations);
     $next = new NextLeg($config, $http, $operations, $settings, static function (): void {});
-    $tokens = ['token' => 'old-access', 'refresh_token' => 'old-refresh', 'token_expires' => $now - 1];
+    $tokens = ['token' => 'old-access', 'refresh_token' => 'old-refresh', 'token_expires' => $now - 1,
+        'scope' => Config::nextPilotScope()];
     $profile = ['pilot_id' => 321, 'airline_id' => 22];
-    expect($access->rememberNextConsent($tokens + ['scope' => 'identity:basic pilot:read flights:read'], $profile, $cache) === null,
+    expect($access->rememberNextConsent(['scope' => 'identity:basic pilot:read flights:read'] + $tokens, $profile) === null,
         'A grant that omits booking scopes cannot create a durable NEXT connection.');
-    $id = $access->rememberNextConsent($tokens + ['scope' => Config::nextPilotScope()], $profile, $cache);
+    $id = $access->rememberNextConsent($tokens, $profile);
     expect(is_string($id), 'Persist the verified dispatcher’s booking grant.');
     $session = ['pilot_connection' => $id, 'expires' => $now + 1800, 'absolute_expiry' => $now + 3600];
     $renewed = $access->maintainSession($session, $now);
@@ -284,9 +284,15 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
         && count($http->calls) === 1,
         'OPS and the worker share the rotated token without making a second refresh request.');
     assert(is_string($id));
-    $store->disconnect($id);
+    $store->stopBookings('321', '22');
     expect($access->maintainSession($session, $now) === null, 'A disconnected shared grant cannot continue the dispatcher session.');
+    expect($store->connection('321', '22', $now) === null && $access->rememberNextConsent($tokens, $profile) === null,
+        'Personal opt-out deletes the grant and survives a new OPS sign-in.');
+    $store->connect('321', '22', $tokens);
+    expect($access->rememberNextConsent($tokens, $profile) !== null, 'A new explicit grant clears the opt-out.');
     $settings->setTelexEnabled('NEXT', false);
+    expect(!NextLeg::enabled($config, $settings) && $store->connection('321', '22', $now) !== null,
+        'The Admin switch pauses bookings without deleting an existing pilot grant.');
 }
 
 function exercisePilotKey(string $root, Config $config, NextLegStore $store): void
@@ -328,15 +334,8 @@ function exerciseAdminSettingRequirements(string $root, Config $config): void
         file_put_contents($env, $original . "\nVAMSYS_PILOT_SCOPE=\"identity:basic pilot:read\"\n");
         $basePilotScope = Config::load($root, useEnvironment: false);
         expect($basePilotScope->opsReady() && $basePilotScope->nextLegReady()
-            && Config::hasNextPilotScopes(Config::nextPilotScope()),
-            'Allow the NEXT permissions to be verified independently of the configured sign-in scopes.');
-        $cache = new Cache($config->databaseDirectory());
-        expect(!NextLeg::scopesVerified($basePilotScope, $cache), 'Configuration alone is not proof of granted scopes.');
-        NextLeg::rememberScopeVerification($basePilotScope, $cache);
-        file_put_contents($env, $original . "\nVAMSYS_PILOT_CLIENT_ID=\"new-client\"\n");
-        expect(NextLeg::scopesVerified($basePilotScope, $cache, forActivation: true)
-            && !NextLeg::scopesVerified(Config::load($root, useEnvironment: false), $cache),
-            'Scope verification applies only to the client that completed the grant.');
+            && str_contains(dispatchSettingBlockers($basePilotScope)['NEXT'] ?? '', 'VAMSYS_PILOT_SCOPE'),
+            'Allow OPS sign-in with base scopes and block new NEXT bookings without both booking scopes.');
         file_put_contents($env, $original . "\n" . 'VAMSYS_PILOT_SCOPE="identity:basic identity:networks"' . "\n");
         $noPilotProfile = Config::load($root, useEnvironment: false);
         expect(!$noPilotProfile->opsReady() && str_contains($noPilotProfile->nextLegCommandBlocker() ?? '', 'pilot:read'),

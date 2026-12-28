@@ -8,4 +8,4 @@ Include the app version or commit, PHP version, affected feature, expected and o
 
 ## Protect an installation
 
-Serve only `httpdocs/` over HTTPS. Keep configuration, databases, backups and sessions outside the document root. Follow the [setup guide](README.md#setup) and [upgrade instructions](README.md#deploy-an-update). If a secret is exposed, revoke it with the provider and replace it in the server configuration.
+Serve only `httpdocs/` over HTTPS. Keep configuration, databases, backups and sessions outside the document root. If a secret is exposed, revoke it with the provider and replace it in the server configuration. [Hosting setup](docs/deployment.md#setup) · [Upgrade instructions](docs/deployment.md#deploy-an-update)

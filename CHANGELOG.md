@@ -4,21 +4,21 @@
 
 ### Before upgrading
 
-- **Required configuration** — Add missing settings and replace blank required values using [.env.example](.env.example). Run `php cli.php check` before deployment. [Configuration reference](README.md#configuration-reference)
-- **Existing NEXT installations** — Verify the Pilot OAuth client in Admin settings to resume NEXT after upgrading. [NEXT setup](README.md#book-the-next-flight-by-telex)
+- **Required configuration** — Add missing settings and replace blank required values using [.env.example](.env.example). Run `php cli.php check` before deployment. [Configuration reference](docs/configuration.md#environment-variables)
+- **NEXT configuration** — Add `flights:read flights:write` to `VAMSYS_PILOT_SCOPE` and allow both in Orwell to use NEXT. [NEXT setup](docs/configuration.md#configure-next-bookings)
 
 ### New
 
-- **NEXT by TELEX** — Book a follow-on flight with the same aircraft using the existing Pilot API client, then open it in vAMSYS. [Setup](README.md#book-the-next-flight-by-telex)
+- **NEXT by TELEX** — Book a follow-on flight with the same aircraft using the existing Pilot API client, then open it in vAMSYS. [Pilot guide](docs/ops-guide.md#book-the-next-flight-by-telex)
 
 ### Changed
 
 - **TELEX punctuation** — End built-in statements with a period when it fits on the same line.
 - **ACARS logon** — Include the configured acknowledgement in waiting DEPINFO when both can be sent together.
-- **vAMSYS access** — Disable features when their required OAuth scopes are missing. [Scope reference](README.md#vamsys-oauth-scopes)
+- **vAMSYS access** — Disable features when their required OAuth scopes are missing. [Scope reference](docs/configuration.md#vamsys-oauth-scopes)
 - **Pilot requests** — Show italic command arguments in OPS settings for NEXT, METAR and DLY.
 - **NEXT connection** — Open `/vamsys` to connect and see the preflight steps for a NEXT booking.
-- **NEXT permissions** — Verify the vAMSYS client in Admin settings and allow booking consent through OPS sign-in or the pilot's connection page.
+- **NEXT permissions** — Enable configured NEXT by default and let pilots turn off their booking consent in Personal settings or on the connection page.
 - **Flights layout** — Fit narrower screens while keeping the flight action buttons side by side.
 
 ## v1.0.2

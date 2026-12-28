@@ -300,6 +300,9 @@ final class Config
         if ($blocker !== null) {
             return $blocker;
         }
+        if (!self::hasNextPilotScopes($this->pilotScope())) {
+            return 'Include flights:read and flights:write in VAMSYS_PILOT_SCOPE and allow them on the Pilot OAuth client in Orwell.';
+        }
         $feeds = $this->flightNetworks();
         $hoppie = $this->hoppieNetworks();
         if (($feeds['vatsim'] && in_array(Hoppie::VATSIM, $hoppie, true))

@@ -39,6 +39,21 @@ function rememberNextLegConnection(string $connection): void
     session_write_close();
 }
 
+function beginNextLegConsent(Config $config, PilotOAuth $oauth, ?array $actor = null): never
+{
+    $retry = WebSecurity::retryAfter($config->databaseDirectory(), 'login', $_SERVER['REMOTE_ADDR'] ?? '');
+    if ($retry) {
+        header("Retry-After: $retry");
+        page(429, 'Too many sign-in requests. Try again in a minute.');
+    }
+    $state = 'next-' . bin2hex(random_bytes(32));
+    $verifier = bin2hex(random_bytes(32));
+    unset($_SESSION['connection']);
+    $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600,
+        'pilot' => $actor['id'] ?? null, 'airline' => $actor['airline'] ?? null];
+    redirect($oauth->authorize($state, $verifier, Config::nextPilotScope()));
+}
+
 function connectNextLeg(Config $config, Http $http, string $method, bool $callback = false): never
 {
     if (!$config->nextLegReady()) {
@@ -46,7 +61,7 @@ function connectNextLeg(Config $config, Http $http, string $method, bool $callba
     }
     $url = $config->nextLegUrl();
     $settings = new Settings($config->databaseDirectory());
-    $enabled = NextLeg::enabled($config, $settings, opsCache());
+    $enabled = NextLeg::enabled($config, $settings);
     if (!$enabled && !isset($_COOKIE['VAOPSNEXT'])) {
         page(404, 'Next flight booking is disabled.');
     }
@@ -54,7 +69,8 @@ function connectNextLeg(Config $config, Http $http, string $method, bool $callba
 
     $store = new NextLegStore($config);
     $connection = field($_SESSION, 'connection');
-    $connected = $connection !== '' && $store->connected($connection);
+    $identity = $connection === '' ? null : $store->browserConnection($connection);
+    $connected = $identity !== null;
     $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
     $oauth = PilotOAuth::configured($http, $config);
     if ($method === 'POST') {
@@ -62,66 +78,65 @@ function connectNextLeg(Config $config, Http $http, string $method, bool $callba
             page(403, 'Invalid request. Reload the page and try again.');
         }
         $action = field($_POST, 'action');
-        if ($action === 'disconnect' && $connected) {
-            $store->disconnect($connection);
+        if ($action === 'disconnect' && $identity !== null) {
+            $store->stopBookings($identity['pilot'], $identity['airline']);
             unset($_SESSION['connection'], $_SESSION['oauth']);
             redirect($url);
         }
         if ($action !== 'allow' || !$enabled || $connected) {
             page(409, 'Next flight booking is disabled.');
         }
-        $retry = WebSecurity::retryAfter($config->databaseDirectory(), 'login', $_SERVER['REMOTE_ADDR'] ?? '');
-        if ($retry) {
-            header("Retry-After: $retry");
-            page(429, 'Too many sign-in requests. Try again in a minute.');
-        }
-        $state = 'next-' . bin2hex(random_bytes(32));
-        $verifier = bin2hex(random_bytes(32));
-        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600];
-        redirect($oauth->authorize($state, $verifier, Config::nextPilotScope()));
+        beginNextLegConsent($config, $oauth);
     }
     if ($callback || isset($_GET['code']) || isset($_GET['error']) || isset($_GET['state'])) {
         $pending = $_SESSION['oauth'] ?? [];
         unset($_SESSION['oauth']);
         $code = field($_GET, 'code');
+        $fromSettings = isset($pending['pilot'], $pending['airline']);
         if (!$enabled || $connected || ($pending['expires'] ?? 0) <= time() || $code === '' || strlen($code) > 4096
             || !hash_equals($pending['state'] ?? '', field($_GET, 'state')) || isset($_GET['error'])) {
-            renderNextLegConnect($url, $csrf, $connected, $enabled, 'The vAMSYS request was declined or has expired.');
+            rejectNextLegConsent($fromSettings, $url, $csrf, $connected, $enabled, 'The vAMSYS request was declined or has expired.');
         }
         try {
             $tokens = $oauth->exchange($code, $pending['verifier'], time(), Config::nextPilotScope());
             $profile = $oauth->profile($tokens['token']);
         } catch (ApiFailure) {
-            renderNextLegConnect($url, $csrf, false, $enabled, 'Could not connect to vAMSYS. Try again.');
+            rejectNextLegConsent($fromSettings, $url, $csrf, false, $enabled, 'Could not connect to vAMSYS. Try again.');
         }
         $pilot = $profile['pilot_id'] ?? $profile['id'] ?? null;
         $airline = $profile['airline_id'] ?? null;
         if (!validBookingId($pilot) || !validBookingId($airline) || !empty($profile['banned']) || empty($tokens['refresh_token'])
-            || !Config::hasNextPilotScopes($tokens['scope']) || !$settings->telexEnabled('NEXT')) {
-            renderNextLegConnect($url, $csrf, false, $enabled, 'This vAMSYS account could not be connected.');
+            || !Config::hasNextPilotScopes($tokens['scope']) || !$settings->telexEnabled('NEXT')
+            || ($fromSettings && ((string) $pilot !== $pending['pilot'] || (string) $airline !== $pending['airline']))) {
+            rejectNextLegConsent($fromSettings, $url, $csrf, false, $enabled, 'This vAMSYS account could not be connected.');
         }
         rememberNextLegConnection($store->connect((string) $pilot, (string) $airline, $tokens));
-        redirect($url);
+        redirect($fromSettings ? '/settings?notice=next-connected' : $url);
     }
     session_write_close();
     $flight = null;
     $previewUnavailable = false;
-    if ($connected && $enabled) {
-        $identity = $store->browserConnection($connection);
-        if ($identity !== null) {
-            $cache = opsCache();
-            $operations = new Vamsys($http, $cache, $config->get('VAMSYS_CLIENT_ID'),
-                $config->get('VAMSYS_CLIENT_SECRET'), $config->operationsScope());
-            $next = new NextLeg($config, $http, $operations, $settings, static function (): void {});
-            try {
-                $flight = (new NextLegPreview($http, $cache, $operations, $store, $next))->flight($identity, time());
-            } catch (ApiFailure) {
-                $previewUnavailable = true;
-            }
+    if ($identity !== null && $enabled) {
+        $cache = opsCache();
+        $operations = new Vamsys($http, $cache, $config->get('VAMSYS_CLIENT_ID'),
+            $config->get('VAMSYS_CLIENT_SECRET'), $config->operationsScope());
+        $next = new NextLeg($config, $http, $operations, $settings, static function (): void {});
+        try {
+            $flight = (new NextLegPreview($http, $cache, $operations, $store, $next))->flight($identity, time());
+        } catch (ApiFailure) {
+            $previewUnavailable = true;
         }
         $connected = $store->connected($connection);
     }
     renderNextLegConnect($url, $csrf, $connected, $enabled, flight: $flight, previewUnavailable: $previewUnavailable);
+}
+
+function rejectNextLegConsent(bool $fromSettings, string $url, string $csrf, bool $connected, bool $enabled, string $message): never
+{
+    if ($fromSettings) {
+        redirect('/settings?notice=next-consent-failed');
+    }
+    renderNextLegConnect($url, $csrf, $connected, $enabled, $message);
 }
 
 function renderNextLegConnect(
