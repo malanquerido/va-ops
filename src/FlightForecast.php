@@ -26,22 +26,41 @@ final class FlightForecast
             'climb', 'climbing', 'cruise', 'cruising'], true);
     }
 
-    /** First observed pushback or taxi, even if the aircraft has since stopped. */
+    private static function vamsysOffBlocksAt(array $leg): ?int
+    {
+        return $leg['vamsys_off_blocks_at'] ?? (($leg['off_source'] ?? 'vAMSYS') === 'vAMSYS' ? ($leg['off_blocks_at'] ?? null) : null);
+    }
+
+    /** Use ATC movement as a fallback when Pegasus has no conflicting preflight phase. */
     public static function offBlocksAt(array $flight): ?int
     {
+        $leg = $flight['vamsys'] ?? [];
+        $pegasus = self::vamsysOffBlocksAt($leg);
+        if ($pegasus !== null || FlightPhase::beforeOffBlocks($leg['phase'] ?? null)) {
+            return $pegasus;
+        }
         $network = $flight['vatsim']['sample']['off_blocks_at'] ?? $flight['ivao']['sample']['off_blocks_at'] ?? null;
-        $leg = $flight['vamsys']['off_blocks_at'] ?? null;
-        return $network === null || $leg === null ? ($network ?? $leg) : min($network, $leg);
+        $saved = $leg['off_blocks_at'] ?? null;
+        return $network === null || $saved === null ? ($network ?? $saved) : min($network, $saved);
     }
 
     public static function actualDeparture(array $flight): ?array
     {
-        $off = self::offBlocksAt($flight);
-        if ($off !== null) {
-            return ['label' => 'AOBT', 'value' => gmdate('Hi\Z', $off)];
-        }
         $atd = $flight['vamsys']['atd'] ?? null;
-        return $atd === null ? null : ['label' => 'ATD', 'value' => $atd];
+        if ($atd !== null) {
+            return ['label' => 'ATD', 'value' => $atd];
+        }
+        $off = self::offBlocksAt($flight);
+        return $off === null ? null : ['label' => 'AOBT', 'value' => gmdate('Hi\Z', $off)];
+    }
+
+    public static function leftStand(array $flight, bool $hasActualDeparture): bool
+    {
+        $phase = $flight['vamsys']['phase'] ?? null;
+        $sample = $flight['vatsim']['sample'] ?? $flight['ivao']['sample'] ?? [];
+        return $hasActualDeparture || FlightPhase::taxiOut($phase) || (!FlightPhase::beforeOffBlocks($phase)
+            && (!empty($sample['off_blocks']) || !empty($flight['sayintentions']['sample']['off_blocks'])
+                || FlightPhase::taxiOut($sample['phase'] ?? null)));
     }
 
     public static function source(array $flight, ?string $label, bool $forForecast = false): string
@@ -49,14 +68,21 @@ final class FlightForecast
         $leg = $flight['vamsys'] ?? [];
         $live = $flight['vatsim'] ?? $flight['ivao'] ?? [];
         $network = isset($flight['vatsim']) ? 'VATSIM' : 'IVAO';
+        if ($label === 'AOBT') {
+            if (self::vamsysOffBlocksAt($leg) !== null) {
+                return 'vAMSYS';
+            }
+            if ($forForecast && isset($leg['off_source'])) {
+                return $leg['off_source'];
+            }
+            // The displayed observation prefers a matching live fix.
+            return isset($live['sample']['off_blocks_at']) && $live['sample']['off_blocks_at'] === self::offBlocksAt($flight)
+                ? $network : ($leg['off_source'] ?? 'vAMSYS');
+        }
         return match ($label) {
             'CTOT', 'TSAT', 'TOBT' => 'vIFF',
             'EOBT' => isset($live['eobt']) ? $network : 'vAMSYS',
             'ATOT' => $leg['takeoff_source'] ?? $network,
-            // Forecasts prefer the saved attribution. The displayed observation prefers a matching live fix.
-            'AOBT' => ($forForecast && isset($leg['off_source'])) ? $leg['off_source']
-                : (isset($live['sample']['off_blocks_at']) && $live['sample']['off_blocks_at'] === self::offBlocksAt($flight)
-                    ? $network : ($leg['off_source'] ?? 'vAMSYS')),
             default => 'vAMSYS',
         };
     }
@@ -73,8 +99,7 @@ final class FlightForecast
         $network = $flight['vatsim'] ?? $flight['ivao'] ?? [];
         $sample = $network['sample'] ?? [];
         $actual = self::actualDeparture($flight);
-        $moving = $actual !== null || !empty($sample['off_blocks'])
-            || FlightPhase::taxiOut($leg['phase'] ?? null) || FlightPhase::taxiOut($sample['phase'] ?? null);
+        $moving = self::leftStand($flight, $actual !== null);
         $taxiing = $moving && empty($leg['airborne']) && empty($sample['airborne']) && !isset($sample['takeoff_at']);
         if ($taxiing && isset($flight['vatsim']['ctot'])) {
             return ['label' => 'CTOT', 'value' => $network['ctot']];

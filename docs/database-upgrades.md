@@ -8,9 +8,10 @@ Each SQLite file stores its installed version in `PRAGMA user_version`. Run `php
 
 ## Deploying a release
 
-1. Deploy the supplied `.maintenance` marker and the complete application including `migrations/`. Preserve `.env`, `db/` and `sessions/`.
-2. Leave `MAINTENANCE=0` for the regular worker. The next `php cron.php` runs the upgrade before deployment smoke checks. A successful deployment clears the marker. The following tick resumes normal operations.
-3. Check cron output and sign in to OPS. The worker also checks schema versions during regular runs, including when a cache file needs to be recreated.
+1. Back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3` before deploying. Use `php cli.php backup` or another consistent SQLite backup method. If you copy database files, first set `MAINTENANCE=1` and wait for active requests and worker runs to finish. [SQLite backup](https://www.sqlite.org/backup.html)
+2. Deploy the supplied `.maintenance` marker and the complete application including `migrations/`. Preserve `.env`, `db/` and `sessions/`.
+3. Leave `MAINTENANCE=0`. The next `php cron.php` backs up affected databases, applies pending migrations and runs deployment smoke checks. The marker clears on success, and normal operations resume on the following tick.
+4. Verify OPS sign-in after the marker clears. If it stays in place, check cron output. The worker also checks schema versions during regular runs, including when a cache file needs to be recreated.
 
 For a supervised upgrade, set `MAINTENANCE=1` before deploying. Run the following in the application root with the worker's PHP binary.
 

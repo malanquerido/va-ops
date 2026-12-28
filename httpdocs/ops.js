@@ -678,6 +678,10 @@ function sortLinkFocus(link) {
     return region + ' [data-sort-link="' + CSS.escape(link.dataset.sortLink) + '"]';
 }
 
+function keyboardLinkActivation(event) {
+    return event.detail === 0 && !event.pointerType;
+}
+
 activeFlightsPanel?.addEventListener('click', event => {
     const link = event.target.closest('[data-sort-link], [data-flight-view], [data-page-step]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -687,10 +691,11 @@ activeFlightsPanel?.addEventListener('click', event => {
         return;
     }
     if (link.dataset.flightView) {
-        loadFlightListing(new URL(link.href), 'push', '[data-flight-view="' + CSS.escape(link.dataset.flightView) + '"]');
+        const focus = keyboardLinkActivation(event) ? '[data-flight-view="' + CSS.escape(link.dataset.flightView) + '"]' : undefined;
+        loadFlightListing(new URL(link.href), 'push', focus);
         return;
     }
-    loadFlightListing(new URL(link.href), 'replace', sortLinkFocus(link));
+    loadFlightListing(new URL(link.href), 'replace', keyboardLinkActivation(event) ? sortLinkFocus(link) : undefined);
 });
 
 activeFlightsPanel?.addEventListener('change', event => {
@@ -937,7 +942,8 @@ function initMessageFilters(form) {
         if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         if (link.dataset?.sortLink) {
-            loadListing(filterDestination(new URL(link.href)), 'replace', { focus: sortLinkFocus(link) });
+            const focus = keyboardLinkActivation(event) ? sortLinkFocus(link) : undefined;
+            loadListing(filterDestination(new URL(link.href)), 'replace', { focus });
             return;
         }
         if (link.dataset?.pageStep) {

@@ -287,6 +287,7 @@ button.message-callsign {
 .message-header-icon[aria-pressed="true"],
 .telex-message:hover .telex-toggle[aria-expanded="false"] { background: #233942; color: #85dec6; }
 .message-header-icon:focus-visible { outline: 2px solid #85dec6; outline-offset: 2px; }
+.sort-link:focus-visible, .flight-views a:focus-visible { outline: 1px solid var(--status-success); outline-offset: -3px; }
 [aria-expanded="true"] > svg .expand-vertical { display: none; }
 .message-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .5rem; margin-top: .75rem; }
 .message-pages .page-select { width: auto; }
@@ -659,7 +660,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 .flight-network[data-state="online"] svg { color: var(--status-success); fill: var(--status-success-background); }
 .flight-network[data-state="online"] { color: #fff; }
 .flight-network:is([data-state="offline"], [data-state="unknown"]) { color: #a9bdc5; }
-.flight-network[data-state="online"] svg:is(.missing-plan, .provisional-match) { color: #ffda65; fill: #493b19; }
+.flight-network svg:is(.missing-plan, .provisional-match) { color: #ffda65; fill: #493b19; }
 @media (hover: none) {
     :is(span, small, progress)[title] { cursor: pointer; }
 }
@@ -694,8 +695,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .mobile-sort {
         display: grid;
         grid-template-columns: repeat(5, minmax(0, 1fr));
-        /* Keep the 2px focus outline and its 2px offset inside scrollable tables. */
-        padding: .5rem .25rem .25rem;
+        padding: .5rem .125rem .25rem;
         margin-bottom: .5rem;
         border-radius: .4rem;
     }
@@ -865,7 +865,6 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
 }
 .flight-views .needs-attention :is(strong, svg) { color: var(--status-pending); }
 .flight-views a:hover { background: #233942; }
-.flight-views a:focus-visible { outline: 2px solid var(--status-success); outline-offset: 2px; }
 .flight-views a[aria-current] {
     background: var(--status-success-background);
     border-color: var(--status-success);

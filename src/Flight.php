@@ -12,6 +12,7 @@ final readonly class Flight
     public array $si;
     public ?string $departure;
     public ?string $arrival;
+    public ?string $actualPhase;
     public ?string $estimatedPhase;
     public ?string $phase;
     public ?string $aircraft;
@@ -24,7 +25,14 @@ final readonly class Flight
         $this->departure = $this->airport('departure');
         $this->arrival = $this->airport('arrival');
         $this->estimatedPhase = $this->atc['sample']['phase'] ?? $this->si['sample']['phase'] ?? null;
-        $this->phase = $this->booking['phase'] ?? $this->estimatedPhase;
+        $actualPhase = $this->booking['phase'] ?? null;
+        // A recorded gate departure outranks a stale pre-departure phase.
+        if (empty($this->booking['booking_only']) && FlightPhase::beforeOffBlocks($actualPhase ?? $this->estimatedPhase)
+            && FlightForecast::actualDeparture($row) !== null) {
+            $actualPhase = FlightPhase::offBlocks($this->estimatedPhase) ? null : 'Off blocks';
+        }
+        $this->actualPhase = $actualPhase;
+        $this->phase = $actualPhase ?? $this->estimatedPhase;
         $this->aircraft = $this->aircraftCode();
     }
 

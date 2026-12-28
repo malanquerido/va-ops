@@ -47,6 +47,7 @@ final class Vatsim
                     throw new ApiFailure('VATSIM feed: pilots or ATIS missing.', service: 'VATSIM feed');
                 }
                 $data = [
+                    'updated_at' => FlightPhase::timestamp($raw['general']['update_timestamp'] ?? null),
                     'pilots' => array_map(static fn (array $pilot): array => [
                         'callsign' => $pilot['callsign'] ?? '',
                         'cid' => (int) ($pilot['cid'] ?? 0),

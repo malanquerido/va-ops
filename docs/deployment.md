@@ -43,13 +43,11 @@ OPS admins see a notice when the scheduled worker finds a newer GitHub release. 
 
 **Upgrading from v1.0.2 or earlier** requires explicit values for every required setting. Compare your existing `.env` with [.env.example](../.env.example), keep your valid custom values and fill in missing or blank required entries. Set `TAXI_OUT_MIN` and `TAXI_IN_MIN` to whole minutes from 0 to 30 and `CONX_MIN_TRANSFER_MIN` to a whole number from 1 to 180.
 
-1. Create `.maintenance` on the server and back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3`. Use a consistent [SQLite backup](https://www.sqlite.org/backup.html), or let in-flight requests and worker runs finish before copying the files.
-2. Download `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive.
-3. Deploy the supplied `.maintenance` marker and leave `MAINTENANCE=0`. The next cron run backs up affected SQLite files, applies pending migrations from `migrations/`, performs smoke checks and removes the marker on success. If it stays in place, check cron output. After it clears, verify OPS sign-in.
+Follow the SQLite upgrade procedure for the backup, maintenance marker and post-deployment checks. [SQLite upgrade procedure](database-upgrades.md#deploying-a-release)
+
+Download `va-ops.zip` or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive. [GitHub Releases](https://github.com/malanquerido/va-ops/releases)
 
 Set `MAINTENANCE=1` to deliberately pause OPS, cron and deployment checks.
-
-See [SQLite upgrades and recovery](database-upgrades.md) for version checks, manual backups, migration failures and restore instructions. Use `php cli.php migrate:check` to rehearse without changing live databases. Keep `db/backups/` private and monitor disk usage. OPS rotates migration, manual and pre-restore backups separately. Review [backup retention](database-upgrades.md#backup-retention) and remove obsolete unmarked copies manually.
 
 Maintainers publish releases through **Actions → Publish Release**. The workflow verifies the tagged archive, attaches `va-ops.zip` and uses the matching changelog section as release notes. See [Contributing](../CONTRIBUTING.md#releases) for versioning and tagging.
 

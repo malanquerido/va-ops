@@ -29,8 +29,6 @@ With these prerequisites in place, **NEXT _ICAO_ · Book next flight** is availa
 - **Personal checkbox is unchecked.** OPS has no usable booking grant for this pilot. Check that the vAMSYS consent included both booking scopes. An earlier personal opt-out stays in effect across sign-ins. Turn the checkbox on to authorize again. If global NEXT is off, existing users can still remove a grant, and new grants are paused.
 - **The pilot receives `PLS BOOK MANUALLY.`** Check the worker output around the request's UTC time. `vAMSYS NEXT preflight` identifies local checks such as the arrival forecast or aircraft eligibility. `vAMSYS NEXT booking` identifies a provider rejection and includes the vAMSYS error code when available.
 
-If the Admin page still shows **Check vAMSYS booking access**, that installation runs an earlier build. In that build, approve the separate Admin check, enable NEXT within ten minutes, then sign in again to grant personal booking access or connect at `/vamsys`. That build manages personal consent through `/vamsys`.
-
 See [booking access and preflight](ops-guide.md#book-the-next-flight-by-telex) and [data retention](database-upgrades.md#live-data-retention).
 
 ## Provider credentials

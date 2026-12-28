@@ -25,9 +25,11 @@
 - **NEXT cutoff** — Accept follow-on booking requests in flight until touchdown.
 - **Flights and ACARS layout** — Keep network groups aligned, show Hoppie consistently and place the last update beside each dashboard heading.
 - **Page navigation** — Label page selectors with the current page and total, and show previous and next arrows when there are multiple pages.
-- **Mobile sorting** — Use the same sort controls on Flights and ACARS and keep the full focus outline visible.
+- **Dashboard controls** — Use the same sort controls on Flights and ACARS and a thin keyboard focus outline for sorting and flight views.
+- **Gate departure** — Keep planned times during Pegasus preflight despite early network movement and prefer the Pegasus departure report when available.
 - **TELEX history** — Load earlier messages into the open conversation.
 - **FLT INFO tracker links** — Keep VATSIM and IVAO tracker links available while a flight match awaits another position update.
+- **Flight continuity** — Keep confirmed flights grouped during feed outages and wait for repeated reports of absence before showing an ATC connection as offline.
 - **ACARS callsigns** — Open current flight details from messages even when they have no saved association with the active flight.
 - **ACARS status** — Show the message type beside the delivery status when its callsign links to FLT INFO.
 - **Personal preferences** — Save notification checkboxes immediately and keep the save button beside the remaining fields.

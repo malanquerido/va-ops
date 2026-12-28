@@ -70,13 +70,14 @@ function canOpenFlightTelex(Config $config, array $flight, array $sources, ?stri
 function flightNetworks(array $flight, array $sources, ?string $presence): array
 {
     foreach ($flight as $data) {
-        foreach (array_keys($data['preview_sources'] ?? []) as $source) {
-            $flight[$source] ??= ['provisional' => true, 'position_pending' => true];
+        foreach ($data['preview_sources'] ?? [] as $source => $preview) {
+            $flight[$source] ??= ['provisional' => empty($preview['confirmed']), 'position_pending' => true,
+                'waiting' => !empty($preview['waiting']), 'listed' => !empty($preview['live'])];
         }
     }
     $atcNetwork = match (true) {
-        !empty($sources['vatsim']) && isset($flight['vatsim']) => 'vatsim',
-        !empty($sources['ivao']) && isset($flight['ivao']) => 'ivao',
+        isset($flight['vatsim']) && (!empty($sources['vatsim']) || !empty($flight['vatsim']['waiting'])) => 'vatsim',
+        isset($flight['ivao']) && (!empty($sources['ivao']) || !empty($flight['ivao']['waiting'])) => 'ivao',
         default => null,
     };
     $networks = [];
@@ -104,6 +105,11 @@ function flightNetworks(array $flight, array $sources, ?string $presence): array
             continue;
         }
         $networks[$key] = ['label' => $label, 'status' => $status];
+        if (!empty($flight[$key]['waiting'])) {
+            $networks[$key] = ['label' => $label, 'status' => $flight[$key]['listed'] && $status === 'Online' ? 'Online' : 'Unknown', 'provisional' => true,
+                'tooltip' => $label . ': Waiting for a fresh position update. Flight match remains confirmed.'];
+            continue;
+        }
         if ($key === $atcNetwork && $status === 'Online' && ($flight[$key]['has_flight_plan'] ?? null) === false) {
             $networks[$key]['noPlan'] = true;
             $networks[$key]['tooltip'] = $label . ': Online – No flight plan available';

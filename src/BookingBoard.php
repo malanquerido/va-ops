@@ -12,7 +12,7 @@ final class BookingBoard
     private const PROGRESS_FIELDS = [
         'callsign' => true, 'departure' => true, 'arrival' => true, 'aircraft' => true, 'registration' => true,
         'name' => true, 'username' => true, 'std' => true, 'sta' => true, 'atd' => true, 'ata' => true,
-        'off_blocks_at' => true, 'off_source' => true, 'takeoff_at' => true, 'takeoff_source' => true,
+        'off_blocks_at' => true, 'off_source' => true, 'vamsys_off_blocks_at' => true, 'takeoff_at' => true, 'takeoff_source' => true,
         'landing_at' => true, 'landing_source' => true, 'assigned_ctot' => true,
         'landed' => true, 'session' => true, 'network' => true, 'flight_id' => true,
     ];

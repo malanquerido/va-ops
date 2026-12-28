@@ -668,10 +668,10 @@ test('message filters debounce callsign input and replace the listing without na
     const elements = Object.assign([field, order, messageSort, from, message], {
         order, message_sort: messageSort, namedItem: name => elements.find(element => element.name === name),
     });
-    function sortMessages(field, direction) {
+    function sortMessages(field, direction, activation = { detail: 0 }) {
         const href = 'https://ops.example.com/?message_sort=' + field + '&order=' + direction + '#messages-dashboard';
         const link = { href, dataset: { sortLink: field }, closest: selector => selector === '.mobile-sort' ? {} : null };
-        handlers.boardClick({ preventDefault() {}, target: { closest: () => link } });
+        handlers.boardClick({ ...activation, preventDefault() {}, target: { closest: () => link } });
     }
     const form = {
         action: 'https://ops.example.com/',
@@ -960,9 +960,11 @@ test('message filters debounce callsign input and replace the listing without na
     assert.equal(sortFocus, 'callsign');
     assert.equal(mobileSort.innerHTML, response.listing.mobileSort);
     assert.equal(headings.innerHTML, response.listing.headings);
-    sortMessages('callsign', 'desc');
+    sortFocus = '';
+    sortMessages('callsign', 'desc', { detail: 0, pointerType: 'touch' });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(order.value, 'desc');
+    assert.equal(sortFocus, '');
 });
 
 test('flight pagination and sorting share the URL and ignore a refresh started before the page change', async () => {

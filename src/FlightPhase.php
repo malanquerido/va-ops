@@ -34,7 +34,7 @@ final class FlightPhase
             'scheduled', 'booked' => 0,
             'preflight', 'pre-flight', 'preparing', 'parked', 'on ground' => 1,
             'pushback', 'push back', 'pushing', 'pushing back' => 2,
-            'taxi', 'taxiing', 'taxi out', 'taxiing out', 'taxiing to runway' => 3,
+            'off blocks', 'taxi', 'taxiing', 'taxi out', 'taxiing out', 'taxiing to runway' => 3,
             'departing', 'takeoff', 'taking off', 'take off' => 4,
             'climb', 'climbing' => 5,
             'airborne', 'cruise', 'cruising', 'enroute', 'en route' => 6,
@@ -66,6 +66,11 @@ final class FlightPhase
     {
         $rank = self::rank($phase);
         return $rank >= 2 && $rank !== PHP_INT_MAX;
+    }
+
+    public static function beforeOffBlocks(?string $phase): bool
+    {
+        return self::rank($phase) < 2;
     }
 
     public static function utcTime(mixed $value): ?string
@@ -212,7 +217,7 @@ final class FlightPhase
                 ? AircraftSpeeds::landing($pilot['aircraft'] ?? null, $destination['distance'] ?? null, $speed, $stamp) : null];
     }
 
-    private static function validPosition(array $position): bool
+    public static function validPosition(array $position): bool
     {
         [$lat, $lon] = $position;
         return is_numeric($lat) && abs((float) $lat) < 90 && is_numeric($lon) && abs((float) $lon) <= 180;

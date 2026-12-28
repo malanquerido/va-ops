@@ -78,7 +78,7 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
         $rows[] = [
             'flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'pilot' => $pilot, 'profile' => $profile,
             'origin' => $model->departure, 'destination' => $model->arrival, 'designator' => $model->designator(),
-            'actual' => $leg['phase'] ?? null, 'estimated' => $model->estimatedPhase,
+            'actual' => $model->actualPhase, 'estimated' => $model->estimatedPhase,
             'phaseSource' => isset($model->atc['sample']['phase']) ? (isset($model->row['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
             'timing' => $timing, 'times' => array_filter([$times->departure, $times->arrival]), 'airborne' => $times->airborne,
             'delay' => flightWatchDelay($leg, $timing),

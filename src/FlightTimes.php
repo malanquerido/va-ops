@@ -58,7 +58,7 @@ final class FlightTimes
         $in = $leg['taxi_in'] ?? $live['taxi_in'] ?? $model->si['taxi_in'] ?? null;
         $actual = FlightForecast::actualDeparture($model->row);
         $atd = $actual['value'] ?? null;
-        $offSource = FlightForecast::source($model->row, 'AOBT');
+        $offSource = FlightForecast::source($model->row, $actual['label'] ?? null);
         $offRule = ($actual['label'] ?? null) === 'AOBT' ? 'First observed pushback or taxi' : null;
         $takeoff = $leg['takeoff_at'] ?? $sample['takeoff_at'] ?? null;
         $landing = $leg['landing_at'] ?? $sample['landing_at'] ?? $si['landing_at'] ?? null;
@@ -71,8 +71,7 @@ final class FlightTimes
         $landed = $onBlocks || $taxiIn || $landing !== null || !empty($leg['landed']) || $ata !== null;
         $this->landed = $landed;
         $this->airborne = !$landed && ($takeoff !== null || !empty($leg['airborne']) || !empty($sample['airborne']) || !empty($si['airborne']));
-        $departed = $landed || $this->airborne || $atd !== null || !empty($sample['off_blocks'])
-            || !empty($si['off_blocks']) || FlightPhase::taxiOut($model->phase);
+        $departed = $landed || $this->airborne || FlightForecast::leftStand($model->row, $atd !== null);
         $eobt = $live['eobt'] ?? $leg['eobt'] ?? null;
         $eobtSource = FlightForecast::source($model->row, 'EOBT');
         $slot = $live['ctot'] ?? null;
