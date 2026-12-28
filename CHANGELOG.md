@@ -21,6 +21,7 @@
 - **NEXT connection** — Open `/vamsys` to connect and see the preflight steps for a NEXT booking.
 - **NEXT permissions** — Enable configured NEXT by default and let pilots turn off their booking consent in Personal settings or on the connection page.
 - **Flights layout** — Fit narrower screens while keeping the flight action buttons side by side.
+- **Network badges** — Show the active ATC network and group the badges consistently in Flights and FLT INFO.
 
 ## v1.0.2
 

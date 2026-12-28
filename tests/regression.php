@@ -1356,7 +1356,7 @@ function exerciseScheduledMatching(Cache $cache): void
             $info = renderFlightInfo($key, $preview['flights'][$key], $preview['sources'], null, null, $now, false);
             foreach ([$panel, $info] as $html) {
                 expect(str_contains($html, 'class="provisional-match"')
-                    && str_contains($html, 'Provisional match. SI has not reported a destination.'),
+                    && str_contains($html, 'Provisional match. SayIntentions has not reported a destination.'),
                     'Explain provisional SI links in the list and flight info.');
             }
             $leg = $preview['flights'][$key]['vamsys'];
@@ -2545,36 +2545,28 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     $ivaoOffline = flightNetworks($ivaoBooking, $atcSources, null);
     $ivaoUnavailable = flightNetworks($ivaoBooking, array_replace($atcSources, ['ivao' => false]), null);
     $ivaoDisabled = flightNetworks($ivaoBooking, ['vatsim' => true, 'vamsys' => true], null);
-    expect($ivaoLive['ivao']['status'] === 'Online' && $ivaoLive['ivao']['label'] === 'VATSIM/IVAO'
-        && $ivaoLive['ivao']['active'] === 'ivao' && !isset($ivaoLive['vatsim'])
-        && $ivaoOffline['ivao']['status'] === 'Offline' && !isset($ivaoOffline['vatsim'])
-        && $ivaoUnavailable['ivao']['status'] === 'Unknown' && !isset($ivaoDisabled['ivao'])
-        && $ivaoDisabled['vatsim']['status'] === 'Offline',
-        'Show only the relevant enabled ATC network using the live feed or booking.');
-    $combined = flightNetworks([], $atcSources, null)['vatsim-ivao'];
-    $partial = flightNetworks([], array_replace($atcSources, ['ivao' => false]), null)['vatsim-ivao'];
-    expect($combined['status'] === 'Offline' && $combined['label'] === 'VATSIM/IVAO' && $partial['status'] === 'Unknown'
-        && $partial['tooltip'] === 'VATSIM: Offline · IVAO: Unknown'
-        && flightNetworks([], ['vatsim' => true], null)['vatsim']['status'] === 'Offline',
-        'Use a combined status for two unassigned networks and the individual status when only one feed is enabled.');
+    expect($ivaoLive['ivao'] === ['label' => 'IVAO', 'status' => 'Online'] && !isset($ivaoLive['vatsim'])
+        && $ivaoOffline['ivao']['status'] === 'Offline' && $ivaoOffline['vatsim']['status'] === 'Offline'
+        && $ivaoUnavailable['ivao']['status'] === 'Unknown' && $ivaoUnavailable['vatsim']['status'] === 'Offline'
+        && !isset($ivaoDisabled['ivao']) && $ivaoDisabled['vatsim']['status'] === 'Offline',
+        'Show only the live ATC network when connected and separate statuses for the configured networks otherwise.');
+    expect(array_column(flightNetworks($ivaoBooking, $atcSources + ['sayintentions' => true], null), 'label')
+        === ['vAMSYS', 'VATSIM', 'IVAO', 'Hoppie', 'SayIntentions'], 'Display network labels in the same order in both views.');
     expect(array_keys(flightNetworks($ivaoBooking, ['vamsys' => true], null, false)) === ['vamsys'],
         'Hide Hoppie and both disabled networks on the flight-only dashboard.');
     ob_start();
     renderFlightConnections('EXV124', $ivaoBooking + ['ivao' => []], $atcSources, 'offline', [], [], Hoppie::IVAO);
     $briefing = ob_get_clean();
     expect(str_contains($briefing, 'class="flight-connection button" data-state="online" href="https://webeye.ivao.aero/?callsign=EXV124"')
-        && str_contains($briefing, 'data-state="offline" type="button" disabled title="VATSIM: Offline"')
-        && !str_contains($briefing, 'VATSIM/IVAO'),
-        'Link to the online network and disable the button for the offline network.');
+        && !str_contains($briefing, 'VATSIM'),
+        'Only display and link to the online ATC network.');
     ob_start();
     renderFlightConnections('EXV124', [], ['vatsim' => false], null, [], []);
     expect(str_contains(ob_get_clean(), 'data-state="unknown" type="button" disabled title="VATSIM: Unknown"'),
         'Show an unknown network status without offering an unverified tracking link.');
-    $separate = flightNetworks(['vatsim' => [], 'ivao' => []], $atcSources, null, false, combineAtcNetworks: false);
-    expect($separate['vatsim'] === ['label' => 'VATSIM', 'status' => 'Online']
-        && $separate['ivao'] === ['label' => 'IVAO', 'status' => 'Offline']
-        && array_keys(flightNetworks($ivaoBooking, ['vatsim' => true, 'vamsys' => true], null, false, combineAtcNetworks: false))
-        === ['vamsys', 'vatsim'], 'Mark at most one ATC network online and omit disabled network feeds.');
+    $bothLive = flightNetworks(['vatsim' => [], 'ivao' => []], $atcSources, null, false);
+    expect($bothLive['vatsim'] === ['label' => 'VATSIM', 'status' => 'Online'] && !isset($bothLive['ivao']),
+        'Keep the flight display’s VATSIM precedence if both tracks are present.');
     $radioBriefing = renderFlightInfo('EXV124', ['vatsim' => $flights['EXV123']['vatsim'],
         'sayintentions' => []], ['vatsim' => true, 'sayintentions' => true], null, null, $now, false);
     $silentBriefing = renderFlightInfo('EXV124', ['ivao' => [], 'vatsim' => ['frequencies' => ['121.900']], 'sayintentions' => []],

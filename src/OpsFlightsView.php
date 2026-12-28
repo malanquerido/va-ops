@@ -191,7 +191,8 @@ function renderActiveFlights(
         echo '<p>No recent flight data. Check that the worker is running.</p></section>';
         return;
     }
-    $sources = array_intersect_key(['vamsys' => 'vAMSYS', 'vatsim' => 'VATSIM', 'ivao' => 'IVAO', 'hoppie' => 'Hoppie', 'sayintentions' => 'SI'],
+    $sources = array_intersect_key(['vamsys' => 'vAMSYS', 'vatsim' => 'VATSIM', 'ivao' => 'IVAO', 'hoppie' => 'Hoppie',
+        'sayintentions' => 'SayIntentions'],
         $snapshot['sources'] + ['hoppie' => true]);
     echo '<p class="muted">Updated ', escape(gmdate('H:i', $snapshot['updated'])), ' UTC</p>';
     foreach ($sources as $key => $label) {
@@ -321,19 +322,11 @@ function renderActiveFlights(
             echo ' <small class="tight-conx">CONX ', (int) $row['firstConnection']['minutes'], ' min</small>';
         }
         echo '</td>';
-        echo '<td data-label="Networks"><div class="flight-networks">';
+        echo '<td data-label="Networks">';
         $networkRow = isset($flight['vamsys']) ? ($snapshot['networkRows'][$flightKey] ?? $flight) : $flight;
-        $networks = flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null);
-        $secondary = array_intersect_key($networks, ['hoppie' => true, 'sayintentions' => true]);
-        foreach (array_filter([array_diff_key($networks, $secondary), $secondary]) as $group) {
-            echo '<div class="flight-network-group">';
-            foreach ($group as $network) {
-                renderFlightNetwork(...$network);
-            }
-            echo '</div>';
-        }
+        renderFlightNetworks(flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null));
         $flightId = FlightRegistry::briefingId($snapshot['networkRows'][$flightKey] ?? $flight, $snapshot['sources']);
-        echo '</div></td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
+        echo '</td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
             '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '"',
             $flightId === null ? '' : ' data-flight-id="' . $flightId . '"', '>FLT INFO</button>';
         if (!$showTelex) {

@@ -228,24 +228,9 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
         ]),
     ];
 
-    echo '<div class="flight-info-card"><h3>Networks</h3><div class="flight-networks">';
-    foreach (flightNetworks($flight, $sources, $hoppie, $showHoppie, combineAtcNetworks: false) as $key => $network) {
-        $status = $network['status'];
-        $url = $status === 'Online' ? ($links[$key] ?? null) : null;
-        $tag = $url === null ? 'button' : 'a';
-        echo '<', $tag, ' class="flight-connection button" data-state="', escape(strtolower($status)), '"';
-        if ($url !== null) {
-            echo ' href="', escape($url), '" target="_blank" rel="noopener noreferrer"';
-        } else {
-            $reason = $status === 'Online' ? ($network['tooltip'] ?? $network['label'] . ': Online') . '. Tracking link unavailable.'
-                : ($network['tooltip'] ?? ($network['label'] . ': ' . $status));
-            echo ' type="button" disabled title="', escape($reason), '" data-disabled-reason="', escape($reason), '"';
-        }
-        echo '>';
-        renderFlightNetwork(...$network);
-        echo '</', $tag, '>';
-    }
-    echo '</div></div>';
+    echo '<div class="flight-info-card"><h3>Networks</h3>';
+    renderFlightNetworks(flightNetworks($flight, $sources, $hoppie, $showHoppie), $links);
+    echo '</div>';
 }
 
 function renderFlightRadio(string $callsign, array $frequencies, bool $sayIntentionsOnline): void

@@ -634,14 +634,13 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     vertical-align: -.1em;
     animation: ops-spinner .8s linear infinite;
 }
-.flight-networks, .flight-network-group, .flight-radio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; }
+.flight-networks { display: grid; gap: .35rem; }
+.flight-networks > div, .flight-radio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; }
 .flight-network { display: inline-flex; align-items: center; gap: .25rem; font-size: .85rem; white-space: nowrap; }
 .flight-network svg { width: .95rem; height: .95rem; }
 .flight-network[data-state="online"] svg { color: var(--status-success); fill: var(--status-success-background); }
 .flight-network[data-state="online"] { color: #fff; }
 .flight-network:is([data-state="offline"], [data-state="unknown"]) { color: #a9bdc5; }
-.flight-network-pair { color: #a9bdc5; }
-.flight-network[data-state="online"] .flight-network-pair .is-active { color: #fff; }
 .flight-network[data-state="online"] svg:is(.missing-plan, .provisional-match) { color: #ffda65; fill: #493b19; }
 @media (hover: none) {
     :is(span, small, progress)[title] { cursor: pointer; }
