@@ -52,7 +52,7 @@ Open `/vamsys` in the browser you connected with to see the upcoming booking. Th
 
 If NEXT is enabled and vAMSYS grants both booking scopes at **Sign in with vAMSYS**, OPS saves your grant unless you previously opted out. Pilots outside OPS can grant access through **Allow** at `/vamsys`. Signing out of OPS leaves the booking grant available.
 
-In **Settings → Personal settings**, turn off **Allow ACARS & OPS to create vAMSYS bookings for me** to stop future bookings. **Disconnect** at `/vamsys` does the same. OPS deletes the saved grant and remembers your choice across sign-ins. Turn the checkbox back on or use **Allow** at `/vamsys` to authorize again with the same pilot account. If the OPS session used the deleted grant, sign in again to continue using OPS.
+At the top of **Settings → Personal settings**, turn off **Allow creation of vAMSYS bookings for me** to stop future bookings. **Disconnect** at `/vamsys` does the same. OPS deletes the saved grant and remembers your choice across sign-ins. Turn the checkbox back on or use **Allow** at `/vamsys` to authorize again with the same pilot account. If the OPS session used the deleted grant, sign in again to continue using OPS.
 
 Booking records and the associated NEXT TELEX expire after 24 hours. OPS keeps encrypted consent until you disconnect, vAMSYS rejects the refresh token or the refresh token expires. A newly issued refresh token starts a new validity period. [Data retention](database-upgrades.md#live-data-retention) · [vAMSYS token lifetimes](https://vamsys.co.uk/docs/orwell/api)
 

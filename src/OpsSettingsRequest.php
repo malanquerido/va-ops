@@ -49,7 +49,7 @@ function fleetSettings(
         startNextLegSession($config);
         beginNextLegConsent($config, PilotOAuth::configured($http, $config), $actor);
     }
-    $nextConnected = isset($actor['airline']) && extension_loaded('sodium')
+    $nextConnected = isset($actor['airline'])
         ? (new NextLegStore($config))->connection($actor['id'], $actor['airline']) !== null : null;
     if (!$actor['admin'] && $method === 'POST') {
         page(403, 'Only OPS admins can change dispatch settings.');

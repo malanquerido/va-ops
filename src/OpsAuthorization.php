@@ -84,10 +84,9 @@ function handleOpsSignIn(Config $config, OpsAccess $access, string $method, stri
         $connection = $access->rememberNextConsent($session, $profile);
         if ($connection !== null) {
             // Store rotating credentials in one place for the dispatcher and worker.
-            unset($session['token'], $session['refresh_token']);
             $session['pilot_connection'] = $connection;
         }
-        $_SESSION = ['access' => $session, 'csrf' => bin2hex(random_bytes(32)),
+        $_SESSION = ['access' => $access->sealSession($session, session_id()), 'csrf' => bin2hex(random_bytes(32)),
             'verified_actor' => ['actor' => $actor, 'until' => time() + OpsAccess::ACTOR_CACHE_SECONDS]];
         if ($connection !== null) {
             session_write_close();
@@ -103,8 +102,8 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
 {
     startOpsSession($config, $access, $method, $action);
     handleOpsSignIn($config, $access, $method, $action);
-    $session = $_SESSION['access'] ?? [];
-    if (($session['expires'] ?? 0) <= time()) {
+    $stored = $_SESSION['access'] ?? [];
+    if (($stored['expires'] ?? 0) <= time()) {
         unset($_SESSION['access'], $_SESSION['verified_actor']);
         opsSignInPage($access, 'Sign in with vAMSYS to use OPS.');
     }
@@ -120,14 +119,20 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
     }
 
     try {
+        $session = $access->unsealSession($stored, session_id());
+        if ($session === null) {
+            rejectOpsSession($access);
+        }
         $renewed = $access->maintainSession($session);
         if ($renewed === null) {
             rejectOpsSession($access);
         }
         $persisted = isset($renewed['pilot_connection']) ? array_diff_key($renewed, ['token' => true]) : $renewed;
         if ($persisted !== $session) {
-            $_SESSION['access'] = $persisted;
             unset($_SESSION['verified_actor']);
+        }
+        if ($persisted !== $session || isset($stored['token']) || isset($stored['refresh_token'])) {
+            $_SESSION['access'] = $access->sealSession($persisted, session_id());
         }
         // Settings and all mutations require a fresh authorization decision.
         $cachedActor = $method === 'GET' && $action !== 'settings' ? ($_SESSION['verified_actor'] ?? null) : null;

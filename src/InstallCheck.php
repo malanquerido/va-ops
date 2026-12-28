@@ -55,6 +55,9 @@ function checkInstallation(Config $config, bool $smoke): int
 {
     requireExtension('curl');
     requireExtension('sqlite3');
+    if ($config->enabled('OPS_ENABLED') || $smoke) {
+        requireExtension('sodium');
+    }
     $publicEvents = $config->enabled('OPS_PUBLIC_EVENTS');
     $networks = $config->flightNetworks();
     $liveDataMaxAgeSeconds = $config->liveDataMaxAgeSeconds();

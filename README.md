@@ -6,7 +6,7 @@ ACARS & OPS is a dispatch application for virtual airlines using vAMSYS. Dispatc
 
 ## Setup
 
-1. Install PHP 8.2 or newer with `curl` and `sqlite3`. Serve `httpdocs/` over HTTPS. See [deployment and hosting](docs/deployment.md#setup).
+1. Install PHP 8.2 or newer with `curl` and `sqlite3`, plus `sodium` for OPS. Serve `httpdocs/` over HTTPS. [Deployment and hosting](docs/deployment.md#setup)
 2. Copy [.env.example](.env.example) to `.env` and set your company callsign prefixes and provider credentials. Follow [OPS sign-in setup](docs/configuration.md#set-up-ops-sign-in) to set up dispatcher access.
 3. Run `php cli.php check` from the application root. Schedule `cron.php` to run every minute, then sign in to OPS. [Worker setup](docs/deployment.md#schedule-the-worker)
 
@@ -22,7 +22,7 @@ At the stand, connect with your flight callsign and send `LOGON` or `START` to y
 
 Send `NEXT EDDM` during a confirmed airborne vAMSYS flight. If asked to connect, follow the link to `/vamsys`, select **Allow** and resend the command. During preflight for the next leg, use **Open VAMSYS booking** to generate a SimBrief OFP if needed and file your network flight plan. [Booking and preflight guide](docs/ops-guide.md#book-the-next-flight-by-telex)
 
-OPS has one **Sign in with vAMSYS** button. When NEXT is enabled and vAMSYS grants the configured booking permissions, signing in also enables booking access unless you previously opted out. To stop it, clear **Allow ACARS & OPS to create vAMSYS bookings for me** under **Personal settings** or select **Disconnect** at `/vamsys`. [Manage booking access](docs/ops-guide.md#manage-your-booking-access)
+OPS has one **Sign in with vAMSYS** button. When NEXT is enabled and vAMSYS grants the configured booking permissions, signing in also enables booking access unless you previously opted out. To stop it, clear **Allow creation of vAMSYS bookings for me** at the top of **Personal settings** or select **Disconnect** at `/vamsys`. [Manage booking access](docs/ops-guide.md#manage-your-booking-access)
 
 Admins manage **NEXT _ICAO_ · Book next flight** under **Settings → Admin settings → Pilot requests**. It starts enabled when the prerequisites are met and no Admin preference has been saved. [NEXT setup and troubleshooting](docs/configuration.md#configure-next-bookings)
 

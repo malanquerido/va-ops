@@ -12,7 +12,9 @@ final class OpsAccess
     private const SESSION_IDLE_SECONDS = 43200;
     public const ACTOR_CACHE_SECONDS = 120;
     private const REFRESH_MARGIN = 60;
+    private const TOKEN_FIELDS = ['token' => true, 'refresh_token' => true];
     private PilotOAuth $oauth;
+    private VamsysTokenCipher $cipher;
     private array $allowedPilots;
     private array $adminPilots;
     public readonly string $redirectUri;
@@ -24,6 +26,7 @@ final class OpsAccess
         $this->adminPilots = $config->list('OPS_ADMINS', Config::OPS_PILOT_PATTERN);
         $this->redirectUri = $config->opsRedirectUri();
         $this->oauth = PilotOAuth::configured($http, $config);
+        $this->cipher = new VamsysTokenCipher($config, VamsysTokenCipher::OPS_SESSION);
     }
 
     public function authorize(string $state, string $verifier, ?string $scope = null): string
@@ -36,6 +39,33 @@ final class OpsAccess
         $now = time();
         return $this->oauth->exchange($code, $verifier, $now, $scope ?? $this->config->pilotScope())
             + ['expires' => $now + self::SESSION_LIFETIME, 'absolute_expiry' => $now + 7 * 86400];
+    }
+
+    public function sealSession(array $session, string $sessionId): array
+    {
+        $stored = array_diff_key($session, self::TOKEN_FIELDS);
+        if (!isset($stored['pilot_connection'])) {
+            $stored['encrypted_tokens'] = $this->cipher->seal(['session_id' => $sessionId]
+                + array_intersect_key($session, self::TOKEN_FIELDS));
+        }
+        return $stored;
+    }
+
+    public function unsealSession(array $stored, string $sessionId): ?array
+    {
+        if (!array_key_exists('encrypted_tokens', $stored)) {
+            // Read shared grants and sessions written before OPS token encryption.
+            return isset($stored['pilot_connection']) || is_string($stored['token'] ?? null) ? $stored : null;
+        }
+        if (!is_string($stored['encrypted_tokens']) || isset($stored['pilot_connection'])) {
+            return null;
+        }
+        $credentials = $this->cipher->open($stored['encrypted_tokens']);
+        if (($credentials['session_id'] ?? null) !== $sessionId || !is_string($credentials['token'] ?? null)) {
+            return null;
+        }
+        unset($stored['encrypted_tokens']);
+        return array_intersect_key($credentials, self::TOKEN_FIELDS) + $stored;
     }
 
     public function maintainSession(array $session, ?int $now = null): ?array

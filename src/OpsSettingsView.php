@@ -179,7 +179,23 @@ function renderPersonalSettings(
     string $url, string $csrf, array $preferences, ?bool $nextConnected = null, bool $nextEnabled = false,
 ): void
 {
-    echo '<section><h2>Personal settings</h2><form method="post" class="personal-settings" data-save="inline"',
+    echo '<section><h2>Personal settings</h2>';
+    if ($nextConnected !== null) {
+        $label = 'Allow creation of vAMSYS bookings for me';
+        if (!$nextConnected && !$nextEnabled) {
+            renderDisabledSetting($label, 'Next flight booking is disabled.');
+        } else {
+            echo '<form method="post" class="setting" data-save="navigate" data-pending="Updating booking access…" action="', escape($url), '">',
+                '<input type="hidden" name="csrf" value="', escape($csrf), '">',
+                '<input type="hidden" name="setting" value="personal_next">',
+                '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"', $nextConnected ? ' checked' : '',
+                '> ', escape($label), '</label><noscript><button>Save booking access</button></noscript></form>';
+        }
+    }
+    if (field($_GET, 'notice') === 'next-consent-failed') {
+        echo '<p role="alert">Booking access was not granted. Sign in with the same vAMSYS pilot account and approve the booking permissions.</p>';
+    }
+    echo '<form method="post" class="personal-settings" data-save="inline"',
         ' data-pending="Saving preferences…" data-success="Preferences saved." action="', escape($url),
         '"><input type="hidden" name="csrf" value="', escape($csrf),
         '"><input type="hidden" name="setting" value="personal">',
@@ -207,23 +223,7 @@ function renderPersonalSettings(
         $rates[$seconds] = $seconds . ' seconds';
     }
     renderOptions($rates, (string) $preferences['refresh_seconds']);
-    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button></div></form>';
-    if (field($_GET, 'notice') === 'next-consent-failed') {
-        echo '<p role="alert">Booking access was not granted. Sign in with the same vAMSYS pilot account and approve the booking permissions.</p>';
-    }
-    if ($nextConnected !== null) {
-        $label = 'Allow ACARS & OPS to create vAMSYS bookings for me';
-        if (!$nextConnected && !$nextEnabled) {
-            renderDisabledSetting($label, 'Next flight booking is disabled.');
-        } else {
-            echo '<form method="post" class="setting" data-save="navigate" data-pending="Updating booking access…" action="', escape($url), '">',
-                '<input type="hidden" name="csrf" value="', escape($csrf), '">',
-                '<input type="hidden" name="setting" value="personal_next">',
-                '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"', $nextConnected ? ' checked' : '',
-                '> ', escape($label), '</label><noscript><button>Save booking access</button></noscript></form>';
-        }
-    }
-    echo '</section>';
+    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button></div></form></section>';
 }
 
 function renderTemplateSettings(string $url, string $csrf, array $templates): void

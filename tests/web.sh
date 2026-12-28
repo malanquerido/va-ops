@@ -96,7 +96,7 @@ grep -q "ops.css?v=$(stat -c %Y "$dir/httpdocs/ops.css")" "$dir/body"
 [[ $(request 'index.php?secure' -H 'Accept: application/json') == 401 ]]
 grep -q '^Content-Type: application/json' "$dir/headers"
 
-# Simulate a verified session using only the isolated fixture's local files.
+# Simulate an existing OPS session from before token encryption.
 sid=$(cd "$dir" && php <<'PHP'
 <?php
 require 'src/Runtime.php';
@@ -105,7 +105,8 @@ VaAcars\loadRuntime('cli');
 (new VaAcars\Cache(__DIR__ . '/db'))->store('telex-last-drop', ['at' => 3600], 3600);
 session_start(['save_path' => __DIR__ . '/sessions']);
 $_SESSION = [
-    'access' => ['token' => 'fixture', 'expires' => time() + 86400, 'absolute_expiry' => time() + 604800],
+    'access' => ['token' => 'legacy-ops-access', 'refresh_token' => 'legacy-ops-refresh',
+        'token_expires' => time() + 3600, 'expires' => time() + 86400, 'absolute_expiry' => time() + 604800],
     'verified_actor' => ['actor' => ['id' => '123', 'name' => 'Example Pilot', 'admin' => true], 'until' => time() + 120],
     'csrf' => 'fixture',
 ];
@@ -115,6 +116,8 @@ PHP
 cookie="VAOPS=$sid"
 [[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
 grep -q 'Welcome, Example Pilot' "$dir/body"
+grep -qF 'encrypted_tokens' "$dir/sessions/sess_$sid"
+if grep -Eq 'legacy-ops-(access|refresh)' "$dir/sessions/sess_$sid"; then exit 1; fi
 grep -q 'Incoming message limit reached at 01:00 UTC' "$dir/body"
 [[ $(request 'index.php?secure&action=message-updates' -b "$cookie") == 200 ]]
 grep -q 'telexWarning.*01:00 UTC' "$dir/body"
@@ -138,7 +141,8 @@ cp "$dir/.env" "$dir/base.env"
 printf '\nVAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"\n' >> "$dir/.env"
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
 grep -qF 'name="telex_name" value="NEXT"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
-grep -qF 'Allow ACARS &amp; OPS to create vAMSYS bookings for me' "$dir/body"
+grep -qF '<h2>Personal settings</h2><form method="post" class="setting" data-save="navigate"' "$dir/body"
+grep -qF 'Allow creation of vAMSYS bookings for me' "$dir/body"
 grep -q 'disabled checked.*data-disabled-reason="METAR requests' "$dir/body"
 [[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d "$next_toggle") == 204 ]]
 [[ $(request 'vamsys?secure') == 404 ]]
@@ -223,8 +227,15 @@ ops_login() {
 }
 ops_login '&partial-grant=1'
 [[ -z "$dispatcher_next_cookie" ]]
+ops_session_file="$dir/sessions/sess_${ops_cookie#VAOPS=}"
+grep -qF 'encrypted_tokens' "$ops_session_file"
+if grep -Eq 'offline-shared-(access|refresh)' "$ops_session_file"; then exit 1; fi
+[[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 ops_login
 [[ -n "$dispatcher_next_cookie" ]]
+ops_session_file="$dir/sessions/sess_${ops_cookie#VAOPS=}"
+grep -qF 'pilot_connection' "$ops_session_file"
+if grep -Eq 'encrypted_tokens|offline-shared-(access|refresh)' "$ops_session_file"; then exit 1; fi
 [[ $(request 'vamsys?secure' -b "$dispatcher_next_cookie") == 200 ]]
 grep -qF 'Connection established.' "$dir/body"
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]

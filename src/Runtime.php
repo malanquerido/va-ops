@@ -10,7 +10,7 @@ function loadRuntime(string $entry): void
 {
     $core = ['Schema', 'Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightForecast', 'MatchRules', 'MatchState', 'FlightDestination', 'FlightMatching', 'FlightRegistry', 'Flight', 'FlightTimes', 'RecipientResolver', 'ActiveFlights'];
     $web = ['WebSecurity', 'OpsWeb', 'OpsPage'];
-    $next = ['PilotOAuth', 'NextLegStore', 'NextLeg'];
+    $next = ['PilotOAuth', 'VamsysTokenCipher', 'NextLegStore', 'NextLeg'];
     $modules = match ($entry) {
         'ops-bootstrap' => $web,
         'ops' => [...$web, ...$core, ...$next, 'NextLegConnect', 'NextLegPreview', 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',

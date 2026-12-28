@@ -6,6 +6,7 @@
 
 - **Required configuration** — Add missing settings and replace blank required values using [.env.example](.env.example). Run `php cli.php check` before deployment. [Configuration reference](docs/configuration.md#environment-variables)
 - **NEXT configuration** — Add `flights:read flights:write` to `VAMSYS_PILOT_SCOPE` and allow both in Orwell to use NEXT. [NEXT setup](docs/configuration.md#configure-next-bookings)
+- **OPS sign-in** — Enable PHP Sodium to protect session tokens. [Deployment guide](docs/deployment.md#setup)
 
 ### New
 
@@ -20,6 +21,7 @@
 - **Pilot requests** — Show italic command arguments in OPS settings for NEXT, METAR and DLY.
 - **NEXT connection** — Open `/vamsys` to connect and see the preflight steps for a NEXT booking.
 - **NEXT permissions** — Enable configured NEXT by default and let pilots turn off their booking consent in Personal settings or on the connection page.
+- **Personal settings** — Put the booking permission first as **Allow creation of vAMSYS bookings for me**.
 - **Flights layout** — Fit narrower screens while keeping the flight action buttons side by side.
 - **Network badges** — Show the active ATC network and group the badges consistently in Flights and FLT INFO.
 

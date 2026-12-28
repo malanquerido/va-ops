@@ -31,7 +31,7 @@ jobs:
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: curl, sqlite3
+          extensions: curl, sqlite3, sodium
           coverage: none
           tools: ${{ matrix.php == '8.2' && 'phpstan:2.1.33' || 'none' }}
       - name: Check PHP and JavaScript against the committed baselines

@@ -26,8 +26,8 @@ function runOps(?Http $http = null): never
     if (!$config->opsReady()) {
         page(503, 'OPS configuration is incomplete. Set ' . implode(', ', $config->opsMissingSettings()) . ' in .env.');
     }
-    if (!extension_loaded('curl') || !extension_loaded('sqlite3')) {
-        page(503, 'OPS requires the PHP cURL and SQLite3 extensions.');
+    if (!extension_loaded('curl') || !extension_loaded('sqlite3') || !extension_loaded('sodium')) {
+        page(503, 'OPS requires the PHP cURL, SQLite3 and Sodium extensions.');
     }
     if (!WebSecurity::isHttps()) {
         page(403, 'OPS requires HTTPS.');

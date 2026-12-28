@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace VaAcars;
 
 use Closure;
-use RuntimeException;
 use SQLite3;
 use SQLite3Result;
 
@@ -16,48 +15,12 @@ final class NextLegStore
     public const REFRESH_TTL = 30 * 86400;
 
     private SQLite3 $db;
-    private ?string $key = null;
+    private VamsysTokenCipher $cipher;
 
     public function __construct(private Config $config)
     {
         $this->db = openDatabase($config->databaseDirectory(), 'worker.sqlite3');
-    }
-
-    private function encryptionKey(): string
-    {
-        if ($this->key !== null) {
-            return $this->key;
-        }
-        $directory = $this->config->databaseDirectory();
-        $path = $directory . '/vamsys.key';
-        if (!is_file($path)) {
-            $temporary = tempnam($directory, 'pilot-token-');
-            if ($temporary === false) {
-                throw new RuntimeException('Could not create the pilot token key.');
-            }
-            try {
-                $secret = sodium_crypto_secretbox_keygen();
-                if (file_put_contents($temporary, $secret) !== strlen($secret)) {
-                    throw new RuntimeException('Could not write the pilot token key.');
-                }
-                // Publish a complete key without replacing a key created by a concurrent worker.
-                if (!@link($temporary, $path) && !is_file($path)) {
-                    throw new RuntimeException('Could not install the pilot token key.');
-                }
-            } finally {
-                @unlink($temporary);
-            }
-        }
-        $mode = @fileperms($path);
-        if (is_link($path) || $mode === false || ($mode & 0077) !== 0) {
-            throw new RuntimeException('The pilot token key must be a private local file.');
-        }
-        $length = SODIUM_CRYPTO_SECRETBOX_KEYBYTES;
-        $secret = @file_get_contents($path, length: $length + 1);
-        if ($secret === false || strlen($secret) !== $length) {
-            throw new RuntimeException('Could not read the pilot token key.');
-        }
-        return $this->key = hash_hmac('sha256', 'vamsys-pilot:' . $this->config->get('VAMSYS_PILOT_CLIENT_ID'), $secret, true);
+        $this->cipher = new VamsysTokenCipher($config, VamsysTokenCipher::NEXT_GRANT);
     }
 
     /** @return ($onSignIn is true ? string|null : string) */
@@ -72,7 +35,7 @@ final class NextLegStore
             $this->query('INSERT INTO next_leg_connections (pilot, airline, connection, tokens, refresh_expires_at) VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(pilot, airline) DO UPDATE SET connection = excluded.connection, tokens = excluded.tokens,
                     refresh_expires_at = excluded.refresh_expires_at',
-                [$pilot, $airline, $id, $this->seal($id, $tokens), ($now ?? time()) + self::REFRESH_TTL]);
+                [$pilot, $airline, $id, $this->cipher->seal(['connection' => $id] + $tokens), ($now ?? time()) + self::REFRESH_TTL]);
             if (!$onSignIn) {
                 $this->query('DELETE FROM next_leg_opt_outs WHERE pilot = ? AND airline = ?', [$pilot, $airline]);
             }
@@ -125,13 +88,8 @@ final class NextLegStore
         if ($row === false) {
             return null;
         }
-        $data = base64_decode($row['tokens'], true);
-        $size = SODIUM_CRYPTO_SECRETBOX_NONCEBYTES;
-        $plain = $data !== false && strlen($data) >= $size + SODIUM_CRYPTO_SECRETBOX_MACBYTES
-            ? sodium_crypto_secretbox_open(substr($data, $size), substr($data, 0, $size), $this->encryptionKey())
-            : false;
-        $tokens = $plain === false ? [] : json_decode($plain, true, flags: JSON_THROW_ON_ERROR);
-        if (($tokens['connection'] ?? null) !== $row['connection']) {
+        $tokens = $this->cipher->open($row['tokens']);
+        if ($tokens === null || ($tokens['connection'] ?? null) !== $row['connection']) {
             // Credentials encrypted for a different client or installation require new consent.
             $this->query('DELETE FROM next_leg_connections WHERE connection = ? AND tokens = ?',
                 [$row['connection'], $row['tokens']]);
@@ -191,7 +149,7 @@ final class NextLegStore
     public function refresh(string $id, array $tokens, int $expiresAt): bool
     {
         $this->query('UPDATE next_leg_connections SET tokens = ?, refresh_expires_at = ? WHERE connection = ?',
-            [$this->seal($id, $tokens), $expiresAt, $id]);
+            [$this->cipher->seal(['connection' => $id] + $tokens), $expiresAt, $id]);
         return $this->db->changes() === 1;
     }
 
@@ -249,13 +207,6 @@ final class NextLegStore
     public function rejected(string $source): void
     {
         $this->query('DELETE FROM next_leg_bookings WHERE source_booking = ? AND booked_callsign IS NULL', [$source]);
-    }
-
-    private function seal(string $id, array $tokens): string
-    {
-        $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
-        return base64_encode($nonce . sodium_crypto_secretbox(
-            json_encode(['connection' => $id] + $tokens, JSON_THROW_ON_ERROR), $nonce, $this->encryptionKey()));
     }
 
     private function query(string $sql, array $arguments): SQLite3Result

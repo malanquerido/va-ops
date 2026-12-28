@@ -8,6 +8,8 @@
 
 OPS has one **Sign in with vAMSYS** button. It requests the scopes configured in `VAMSYS_PILOT_SCOPE`. Orwell defines which scopes vAMSYS may grant. The Operations client uses its own credentials in the background.
 
+OPS requires PHP Sodium and generates the private key at `db/vamsys.key` the first time it stores tokens. OPS-only sessions and saved NEXT grants use the same key file with separate encryption contexts. An OPS session that shares a NEXT grant stores a reference to that grant. Existing OPS sessions with plaintext tokens are encrypted on their next valid request. Preserve `db/` across deployments. If the key is lost or the Pilot Client ID changes, sign in again and renew booking access as needed.
+
 ## Configure NEXT bookings
 
 Allow `flights:read` and `flights:write` on the same Pilot client in Orwell and request them at sign-in.
@@ -16,19 +18,19 @@ Allow `flights:read` and `flights:write` on the same Pilot client in Orwell and 
 VAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"
 ```
 
-NEXT also needs PHP Sodium and a matching live feed and Hoppie logon. Configure either `VATSIM_ENABLED=1` with `HOPPIE_LOGON_VATSIM` or `IVAO_ENABLED=1` with `HOPPIE_LOGON_IVAO`.
+NEXT also needs a matching live feed and Hoppie logon. Configure either `VATSIM_ENABLED=1` with `HOPPIE_LOGON_VATSIM` or `IVAO_ENABLED=1` with `HOPPIE_LOGON_IVAO`.
 
 With these prerequisites in place, **NEXT _ICAO_ · Book next flight** is available under **Settings → Admin settings → Pilot requests**. It starts enabled when no preference has been saved. A saved Admin choice survives upgrades and configuration changes. Turning NEXT off pauses bookings and new connections for everyone. Existing grants are retained.
 
 ### Troubleshoot NEXT settings
 
 - **Admin checkbox is disabled.** Open its tooltip to see the missing prerequisite. Check the effective settings and PHP extensions for both the web server and cron. Process environment values take precedence over `.env`.
-- **Personal checkbox is missing.** The current Settings page shows it when OPS can identify the vAMSYS pilot and airline and PHP Sodium is available. If Settings has no personal booking control, check the installed build and PHP extensions.
+- **Personal checkbox is missing.** The current Settings page shows it when OPS can identify the vAMSYS pilot and airline. If Settings has no personal booking control, check the installed build.
 - **Personal checkbox is unchecked.** OPS has no usable booking grant for this pilot. Check that the vAMSYS consent included both booking scopes. An earlier personal opt-out stays in effect across sign-ins. Turn the checkbox on to authorize again. If global NEXT is off, existing users can still remove a grant, and new grants are paused.
 
 If the Admin page still shows **Check vAMSYS booking access**, that installation runs an earlier build. In that build, approve the separate Admin check, enable NEXT within ten minutes, then sign in again to grant personal booking access or connect at `/vamsys`. That build manages personal consent through `/vamsys`.
 
-OPS generates the private key at `db/vamsys.key` on the first connection. Preserve `db/` across deployments. Pilots reconnect if the key is lost or the Pilot Client ID changes. See [booking access and preflight](ops-guide.md#book-the-next-flight-by-telex) and [data retention](database-upgrades.md#live-data-retention).
+See [booking access and preflight](ops-guide.md#book-the-next-flight-by-telex) and [data retention](database-upgrades.md#live-data-retention).
 
 ## Provider credentials
 

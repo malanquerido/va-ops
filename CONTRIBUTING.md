@@ -4,7 +4,7 @@ Agree on the scope of substantial changes in an issue or directly with the repos
 
 ## Local setup
 
-1. Install PHP 8.2 or newer with the `curl` and `sqlite3` extensions, and a Node.js version that supports `node --test`.
+1. Install PHP 8.2 or newer with the `curl`, `sqlite3` and `sodium` extensions, and a Node.js version that supports `node --test`.
 2. Follow the [setup guide](docs/deployment.md#setup) and copy `.env.example` to `.env`. Use separate credentials and test stations when exercising live integrations.
 3. Keep `.env`, runtime files in `db/` and `sessions/`, and ACME challenge files out of commits. The two runtime directories contain only `.gitkeep` in Git. Use fictional callsigns and message content in examples and tests.
 

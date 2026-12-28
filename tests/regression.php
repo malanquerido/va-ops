@@ -3733,6 +3733,7 @@ function exerciseAutomaticResend(OpsLog $log): void
 
 function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
 {
+    ensureStateDirectory($config->databaseDirectory());
     $http = new FakeHttp(['vAMSYS Pilot OAuth' => [
         ['access_token' => 'access-one', 'refresh_token' => 'refresh-one', 'expires_in' => 3600],
         ['access_token' => 'access-two', 'refresh_token' => 'refresh-two', 'expires_in' => 3600],
@@ -3744,6 +3745,14 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
     $access = new OpsAccess($http, $config,
         static fn (): Vamsys => new Vamsys($http, $cache, 'staff-test-client', 'test-secret', 'ops:read'));
     $session = $access->exchange('fixture-code', str_repeat('a', 64));
+    $sessionId = 'fixture-ops-session';
+    $stored = $access->sealSession($session, $sessionId);
+    expect(!isset($stored['token']) && !isset($stored['refresh_token']) && isset($stored['encrypted_tokens'])
+        && !str_contains(serialize($stored), 'access-one') && !str_contains(serialize($stored), 'refresh-one')
+        && $access->unsealSession($stored, $sessionId) === $session
+        && $access->unsealSession($stored, 'different-session') === null
+        && (new VamsysTokenCipher($config, VamsysTokenCipher::NEXT_GRANT))->open($stored['encrypted_tokens']) === null,
+        'Protect OPS tokens at rest and bind them to their OPS session and key purpose.');
     expect($access->maintainSession($session, $session['token_expires'] - 61) === $session && count($http->calls) === 1,
         'Use the current access token while it is fresh.');
     $first = $access->maintainSession($session, $session['token_expires'] - 30);
@@ -3756,6 +3765,9 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
         && count($http->calls) === 2, 'Require sign-in after seven days or when the original deadline is unknown.');
     expect($first['token'] === 'access-two' && $first['refresh_token'] === 'refresh-two' && $first['expires'] === $session['expires'],
         'Rotate the refresh token and retain the original session deadline.');
+    $stored = $access->sealSession($first, $sessionId);
+    expect(!str_contains(serialize($stored), 'refresh-two') && $access->unsealSession($stored, $sessionId) === $first,
+        'Store renewed OPS credentials in the protected session format.');
     expect($http->calls[1]['form'] === ['client_id' => 'pilot-client', 'grant_type' => 'refresh_token', 'refresh_token' => 'refresh-one'],
         'Use the public pilot client ID and refresh grant.');
     expect($access->maintainSession($first, $first['token_expires'] - 30) === $first,
@@ -4049,6 +4061,12 @@ function runRegressionTests(): void
         }
         if (is_dir($directory . '/backups')) {
             rmdir($directory . '/backups');
+        }
+        if (is_dir($directory . '/db')) {
+            if (is_file($directory . '/db/vamsys.key')) {
+                unlink($directory . '/db/vamsys.key');
+            }
+            rmdir($directory . '/db');
         }
         foreach (['api.limit', 'login.limit', 'schema.lock', 'migration.pending', 'worker.lock', 'settings.sqlite3', 'acars.sqlite3', 'worker.sqlite3', 'cache.sqlite3', 'events.json', '.env'] as $name) {
             if (is_file($directory . '/' . $name)) {
