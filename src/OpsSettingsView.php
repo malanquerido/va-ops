@@ -179,7 +179,8 @@ function renderPersonalSettings(
     string $url, string $csrf, array $preferences, ?bool $nextConnected = null, bool $nextEnabled = false,
 ): void
 {
-    echo '<section class="personal-settings-panel"><h2>Personal settings</h2>';
+    echo '<section class="personal-settings-panel"><h2>Personal settings</h2>',
+        '<div class="personal-settings"><div class="settings-fields"><div class="personal-toggles">';
     if ($nextConnected !== null) {
         $label = 'Allow creation of vAMSYS bookings for me';
         if (!$nextConnected && !$nextEnabled) {
@@ -195,7 +196,6 @@ function renderPersonalSettings(
     if (field($_GET, 'notice') === 'next-consent-failed') {
         echo '<p role="alert">Booking access was not granted. Sign in with the same vAMSYS pilot account and approve the booking permissions.</p>';
     }
-    echo '<div class="personal-settings"><div class="settings-fields"><div class="personal-toggles">';
     settingsCheckbox($url, $csrf, 'alerts', (bool) $preferences['alerts'], 'Show unread message count in the browser tab');
     settingsCheckbox($url, $csrf, 'system_alerts', (bool) $preferences['system_alerts'], 'Show system notifications for new messages');
     echo '</div><p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',

@@ -26,31 +26,30 @@ function composerLink(array $target, string $label): void
     echo '<a data-composer class="button" href="', $reply ? './acars?' : './flights?', escape($query), '">', escape($label), '</a>';
 }
 
+/** @param array{stamp: int, id: int}|null $before */
 function composerHistory(
     OpsLog $log,
     string $aircraft,
     array $stations,
     string $url,
     int $size,
-    int $page = 1,
     ?int $through = null,
     ?string $network = null,
     ?int $flightId = null,
-): string {
+    ?array $before = null,
+): array {
     $through ??= $log->latestMessageId();
-    $total = $log->countHistory($aircraft, $stations, $through, $network, $flightId);
-    $lastPage = max(1, (int) ceil($total / $size));
-    $page = min($page, $lastPage);
-    $rows = $log->history($aircraft, $stations, $size, ($page - 1) * $size, $through, $network, $flightId);
-    ob_start();
-    renderMessages($rows);
-    if ($total > 0) {
-        echo '<nav class="message-pages" aria-label="Conversation pages">';
-        renderPageSelect($page, $lastPage, 'history_page', $url . '&' . http_build_query(['history_through' => $through]),
-            'Conversation page');
-        echo '</nav>';
+    $rows = $log->history($aircraft, $stations, $size + 1, through: $through, network: $network, flightId: $flightId, before: $before);
+    $more = null;
+    if (count($rows) > $size) {
+        array_pop($rows);
+        $last = $rows[$size - 1];
+        $more = $url . '&' . http_build_query(['history_through' => $through,
+            'history_before_time' => $last['changed_at'] ?? $last['stamp'], 'history_before_id' => $last['id']]);
     }
-    return ob_get_clean();
+    ob_start();
+    renderMessageRows($rows);
+    return ['rows' => ob_get_clean(), 'more' => $more];
 }
 
 /** A reply stays on its incoming route. Never choose between two unrelated Hoppie sessions. */
@@ -120,7 +119,12 @@ function renderComposer(
         '">SEND</button><button type="reset">Reset</button></div>',
         '</form><h3>Recent messages</h3>';
     $historyUrl = $url . '&action=composer-history&ops_flight=' . $flightId;
+    $history = composerHistory($log, $aircraft, $stations, $historyUrl, $pageSize, network: $historyNetwork, flightId: $flightId);
     echo '<div data-composer-history data-url="', escape($historyUrl), '">',
-        composerHistory($log, $aircraft, $stations, $historyUrl, $pageSize, network: $historyNetwork, flightId: $flightId), '</div>',
-        '</dialog>';
+        '<div class="table-wrap"><table class="responsive-table messages" role="table"><thead>';
+    echo '<tr><th>Time</th><th>OPS ↔ C/S</th><th>Status</th><th>Message</th></tr>';
+    echo '</thead><tbody>', $history['rows'], '</tbody></table></div>',
+        '<button type="button" class="history-more" data-disabled-reason="OPS is loading conversation history." data-history-more="',
+        escape($history['more'] ?? ''), '"',
+        $history['more'] === null ? ' hidden' : '', '>Load more messages</button></div></dialog>';
 }

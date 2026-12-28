@@ -65,7 +65,6 @@ function renderFlightInfo(
     ?string $flightKey = null,
     ?string $hoppieRoute = null,
     ?string $telexDisabledReason = null,
-    bool $showHoppie = true,
 ): string {
     $model = Flight::fresh($flight, $sources);
     $fresh = $model->row;
@@ -181,7 +180,7 @@ function renderFlightInfo(
         ]);
     }
     echo '<div class="flight-info-communications">';
-    renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute, $showHoppie);
+    renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute);
     renderFlightRadio($callsign, $vatsim['frequencies'] ?? [], isset($fresh['sayintentions']));
     echo '</div></div>';
     $flightPlanText = ['Route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
@@ -213,7 +212,7 @@ function renderFlightInfo(
 }
 
 function renderFlightConnections(string $callsign, array $flight, array $sources, ?string $hoppie, array $vamsys, array $vatsim,
-    ?string $hoppieRoute = null, bool $showHoppie = true): void
+    ?string $hoppieRoute = null): void
 {
     $previews = $vamsys['preview_sources'] ?? [];
     $cid = (int) ($vatsim['cid'] ?? $previews['vatsim']['cid'] ?? 0);
@@ -231,7 +230,7 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
     ];
 
     echo '<div class="flight-info-card"><h3>Networks</h3>';
-    renderFlightNetworks(flightNetworks($flight, $sources, $hoppie, $showHoppie), $links);
+    renderFlightNetworks(flightNetworks($flight, $sources, $hoppie), $links);
     echo '</div>';
 }
 

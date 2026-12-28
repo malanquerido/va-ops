@@ -264,7 +264,7 @@ final class NextLeg
     {
         $link = substr($this->config->nextLegUrl(), strlen('https://'));
         return frameTelex($station, "PLS VERIFY IDENTITY AT\n" . implode("\n", str_split($link, 23))
-            . "\n\n" . telexSentence('AFT VERIFY PLS RESEND') . "\nNEXT {$destination}");
+            . "\n\nAFT VERIFY PLS RESEND\nNEXT {$destination}");
     }
 
     private static function notice(string $station, string $destination, string $message): string

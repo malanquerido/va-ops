@@ -41,7 +41,7 @@ For a host managed through a crontab, use the appropriate PHP binary and script 
 
 OPS admins see a notice when the scheduled worker finds a newer GitHub release. **Later** and **×** hide that release for 24 hours for the current admin. **Update manually** opens the release page.
 
-**Upgrading to v1.0.3** requires explicit values for every required setting. Compare your existing `.env` with [.env.example](../.env.example), keep your valid custom values and fill in missing or blank required entries. Set `TAXI_OUT_MIN` and `TAXI_IN_MIN` to whole minutes from 0 to 30 and `CONX_MIN_TRANSFER_MIN` to a whole number from 1 to 180.
+**Upgrading from v1.0.2 or earlier** requires explicit values for every required setting. Compare your existing `.env` with [.env.example](../.env.example), keep your valid custom values and fill in missing or blank required entries. Set `TAXI_OUT_MIN` and `TAXI_IN_MIN` to whole minutes from 0 to 30 and `CONX_MIN_TRANSFER_MIN` to a whole number from 1 to 180.
 
 1. Create `.maintenance` on the server and back up `db/settings.sqlite3`, `db/acars.sqlite3` and `db/worker.sqlite3`. Use a consistent [SQLite backup](https://www.sqlite.org/backup.html), or let in-flight requests and worker runs finish before copying the files.
 2. Download `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `db/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive.

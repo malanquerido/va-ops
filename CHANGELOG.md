@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.3 (Unreleased)
+## v1.1.0 (Unreleased)
 
 ### Before upgrading
 
@@ -19,18 +19,24 @@
 - **ARRINFO** — Show the transition level from VATSIM or IVAO ATIS below the weather when available.
 - **vAMSYS access** — Disable features when their required OAuth scopes are missing. [Scope reference](docs/configuration.md#vamsys-oauth-scopes)
 - **Pilot requests** — Show italic command arguments in OPS settings for NEXT, METAR and DLY.
-- **NEXT connection** — Open `/vamsys` to connect and see the preflight steps for a NEXT booking.
+- **Command formats** — Reply with a SYSINFO hint for malformed METAR and DLY requests and for the literal `NEXT ICAO`. Treat other text beginning with `NEXT` as free text unless it matches `NEXT` followed by exactly four letters.
+- **NEXT connection** — Open `/vamsys` to connect, see a TELEX example and go directly to booking in Phoenix.
 - **NEXT replies** — Name the command to resend after authorization and retain vAMSYS failure codes in the worker.
 - **NEXT cutoff** — Accept follow-on booking requests in flight until touchdown.
+- **Flights and ACARS layout** — Keep network groups aligned, show Hoppie consistently and place the last update beside each dashboard heading.
+- **Page navigation** — Label page selectors with the current page and total, and show previous and next arrows when there are multiple pages.
+- **Mobile sorting** — Use the same sort controls on Flights and ACARS and keep the full focus outline visible.
+- **TELEX history** — Load earlier messages into the open conversation.
 - **FLT INFO tracker links** — Keep VATSIM and IVAO tracker links available while a flight match awaits another position update.
 - **ACARS callsigns** — Open current flight details from messages even when they have no saved association with the active flight.
+- **ACARS status** — Show the message type beside the delivery status when its callsign links to FLT INFO.
 - **Personal preferences** — Save notification checkboxes immediately and keep the save button beside the remaining fields.
 - **SLOTINFO** — Refer pilots to TOBT changes in the slot update.
 - **NEXT aircraft lookup** — Read the aircraft through its fleet so the booking and preview can use the supported vAMSYS endpoint.
 - **NEXT permissions** — Enable configured NEXT by default and let pilots turn off their booking consent in Personal settings or on the connection page.
 - **Personal settings** — Put the booking permission first as **Allow creation of vAMSYS bookings for me**.
 - **Personal settings layout** — Match the size and alignment of booking access and notification checkboxes.
-- **Flights layout** — Fit narrower screens while keeping the flight action buttons side by side.
+- **Flights layout** — Stack networks and actions in narrower tables. Give the side-by-side actions the full width of mobile flight cards.
 - **Network badges** — Show the active ATC network and group the badges consistently in Flights and FLT INFO.
 
 ## v1.0.2

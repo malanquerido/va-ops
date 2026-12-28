@@ -9,7 +9,7 @@ use RuntimeException;
 function telexHeading(string $station, string $type = 'COMPANY MSG'): string
 {
     $heading = "{$type} FROM {$station}";
-    return $type === 'COMPANY MSG' && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
+    return in_array($type, ['COMPANY MSG', 'SYSINFO'], true) && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
 }
 
 function frameTelex(string $station, string $body, string $type = 'COMPANY MSG', bool $singleLine = false): string

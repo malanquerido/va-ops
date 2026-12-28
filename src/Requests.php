@@ -10,6 +10,7 @@ final class Requests
 {
     private const CPDLC_LOGON_NOTICE = "CPDLC LOGON TO COMPANY\nNOT POSSIBLE. INSTEAD\nSEND *START* VIA TELEX.";
     private const CPDLC_LOGON_COOLDOWN = 900;
+    private const INVALID_COMMAND_NOTICE = "YOUR LAST MESSAGE COULD\nNOT BE AUTO-PROCESSED.\nPLS RESEND OR WAIT FOR\nMANUAL RPLY BY DISPATCH.";
 
     private TelexLimits $limits;
     private ?array $board = null;
@@ -60,12 +61,16 @@ final class Requests
             $from = $message['from'];
             $command = $message['command'];
             $delay = $message['delay'];
+            $formatIssue = $message['format_issue'];
             $argument = $delay === null ? ($message['airport'] ?? '') : strtoupper(trim($message['text']));
             $enabled = isset(Settings::TELEX_REPLIES[$command]) && $this->settings->telexEnabled($command)
                 && ($command !== 'NEXT' || $this->nextLeg !== null)
-                && ($command !== 'DLY' || ($delay !== null && $this->ops !== null));
-            if (($enabled || $delay !== null) && !$this->limits->claimCommand($from, $command, $argument)) {
-                continue;
+                && ($command !== 'DLY' || $this->ops !== null);
+            if (($enabled || $delay !== null) && !$this->limits->claimCommand($from, $command, $argument, $formatIssue)) {
+                if ($formatIssue === null) {
+                    continue;
+                }
+                $enabled = false;
             }
             $this->ops?->record($station, $from, $message['automatic'] ? 'automatic_in' : 'manual_in', $message['text'], 'received',
                 type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt,
@@ -83,24 +88,24 @@ final class Requests
         if ($command === 'LOGIN' || $command === 'START') {
             $command = 'LOGON';
         }
-        $airport = null;
-        if (preg_match('/^METAR\b/', $command)) {
-            $airport = icaoCode(trim(substr($command, 5)));
-            $command = 'METAR';
-        }
-        if (preg_match('/^NEXT[ \t]+([A-Z]{4})$/D', $command, $match)) {
-            $airport = $match[1];
-            $command = 'NEXT';
+        $airport = $delay = $formatIssue = null;
+        if (preg_match('/\A(NEXT|METAR)[ \t]+([A-Z]{4})\z/', $command, $match)) {
+            [, $command, $airport] = $match;
+            if ($airport === 'ICAO') {
+                $formatIssue = 'placeholder';
+                $airport = null;
+            }
+        } elseif (preg_match('/\A(?:METAR|DLY)\b/', $command, $match)) {
+            $delay = $match[0] === 'DLY' ? OpsLog::delayMinutes($command) : null;
+            $command = $match[0];
+            $formatIssue = $delay === null ? 'syntax' : null;
         } elseif ($command === 'NEXT') {
             $command = '';
         }
-        $delay = OpsLog::delayMinutes($command);
-        if ($delay !== null) {
-            $command = 'DLY';
-        }
-        // Delay reports remain dispatcher messages even when acknowledged automatically.
-        $automatic = $message['type'] !== 'telex' || ($command !== 'DLY' && isset(Settings::TELEX_REPLIES[$command]));
-        return $message + compact('command', 'airport', 'delay', 'automatic');
+        // Delay reports and malformed commands remain available to dispatch.
+        $automatic = $message['type'] !== 'telex'
+            || ($formatIssue === null && $command !== 'DLY' && isset(Settings::TELEX_REPLIES[$command]));
+        return $message + compact('command', 'airport', 'delay', 'automatic') + ['format_issue' => $formatIssue];
     }
 
     /**
@@ -249,6 +254,15 @@ final class Requests
         if (!$this->limits->canReply($from, time())) {
             return;
         }
+        if ($message['format_issue'] !== null) {
+            $hint = $message['format_issue'] === 'placeholder'
+                ? "TO USE {$command} ICAO\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND."
+                : self::INVALID_COMMAND_NOTICE;
+            $this->sendReplies($station, $from, [frameTelex($station, $hint, 'SYSINFO')],
+                $this->replyUnavailableReason($station, $from), defer: false,
+                expiresAt: $command === 'NEXT' ? time() + NextLegStore::BOOKING_TTL : null);
+            return;
+        }
         if ($command === 'NEXT') {
             if ($airport === null || $this->nextLeg === null
                 || !$this->nextLeg->acceptsStation($station, $from)) {
@@ -372,11 +386,8 @@ final class Requests
         return self::pages($station, 'SYSINFO', 'ACARS COMMANDS', $lines, inlinePageNumber: true);
     }
 
-    private function weather(string $station, ?string $icao): array
+    private function weather(string $station, string $icao): array
     {
-        if ($icao === null) {
-            return [frameTelex($station, "USE METAR FOLLOWED BY\nAN ICAO CODE. EG METAR\nEDDF.", 'METAR')];
-        }
         try {
             return self::pages($station, 'METAR', 'METAR ' . $icao,
                 explode("\n", wrapTelexText($this->vatsim->metar($icao), 24)));

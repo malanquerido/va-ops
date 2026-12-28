@@ -65,7 +65,7 @@ final class OpsLog
 
     public static function delayMinutes(string $text): ?int
     {
-        return preg_match('/^DLY[ \t]+([1-9][0-9]{0,2})(?:[ \t]+[A-Z0-9][ -~]{0,79})?$/iD', trim($text), $delay)
+        return preg_match('/\ADLY ([1-9][0-9]{0,2})(?: .+)?\z/is', trim($text), $delay)
             ? (int) $delay[1] : null;
     }
 
@@ -200,10 +200,16 @@ final class OpsLog
         )]));
     }
 
+    /** @param array{stamp: int, id: int}|null $before */
     public function history(string $aircraft, array $stations, int $limit = Settings::DEFAULT_PAGE_SIZE, int $offset = 0, ?int $through = null,
-        ?string $network = null, ?int $flightId = null): array
+        ?string $network = null, ?int $flightId = null, ?array $before = null): array
     {
         [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network, $flightId);
+        if ($before !== null) {
+            $where .= ' AND (COALESCE(m.changed_at, m.stamp), m.id) < (?, ?)';
+            $parameters[] = $before['stamp'];
+            $parameters[] = $before['id'];
+        }
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
             . $where . ' ORDER BY COALESCE(m.changed_at, m.stamp) DESC, m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
     }

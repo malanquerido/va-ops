@@ -150,7 +150,7 @@ cp "$dir/.env" "$dir/base.env"
 printf '\nVAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"\n' >> "$dir/.env"
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
 grep -qF 'name="telex_name" value="NEXT"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
-grep -qF '<h2>Personal settings</h2><form method="post" class="setting" data-save="navigate"' "$dir/body"
+grep -qF '<div class="personal-settings"><div class="settings-fields"><div class="personal-toggles"><form method="post" class="setting" data-save="navigate"' "$dir/body"
 grep -qF 'Allow creation of vAMSYS bookings for me' "$dir/body"
 grep -q 'disabled checked.*data-disabled-reason="METAR requests' "$dir/body"
 [[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d "$next_toggle") == 204 ]]
@@ -208,14 +208,14 @@ grep -q 'Connection established' "$dir/body"
 
 [[ $(request 'vamsys?secure' -b "VAOPSNEXT=$next_session") == 200 ]]
 grep -qF 'Connection established.' "$dir/body"
-grep -qF 'Send <strong>NEXT <var>ICAO</var></strong> by TELEX in flight to book your next leg.' "$dir/body"
+grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF</code> by TELEX to book your next leg to EDDF.' "$dir/body"
 grep -qF 'During preflight, open the vAMSYS booking, generate a SimBrief OFP if needed, and file your network flight plan.' "$dir/body"
-grep -q 'Open vAMSYS' "$dir/body"
+grep -qF 'href="https://vamsys.io/phoenix/flight-center/book">Open vAMSYS</a><button type="submit" class="delete-button" name="action" value="disconnect">Disconnect</button>' "$dir/body"
 (cd "$dir" && php -r 'require "src/Runtime.php"; VaAcars\loadRuntime("ops"); (new VaAcars\Settings(__DIR__ . "/db"))->setTelexEnabled("NEXT", false);')
 [[ $(request 'vamsys?secure') == 404 ]]
 [[ $(request 'vamsys?secure' -b "VAOPSNEXT=$next_session") == 200 ]]
 grep -qF 'Next flight booking is disabled.' "$dir/body"
-if grep -qF 'Send <strong>NEXT' "$dir/body"; then exit 1; fi
+if grep -qF '<code class="telex-text">NEXT EDDF</code>' "$dir/body"; then exit 1; fi
 [[ $(request 'vamsys?secure' -b "VAOPSNEXT=$next_session" -d 'action=disconnect&csrf=next-fixture') == 303 ]]
 [[ $(request 'vamsys?secure' -b "VAOPSNEXT=$next_session") == 404 ]]
 

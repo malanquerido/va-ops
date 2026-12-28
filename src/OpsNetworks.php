@@ -67,7 +67,7 @@ function canOpenFlightTelex(Config $config, array $flight, array $sources, ?stri
         || (!empty($sources['sayintentions']) && opsSayRecipient($config, $flight) !== null);
 }
 
-function flightNetworks(array $flight, array $sources, ?string $presence, bool $showHoppie = true): array
+function flightNetworks(array $flight, array $sources, ?string $presence): array
 {
     foreach ($flight as $data) {
         foreach (array_keys($data['preview_sources'] ?? []) as $source) {
@@ -86,9 +86,6 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
             continue;
         }
         if ($key === 'hoppie') {
-            if (!$showHoppie) {
-                continue;
-            }
             $status = match ($presence) {
                 'online' => 'Online',
                 'offline' => 'Offline',

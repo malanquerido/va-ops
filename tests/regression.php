@@ -1038,8 +1038,8 @@ function exerciseActiveFlightSorting(): void
         $_GET = ['flight_sort' => 'pilot', 'flight_order' => 'desc', 'flight_page' => '2', 'message_page' => '3'];
         $html = activeFlightsPanel($snapshot, $routes, [], fixtureConfig(), false, 2);
         expect(str_contains($html, '>Company flights</h2>') && str_contains($html, 'aria-sort="descending"')
-            && str_contains($html, 'class="flight-sort-mobile"') && str_contains($html, 'flight_sort=pilot&amp;flight_order=asc')
-            && !str_contains($html, 'data-flight-sort-link="time"') && str_contains($html, 'data-flight-sort-link="destination"')
+            && str_contains($html, 'class="mobile-sort"') && str_contains($html, 'flight_sort=pilot&amp;flight_order=asc')
+            && !str_contains($html, 'data-sort-link="time"') && str_contains($html, 'data-sort-link="destination"')
             && str_contains($html, '>ARR<svg') && !str_contains($html, '>UTC<svg') && str_contains($html, '<th scope="col">Time</th>')
             && !str_contains($html, 'message_page='),
             'Render the selected sort in Company flights independently of ACARS query parameters.');
@@ -1047,9 +1047,13 @@ function exerciseActiveFlightSorting(): void
             && str_contains($html, 'data-flight-info="EXV20"') && str_contains($html, 'data-flight-info="EXV10"')
             && !str_contains($html, 'data-flight-info="EXV4"'),
             'Paginate the fully sorted flight list using the requested size and keep the selected page.');
+        expect(str_contains($html, 'flight_sort=pilot&amp;flight_order=desc&amp;flight_page=1#active-flights" data-page-step="previous"')
+            && str_contains($html, 'flight_sort=pilot&amp;flight_order=desc&amp;flight_page=3#active-flights" data-page-step="next"'),
+            'Both flight page arrows keep the current sort and the flight section anchor.');
         $html = activeFlightsPanel($snapshot, $routes, [], fixtureConfig(), false, 20);
-        expect(str_contains($html, '<select name="flight_page"')
-            && str_contains($html, 'aria-label="Flight page (1 of 1)" disabled><option value="1" selected>1</option>'),
+        expect(str_contains($html, 'name="flight_page"')
+            && !str_contains($html, 'class="button page-arrow"')
+            && str_contains($html, 'aria-label="Flight page (1 of 1)" disabled><option value="1" selected>Page 1 of 1</option>'),
             'Keep the flight page selector visible and disabled when all results fit on one page.');
     } finally {
         $_GET = $previous;
@@ -2400,9 +2404,12 @@ function exerciseOperationalFlights(string $directory): void
         && $log->countHistory('EXV94', ['EXV'], $out, null, $id) === 2
         && count($log->history('EXV94', ['EXV'], flightId: $id)) === 2,
         'Reconnect, callsign change, alternate Hoppie address and diversion preserve history.');
-    $history = composerHistory($log, 'EXV94', ['EXV'], '?action=composer-history&ops_flight=' . $id, 1, 2, $out, flightId: $id);
-    expect(str_contains($history, 'FIRST LEG') && str_contains($history, 'ops_flight=' . $id),
-        'History pagination keeps the flight reference after an address change.');
+    $historyUrl = '?action=composer-history&ops_flight=' . $id;
+    $history = composerHistory($log, 'EXV94', ['EXV'], $historyUrl, 1, flightId: $id);
+    $older = composerHistory($log, 'EXV94', ['EXV'], $historyUrl, 1, through: $out, flightId: $id,
+        before: ['stamp' => $log->flightMessage($out)['stamp'], 'id' => $out]);
+    expect(str_contains($older['rows'], 'FIRST LEG') && $older['more'] === null && str_contains($history['more'], 'ops_flight=' . $id),
+        'Loading earlier messages keeps the flight reference after an address change.');
     $rows['EXV93']['vamsys']['session'] = 'b3';
     $registry->sync($rows, $sources, $now + 180);
     $board['flights'] = $rows;
@@ -2413,6 +2420,16 @@ function exerciseOperationalFlights(string $directory): void
         && str_starts_with(messageFlight($log->flightMessage($out), $board)['tooltip'], 'Open current FLT INFO')
         && array_column($log->history('EXV94', ['EXV'], flightId: $new), 'id') === [$next],
         'Same ATC session with another booking starts a clean conversation.');
+    $log->record('EXV', 'EXV94', 'automatic_in', 'STANDINFO', 'received');
+    ob_start();
+    renderMessageRows($log->latest(['callsign' => 'EXV94']), ['EXV' => 'EXV'], flights: $board);
+    $messages = ob_get_clean();
+    expect(str_contains($messages, 'data-message-origin="automatic">Automatic</span>')
+        && str_contains($messages, 'data-message-origin="command">Command</span>')
+        && str_contains($messages, 'data-message-origin="manual">Manual</span>')
+        && str_contains($messages, 'aria-label="Open FLT INFO for EXV94"')
+        && str_contains($messages, 'aria-label="Open current FLT INFO for EXV94"'),
+        'Keep message origin badges when either kind of FLT INFO link is present.');
     expect(!FlightRegistry::draftMatches((string) $id, $new, $new)
         && !FlightRegistry::draftMatches((string) $id, $id, $new)
         && FlightRegistry::draftMatches((string) $new, $new, $new)
@@ -2582,8 +2599,8 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         'Show only the live ATC network when connected and separate statuses for the configured networks otherwise.');
     expect(array_column(flightNetworks($ivaoBooking, $atcSources + ['sayintentions' => true], null), 'label')
         === ['vAMSYS', 'VATSIM', 'IVAO', 'Hoppie', 'SayIntentions'], 'Display network labels in the same order in both views.');
-    expect(array_keys(flightNetworks($ivaoBooking, ['vamsys' => true], null, false)) === ['vamsys'],
-        'Hide Hoppie and both disabled networks on the flight-only dashboard.');
+    expect(array_column(flightNetworks($ivaoBooking, ['vamsys' => true], null), 'status', 'label') === ['vAMSYS' => 'Online', 'Hoppie' => 'Unknown'],
+        'Keep the Hoppie badge on the flight-only dashboard.');
     ob_start();
     renderFlightConnections('EXV124', $ivaoBooking + ['ivao' => []], $atcSources, 'offline', [], [], Hoppie::IVAO);
     $briefing = ob_get_clean();
@@ -2594,7 +2611,7 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     renderFlightConnections('EXV124', [], ['vatsim' => false], null, [], []);
     expect(str_contains(ob_get_clean(), 'data-state="unknown" type="button" disabled title="VATSIM: Unknown"'),
         'Show an unknown network status without offering an unverified tracking link.');
-    $bothLive = flightNetworks(['vatsim' => [], 'ivao' => []], $atcSources, null, false);
+    $bothLive = flightNetworks(['vatsim' => [], 'ivao' => []], $atcSources, null);
     expect($bothLive['vatsim'] === ['label' => 'VATSIM', 'status' => 'Online'] && !isset($bothLive['ivao']),
         'Keep the flight display’s VATSIM precedence if both tracks are present.');
     $radioBriefing = renderFlightInfo('EXV124', ['vatsim' => $flights['EXV123']['vatsim'],
@@ -3535,16 +3552,28 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
     expect(array_column($filtered, 'unread') === [0, 0, 0, 0], 'Automatically handled requests are never unread.');
     $listing = messagePage($log, $filters, ['id' => '123', 'admin' => true], ['EXV' => 'EXV'], 2, 99);
     expect(str_contains($listing['pagination'], 'aria-label="Message page (2 of 2)"')
-        && str_contains($listing['pagination'], '<option value="2" selected>2</option>'),
+        && str_contains($listing['pagination'], 'message_page=1#messages-dashboard" data-page-step="previous"')
+        && str_contains($listing['pagination'], 'aria-label="Next page" title="Next page" role="link" aria-disabled="true"')
+        && str_contains($listing['pagination'], '<option value="2" selected>Page 2 of 2</option>'),
         'Use the filtered total and clamp a page above the available range to the last page.');
+    expect(str_contains($listing['mobileSort'], 'class="mobile-sort"')
+        && str_contains($listing['mobileSort'], '#messages-dashboard" data-sort-link="time" data-sort-direction="asc"')
+        && str_contains($listing['mobileSort'], '>UTC<svg') && str_contains($listing['mobileSort'], '>C/S<svg')
+        && str_contains($listing['headings'], '<th scope="col" aria-sort="ascending">'),
+        'Use the shared sorting links and show the current order on desktop and mobile.');
     $listing = messagePage($log, $filters, ['id' => '123', 'admin' => true], ['EXV' => 'EXV'], 20, 1);
-    expect(str_contains($listing['pagination'], '<select name="message_page"')
-        && str_contains($listing['pagination'], 'aria-label="Message page (1 of 1)" disabled><option value="1" selected>1</option>'),
+    expect(str_contains($listing['pagination'], 'name="message_page"')
+        && !str_contains($listing['pagination'], 'class="button page-arrow"')
+        && str_contains($listing['pagination'], 'aria-label="Message page (1 of 1)" disabled><option value="1" selected>Page 1 of 1</option>'),
         'Keep the ACARS page selector visible and disabled when all messages fit on one page.');
-    $history = composerHistory($log, 'EXV987', ['EXV'], '?aircraft=EXV987&action=composer-history', 1, 2, (int) $thread[1]['id']);
-    expect(str_contains($history, 'aria-label="Conversation page (2 of 3)"')
-        && str_contains($history, 'history_through=' . $thread[1]['id']) && !str_contains($history, '<option value="4"'),
-        'Keep the conversation page total and destinations pinned to the same message ceiling.');
+    $historyUrl = '?aircraft=EXV987&action=composer-history';
+    $history = composerHistory($log, 'EXV987', ['EXV'], $historyUrl, 1, through: $thread[1]['id']);
+    $older = composerHistory($log, 'EXV987', ['EXV'], $historyUrl, 1, through: $thread[1]['id'],
+        before: ['stamp' => $thread[1]['changed_at'] ?? $thread[1]['stamp'], 'id' => $thread[1]['id']]);
+    expect(str_contains($history['more'], 'history_through=' . $thread[1]['id'])
+        && str_contains($older['rows'], 'data-message-id="' . $thread[2]['id'] . '"')
+        && !str_contains($older['rows'], 'data-message-id="' . $thread[1]['id'] . '"'),
+        'Continue beyond the last displayed message without reloading it or including newer messages.');
     expect($log->latest(['callsign' => 'EXV987'], '456')[2]['unread'] === 1, 'Unread state is independent for each user.');
     $unread = ['type' => 'unread', 'callsign' => 'EXV987'];
     expect($log->countMessages($unread, '123') === 0 && $log->countMessages($unread, '456') === 1
@@ -3698,11 +3727,13 @@ function exerciseConversationPaging(OpsLog $log): void
     }
     $log->record('OTHER', $aircraft, 'manual_in', 'different station', 'received');
     $first = $log->history($aircraft, ['EXV']);
+    $last = end($first);
     $log->record('EXV', $aircraft, 'manual_in', 'new arrival', 'received');
-    $second = $log->history($aircraft, ['EXV'], offset: Settings::DEFAULT_PAGE_SIZE, through: $first[0]['id']);
+    $log->deleteMessage($first[0]['id']);
+    $second = $log->history($aircraft, ['EXV'], through: $first[0]['id'], before: ['stamp' => $last['stamp'], 'id' => $last['id']]);
     expect(count($first) === 20 && array_column($first, 'body') === array_map('strval', range(25, 6))
         && array_column($second, 'body') === array_map('strval', range(5, 1)),
-        'Conversation pages are station-scoped and keep their order if new messages arrive.');
+        'Older batches stay in order and scoped to the station when messages arrive or are deleted.');
 }
 
 function exerciseDirectDispatch(OpsLog $log): void

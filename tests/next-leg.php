@@ -73,7 +73,7 @@ ENV
     ], ['100' => ['confirmed' => true, 'ready' => true, 'session' => 'vatsim-fixture']]);
     $notice = end($http->calls)['form']['packet'] ?? null;
     expect($notice === "COMPANY MSG FROM EXVOPS\n\nPLS VERIFY IDENTITY AT\nnext.ops.example.com/va\nmsys"
-        . "\n\nAFT VERIFY PLS RESEND.\nNEXT EDDM\n\nEND",
+        . "\n\nAFT VERIFY PLS RESEND\nNEXT EDDM\n\nEND",
         'Wrap the connection URL every 23 characters and show the exact command to resend.');
     $messages = $log->latest(['callsign' => 'EXV707']);
     expect(count($messages) === 2 && $messages[0]['expires_at'] > $messages[0]['stamp']
@@ -112,6 +112,7 @@ ENV
         'A tie between different company routes requires manual booking.');
     exerciseNextLegOutcomes($config, $settings, $cache, $store, $now);
     exerciseNextLegAfterLanding($config, $settings, $cache, $log);
+    exercisePilotCommandFormats($config, $settings, $cache, $log);
     exerciseNextLegPreview($config, $settings, $cache, $store, $now);
     exerciseNextLegRetention($config, $store, $now);
     exerciseSharedPilotConsent($config, $settings, $cache, $store);
@@ -120,6 +121,62 @@ ENV
     expect(telexSentence($full) === $full && telexSentence($full . '.') === $full
         && wrapTelexText(str_repeat('A', 24) . ".\nNEXT LINE.", 24) === str_repeat('A', 24) . "\nNEXT LINE.",
         'Never put a terminal period on a separate line.');
+}
+
+function exercisePilotCommandFormats(Config $config, Settings $settings, Cache $cache, OpsLog $log): void
+{
+    $settings->setTelexEnabled('NEXT', true);
+    $nextMessages = ['NEXT', 'NEXT ED1F', 'NEXT FLIGHT WILL BE DELAYED', 'NEXT EDDF PLEASE', 'NEXT'];
+    $input = [
+        ['EXV371', 'next icao'], ['EXV371', 'NEXT ICAO'], ['EXV371', 'NEXT EDDM'],
+        ['EXV372', 'METAR ICAO'], ['EXV372', 'METAR EDDF'],
+        ...array_map(static fn (string $text): array => ['EXV373', $text], $nextMessages),
+        ['EXV374', 'METAR EDDF TEST'],
+        ['EXV375', 'DLY 0'], ['EXV375', 'DLY 1000'], ['EXV375', 'DLY 999 ?Wetter'],
+        ['EXV376', 'Awaiting ATC clearance.'],
+    ];
+    $pilots = array_unique(array_column($input, 0));
+    $http = new FakeHttp([
+        'Hoppie poll' => ['ok ' . implode(' ', array_map(
+            static fn (array $message): string => '{' . $message[0] . ' telex {' . $message[1] . '}}', $input))],
+        'Hoppie ping' => ['ok {EXVOPS ' . implode(' ', $pilots) . '}'],
+        'Hoppie telex' => array_fill(0, 6, 'ok'),
+        'VATSIM METAR' => ['EDDF ' . gmdate('dHi') . 'Z 22005KT CAVOK 10/04 Q1013'],
+    ]);
+    $report = static fn (string $message) => throw new \RuntimeException($message);
+    $hoppie = new Hoppie($http, 'fixture-command-formats', ['EXVOPS'], $cache);
+    $hoppie->refreshPresence('EXVOPS', array_fill_keys($pilots, 'EXVOPS'));
+    $service = new NextLeg($config, $http, new Vamsys($http, $cache, '1', 'fixture-secret', 'ops:read'), $settings, $report);
+    $requests = new Requests($hoppie, new Vatsim($http, $cache), ['EXV'], $report, $settings, $cache, $log, nextLeg: $service);
+    $received = $requests->receive('EXVOPS');
+    expect(count($received) === count($input) && $received[2]['enabled'] && $received[2]['airport'] === 'EDDM',
+        'Keep malformed reports in ACARS and allow a corrected NEXT immediately after a format hint.');
+    $requests->respond(['EXVOPS' => $received]);
+
+    $sends = array_values(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'Hoppie telex'));
+    $packets = array_column(array_column($sends, 'form'), 'packet');
+    $placeholder = " ICAO\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND.\n\nEND";
+    $invalid = "SYSINFO FROM EXVOPS\n\nYOUR LAST MESSAGE COULD\nNOT BE AUTO-PROCESSED.\nPLS RESEND OR WAIT FOR\nMANUAL RPLY BY DISPATCH.\n\nEND";
+    expect($packets[0] === "SYSINFO FROM EXVOPS\n\nTO USE NEXT" . $placeholder
+        && $packets[1] === "SYSINFO FROM EXVOPS\n\nTO USE METAR" . $placeholder
+        && str_starts_with($packets[2], "METAR FROM EXVOPS\n\nMETAR EDDF")
+        && array_slice($packets, 3, 2) === [$invalid, $invalid]
+        && $packets[5] === "SYSINFO FROM EXVOPS\n\nDLY 999 MIN RECEIVED.\n\nEND"
+        && count($packets) === 6,
+        'Send the two exact SYSINFO notices, limit duplicates and still process valid corrections.');
+    $manual = $log->latest(['callsign' => 'EXV373', 'order' => 'asc']);
+    expect(array_column($manual, 'body') === $nextMessages
+        && array_unique(array_column($manual, 'kind')) === ['manual_in']
+        && array_unique(array_column($manual, 'expires_at')) === [null],
+        'Keep all NEXT free text as manual messages without the command expiry, including repeats.');
+    $delayReports = array_column($log->latest(['callsign' => 'EXV375', 'type' => 'delays']), 'delay_minutes');
+    expect($delayReports === [999] && OpsLog::delayMinutes('DLY 1') === 1 && OpsLog::delayMinutes('DLY 999') === 999
+        && OpsLog::delayMinutes('DLY 20 ' . str_repeat('?', 90)) === 20 && OpsLog::delayMinutes("DLY\t20") === null,
+        'Accept the full minute range and arbitrary reason text while enforcing the command separator.');
+    $longStation = frameTelex('EXVCOMPANYSTATIO', 'AND RESEND.', 'SYSINFO');
+    expect(max(array_map('strlen', explode("\n", $longStation))) <= 24 && compactTelexPreview($longStation) !== null,
+        'Keep SYSINFO within line length limits even with a long station identifier.');
+    $settings->setTelexEnabled('NEXT', false);
 }
 
 function exerciseNextLegAfterLanding(Config $config, Settings $settings, Cache $cache, OpsLog $log): void
@@ -279,12 +336,6 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
         'Use the same aircraft endpoint for the upcoming booking preview.');
     $bookingUrl = 'https://vamsys.io/phoenix/flight-center/booking/101';
     expect(is_array($flight) && $flight['booking_url'] === $bookingUrl, 'Open the displayed pilot booking in Phoenix.');
-    ob_start();
-    renderNextLegFlight($flight);
-    $card = ob_get_clean();
-    expect(is_string($card) && str_contains($card, 'href="' . $bookingUrl . '">Open VAMSYS booking</a>')
-        && substr_count($card, 'href=') === 1 && !str_contains($card, '<form'),
-        'Use a single action to open the selected booking in Phoenix.');
     expect($preview->flight($identity, $now) === null, 'Remove the flight card once Phoenix reports cancellation.');
     $store->disconnect($id);
 }

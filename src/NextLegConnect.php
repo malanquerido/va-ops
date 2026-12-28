@@ -150,6 +150,7 @@ function renderNextLegConnect(
     }
     beginPage('/', pilotOAuth: true);
     echo '<section><h2>vAMSYS connection</h2>';
+    $example = '<code class="telex-text">NEXT EDDF</code>';
     if ($error !== '') {
         echo '<p role="alert">', escape($error), '</p>';
     }
@@ -160,27 +161,32 @@ function renderNextLegConnect(
         } elseif ($previewUnavailable) {
             echo '<p role="status">Could not load your next flight. Try again shortly.</p>';
         } elseif ($flight === null) {
-            echo '<p>Send <strong>NEXT <var>ICAO</var></strong> by TELEX in flight to book your next leg.</p>';
+            echo '<p>While airborne, send ', $example, ' by TELEX to book your next leg to EDDF.</p>';
         }
         if ($enabled) {
             echo '<p>During preflight, open the vAMSYS booking, generate a SimBrief OFP if needed, and file your network flight plan.</p>';
         }
         if ($flight !== null) {
             renderNextLegFlight($flight);
-        } else {
-            echo '<p><a class="button nav-button" href="https://vamsys.io/">Open vAMSYS</a></p>';
         }
     } elseif ($enabled) {
         echo '<p>Do you want this App to be able to create bookings for you?</p>',
-            '<p>OPS can book your next leg when you send <strong>NEXT <var>ICAO</var></strong> by TELEX in flight.</p>';
+            '<p>Once connected, send ', $example, ' by TELEX while airborne to book your next leg to EDDF.</p>';
     } elseif ($error === '') {
         echo '<p>Next flight booking is disabled.</p>';
     }
     if ($connected || $enabled) {
-        echo '<form method="post" action="', escape($url), '">',
-            '<input type="hidden" name="csrf" value="', escape($csrf), '">',
-            '<button type="submit" name="action" value="', $connected ? 'disconnect' : 'allow', '">',
-            $connected ? 'Disconnect' : 'Allow', '</button></form>';
+        echo '<form class="button-row next-connection-actions" method="post" action="', escape($url), '">',
+            '<input type="hidden" name="csrf" value="', escape($csrf), '">';
+        if ($connected) {
+            $bookingUrl = $flight['booking_url'] ?? 'https://vamsys.io/phoenix/flight-center/book';
+            echo '<a class="button nav-button" rel="noreferrer" href="', escape($bookingUrl), '">',
+                $flight === null ? 'Open vAMSYS' : 'Open VAMSYS booking', '</a>',
+                '<button type="submit" class="delete-button" name="action" value="disconnect">Disconnect</button>';
+        } else {
+            echo '<button type="submit" name="action" value="allow">Allow</button>';
+        }
+        echo '</form>';
     }
     echo '</section>';
     endPage();
@@ -200,6 +206,5 @@ function renderNextLegFlight(array $flight): void
     foreach ($fields as $label => $value) {
         echo '<div><dt>', escape($label), '</dt><dd>', escape($value !== '' ? $value : '—'), '</dd></div>';
     }
-    echo '</dl><a class="button nav-button" rel="noreferrer" href="', escape($flight['booking_url']),
-        '">Open VAMSYS booking</a></div>';
+    echo '</dl></div>';
 }

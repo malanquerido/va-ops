@@ -177,12 +177,20 @@ function runOps(?Http $http = null): never
         if ($historyAircraft === null) {
             page(404, 'No conversation is available for this selection.');
         }
-        $page = (int) (filter_var(field($_GET, 'history_page'), FILTER_VALIDATE_INT, ['options' => [
-            'min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, $preferences['page_size']),
-        ]]) ?: 1);
-        $through = filter_var(field($_GET, 'history_through'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        respond(['history' => composerHistory($log, $historyAircraft, $stations, $conversationUrl . '&action=composer-history&ops_flight=' . $historyFlight,
-            $preferences['page_size'], $page, $through === false ? null : $through, $only, $historyFlight)]);
+        $through = $before = null;
+        if (isset($_GET['history_through'], $_GET['history_before_time'], $_GET['history_before_id'])) {
+            $positive = ['options' => ['min_range' => 1]];
+            $ceiling = filter_var(field($_GET, 'history_through'), FILTER_VALIDATE_INT, $positive);
+            $stamp = filter_var(field($_GET, 'history_before_time'), FILTER_VALIDATE_INT, $positive);
+            $id = filter_var(field($_GET, 'history_before_id'), FILTER_VALIDATE_INT, $positive);
+            if ($ceiling === false || $stamp === false || $id === false || $id > $ceiling) {
+                page(422, 'Invalid conversation history position.');
+            }
+            $through = $ceiling;
+            $before = ['stamp' => $stamp, 'id' => $id];
+        }
+        respond(composerHistory($log, $historyAircraft, $stations, $conversationUrl . '&action=composer-history&ops_flight=' . $historyFlight,
+            $preferences['page_size'], $through, $only, $historyFlight, $before));
     }
     $options = $target === null ? [] : hoppieOptions($hoppie, $target['station'], $target['aircraft'], $only);
     $networks = $target === null ? [] : composerRoutes($options, $target, $sayRecipient, $ambiguous && $only === null);
@@ -306,7 +314,7 @@ function handleFlightInfoRequest(
     respond(['flightInfo' => renderFlightInfo($callsign, $flight, $sources, $station, $presence,
         $snapshot['updated'] ?? time(), $blockedReason === null && $station !== null && $hoppie !== [] && (!$ambiguous || $only !== null)
             && ($liveRoutes !== [] || canOpenFlightTelex($config, $flight, $sources, null)), $key, $linkRoute,
-        $showTelex ? $disabledReason : null, $showTelex && $blockedReason === null)]);
+        $showTelex ? $disabledReason : null)]);
 }
 
 function handleMessageAction(OpsLog $log, array $actor): void

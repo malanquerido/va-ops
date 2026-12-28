@@ -66,6 +66,8 @@ OPS shows a tooltip on controls whose prerequisites are missing. TELEX requires 
 
 Hoppie does not authenticate sender callsigns. Verify sensitive requests independently. Free text and delay reports share one allowance. Commands and other automatic traffic use a separate allowance. The limits below apply independently to each group across all stations and networks, measured at poll time.
 
+Replace `ICAO` in `METAR ICAO` and `NEXT ICAO` with a four-letter airport code. OPS replies with a SYSINFO hint to the literal placeholders or to malformed `METAR` and `DLY` requests when the commands are enabled. Dispatch can still see the original message. OPS interprets `NEXT` as a command only when the rest of the message is exactly four letters. Text such as `NEXT FLIGHT WILL BE DELAYED` goes to dispatch as a regular TELEX.
+
 | Rolling window | Per callsign | All callsigns |
 |---|---:|---:|
 | 1 minute | 15 | 200 |
@@ -82,13 +84,13 @@ Pilots can request different information in one batch. Repeated commands from th
 | 60 seconds each | `STANDINFO`, `TEST` |
 | 120 seconds each | Other commands, including `HELP`, `CONX`, `NEXT`, `DEPINFO`, `ARRINFO` and flight lists |
 
-Free text has no cooldown. OPS discards excess messages and repeated enabled commands before storage. Flights and ACARS show a warning for one hour after the last incoming limit drop. Ask pilots to resend missing reports. Routine command cooldowns do not trigger this warning. The worker logs one summary per affected run without callsigns or message content.
+Free text has no cooldown. OPS discards excess messages and repeated valid commands before storage. Malformed commands use a separate cooldown for SYSINFO hints and remain in ACARS within the incoming limits. Flights and ACARS show a warning for one hour after the last incoming limit drop. Ask pilots to resend missing reports. Routine command cooldowns do not trigger this warning. The worker logs one summary per affected run without callsigns or message content.
 
 Automatic pilot replies and retries share a separate limit of 16 packets per callsign and 160 overall per UTC minute. OPS skips new replies over budget. Queued replies keep their original expiry. Manual dispatcher messages are unaffected.
 
 ## Delay reports and turnarounds
 
-Send `DLY 20 WX` by TELEX to report 20 minutes of delay due to weather. Use 1–999 minutes and an optional short reason. In **ACARS**, select **Type → Open delays**. **Claim** takes responsibility, **Release** hands the report back and **Resolve** closes it. Admins can release another dispatcher's report. Reading or closing a report does not contact the aircraft. The original TELEX remains in the log and can be answered separately. Delay reports do not change the schedule or add minutes to the ETA.
+Send `DLY 20 WX` by TELEX to report 20 minutes of delay due to weather. Use one space after `DLY`, a whole number from 1 to 999 and, optionally, a space followed by the reason. In **ACARS**, select **Type → Open delays**. **Claim** takes responsibility, **Release** hands the report back and **Resolve** closes it. Admins can release another dispatcher's report. Reading or closing a report does not contact the aircraft. The original TELEX remains in the log and can be answered separately. Delay reports do not change the schedule or add minutes to the ETA.
 
 OPS acknowledges delay reports by default when the callsign is reachable. Admins can disable **DLY** in **Pilot requests**. Previously saved choices are preserved. This confirms receipt only. OPS never queues a delay receipt for later delivery.
 
