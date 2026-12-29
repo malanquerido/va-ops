@@ -396,8 +396,6 @@ function exercise(string $directory): void
     exerciseFleet($directory, $settings, $delivery, $cache, $report);
     exerciseUkcp($cache);
     exerciseActiveFlights($cache, $delivery, $report, new OpsLog($directory));
-    exerciseFlightObservations($cache);
-    exercisePirepQueue($cache);
     exerciseDepartureInfo($directory, $cache, $report);
     exercisePegasusReminder($directory, $cache, $report);
     exerciseViffUpdates($directory, $cache, $report);
@@ -2462,69 +2460,6 @@ function exerciseOperationalFlights(string $directory): void
     }
 }
 
-function exercisePirepQueue(Cache $cache): void
-{
-    $http = new FakeHttp([
-        'vAMSYS OAuth' => [['access_token' => 'pirep-queue-fixture', 'expires_in' => 600]],
-        'vAMSYS PIREPs' => [
-            ['data' => [['id' => 123, 'type' => 'claim']]],
-            new ApiFailure('PIREPs unavailable', 503),
-            ['data' => []],
-        ],
-    ]);
-    $vamsys = new Vamsys($http, $cache, 'queue-fixture', 'test-secret', 'ops:read');
-    $vamsys->refreshPirepQueue();
-    expect(Vamsys::hasPendingPireps($cache, 'queue-fixture') && !Vamsys::hasPendingPireps($cache, 'other-airline'),
-        'A pending claim enables the PIREP indicator for the configured airline.');
-    expect($http->calls[1]['query'] === ['page[size]' => 1, 'sort' => '-id', 'filter[status]' => 'failed', 'filter[need_reply]' => 'false'],
-        'Fetch only enough information to detect a report awaiting staff review.');
-    try {
-        $vamsys->refreshPirepQueue();
-    } catch (ApiFailure) {
-        expect(Vamsys::hasPendingPireps($cache, 'queue-fixture'),
-            'Keep the last known queue state during a brief provider outage.');
-    }
-    $vamsys->refreshPirepQueue();
-    expect(!Vamsys::hasPendingPireps($cache, 'queue-fixture'), 'An empty review queue clears the indicator.');
-}
-
-function exerciseFlightObservations(Cache $cache): void
-{
-    $now = time();
-    $takeoff = $now - 3600;
-    $observations = new FlightObservations($cache);
-    $sources = ['vatsim' => true, 'vamsys' => true];
-    $track = ['callsign' => 'EXV750', 'pilot_id' => '456', 'session' => 'original', 'departure' => 'EDDF',
-        'arrival' => 'EGLL', 'stamp' => $now - 1200, 'sample' => ['takeoff_at' => $takeoff, 'phase' => 'Cruising', 'distance' => 130]];
-    $match = ['key' => 'EXV750', 'session' => 'original', 'ready' => true];
-    $history = ['vatsim' => [750 => $match]];
-    $observations->record($sources, ['vatsim' => ['EXV750' => $track]], $history, $history, [750 => ['flight_id' => 24]], $now - 1200);
-    $observations->record($sources, [], [], $history, [], $now - 900);
-    expect($observations->duration('750', $now - 900) === null, 'A disconnect does not complete the flight.');
-
-    $resumed = ['session' => 'new-login', 'stamp' => $now - 600, 'sample' => ['phase' => 'Cruising', 'distance' => 90]] + $track;
-    $history = ['vatsim' => [750 => ['session' => 'new-login'] + $match]];
-    $observations->record($sources, ['vatsim' => ['EXV750' => $resumed]], $history, $history, [750 => ['flight_id' => 24]], $now - 600);
-    $summary = $cache->cached('ops-flight-observation:750:vatsim');
-    expect(($summary['takeoff_at'] ?? null) === $takeoff && ($summary['distance'] ?? null) === 90,
-        'A confirmed reconnect records the latest observation and carries forward the takeoff.');
-
-    $landed = ['stamp' => $now, 'sample' => ['landing_at' => $now, 'phase' => 'Arrived']] + $resumed;
-    $namesake = ['pilot_id' => '987'] + $landed;
-    $observations->record($sources, ['vatsim' => ['EXV750' => $namesake]], [], $history, [], $now);
-    expect($observations->duration('750', $now) === null, 'A different pilot on the old callsign cannot provide the landing.');
-    $observations->record($sources, ['vatsim' => ['EXV750' => $landed]], [], $history, [], $now);
-    $duration = ['seconds' => 3600, 'network' => 'VATSIM'];
-    expect($observations->duration('750', $now) === $duration,
-        'A landing from the previously confirmed session completes the estimate even after vAMSYS disappears.');
-
-    $onGate = ['stamp' => $now + 1800] + $landed;
-    $observations->record($sources, ['vatsim' => ['EXV750' => $onGate]], $history, $history, [750 => ['flight_id' => 24]], $now + 1800);
-    expect($observations->duration('750', $now + 86399) === $duration && $observations->duration('750', $now + 86400) === null,
-        'Completed flight timing expires 24 hours after landing even if the network connection stays active.');
-    $cache->expire('ops-flight-observation:750:vatsim');
-}
-
 function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $report, OpsLog $log): void
 {
     $cache->expire('vatsim');
@@ -2565,13 +2500,11 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         static fn (): array => SayIntentions::flights($http, 'tracker-fixture'), sayTelexEnabled: true,
         airports: new Airports(new FakeHttp(['OurAirports catalogue' => [
             "icao_code,latitude_deg,longitude_deg,elevation_ft\nEDDF,50.0379,8.5622,364\nEGLL,51.47,-0.45,83\n",
-        ]]), $cache), now: $now, registry: $log->registry(), observations: new FlightObservations($cache));
+        ]]), $cache), now: $now, registry: $log->registry());
     $flights = $board->snapshot()['flights'];
     $ids = array_column($flights['EXV123'], 'ops_id');
     expect(count($ids) === 3 && count(array_unique($ids)) === 1,
         'All three confirmed sources share one persisted ID after publication and cache reload.');
-    expect(($cache->cached('ops-flight-observation:654:vatsim')['session'] ?? null) === $logon,
-        'Publishing a confirmed flight also records its latest network observation for PIREP review.');
     $liveSources = ['vatsim' => true, 'vamsys' => true, 'sayintentions' => true];
     expect((new FlightTimes(Flight::fresh($flights['EXV123'], $liveSources)))->departure['value'] === '2350Z',
         'Use the filed EOBT when vIFF has no known TOBT for this flight.');
@@ -3841,7 +3774,6 @@ INI;
     $session = $access->exchange('fixture-code', str_repeat('a', 64));
     $nearExpiry = $session['expires'] - 300;
     expect(OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'message-updates', $nearExpiry) === $session['expires']
-        && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'navigation-updates', $nearExpiry) === $session['expires']
         && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry) === $nearExpiry + 43200
         && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry - 43200) === $session['expires']
         && OpsAccess::sessionExpiryAfterRequest($session, 'POST', 'send', $session['expires']) === $session['expires'],

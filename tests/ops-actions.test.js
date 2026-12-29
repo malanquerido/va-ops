@@ -695,7 +695,7 @@ test('message filters debounce callsign input and replace the listing without na
         removeAttribute: name => readAttributes.delete(name),
     };
     const board = {
-        dataset: { latest: '0', unread: '0', csrf: 'sample-csrf' },
+        dataset: { latest: '0', unread: '0', csrf: 'sample-csrf', refreshSeconds: '240' },
         addEventListener: (event, listener) => { handlers[event === 'change' ? 'boardChange' : 'boardClick'] = listener; },
         querySelectorAll(selector) {
             if (selector === '[data-expand-all]') return [expandAll];
@@ -729,11 +729,7 @@ test('message filters debounce callsign input and replace the listing without na
     let response = { listing: { rows: '<tr></tr>', pagination: '' }, latest: 0, latestMessage: 7, unread: 0 };
     const globals = {
         document: {
-            querySelector: selector => ({
-                '#messages-dashboard': board,
-                '[data-action-notice]': actionNotice.notice,
-                '[data-ops-navigation]': { dataset: { refreshSeconds: '240' }, querySelector: () => null },
-            })[selector] ?? null,
+            querySelector: selector => ({ '#messages-dashboard': board, '[data-action-notice]': actionNotice.notice })[selector] ?? null,
             querySelectorAll: findPreviews,
             addEventListener: (event, listener) => { if (event === 'click') handlers.documentClick = listener; },
         },

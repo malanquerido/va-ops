@@ -55,40 +55,9 @@ nav { justify-content: space-between; }
 .release-notice p { margin: 0; }
 .release-notice form { display: flex; flex-wrap: wrap; gap: .5rem; }
 .release-notice button:last-child { min-width: var(--control-height); }
-.nav-links, .filter-toggle { display: flex; align-items: center; gap: .75rem; }
+.nav-links, .filter-toggle, .session-controls { display: flex; align-items: center; gap: .75rem; }
 .nav-links { flex-wrap: wrap; }
-.nav-links .nav-button { gap: .35rem; white-space: nowrap; }
-.nav-badge {
-    min-width: 1.15rem;
-    padding: 0 .28rem;
-    border-radius: 1rem;
-    background: var(--status-pending);
-    color: #261b0c;
-    text-align: center;
-    font-size: .75rem;
-    font-weight: 700;
-    line-height: 1.35;
-}
-.nav-badge-dot { min-width: 0; width: .5rem; height: .5rem; padding: 0; }
-.session-menu { position: relative; }
-.session-menu summary { gap: .35rem; list-style: none; }
-.session-menu summary::-webkit-details-marker { display: none; }
-.session-controls {
-    position: absolute;
-    z-index: 3;
-    inset-inline-end: 0;
-    margin-top: .35rem;
-    padding: .65rem;
-    width: max-content;
-    max-width: min(18rem, calc(100vw - 2rem));
-    box-sizing: border-box;
-    display: grid;
-    justify-items: start;
-    gap: .5rem;
-    background: #18262e;
-    border: 1px solid #537782;
-    border-radius: .35rem;
-}
+.session-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .session-controls button { white-space: nowrap; }
 .welcome { overflow-wrap: anywhere; }
 .fleet-options { display: grid; gap: .5rem; }
@@ -778,11 +747,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         border-radius: 0;
     }
     main { padding: 1rem; }
-    nav[data-ops-navigation] { gap: .4rem; }
-    .nav-links { flex: 1 0 100%; gap: .3rem; flex-wrap: nowrap; }
-    .nav-links .nav-button { flex: 1 1 0; min-width: 0; padding-inline: .2rem; font-size: .9rem; }
-    .nav-badge { font-size: .7rem; }
-    .session-menu { margin-inline-start: auto; }
+    nav { flex-direction: column; align-items: stretch; }
     :root { --control-height: 2.75rem; }
     .filter-toggle { min-height: 2.75rem; }
     .filter-toggle input { flex-shrink: 0; }
