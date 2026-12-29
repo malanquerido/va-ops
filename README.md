@@ -1,6 +1,6 @@
 # ACARS & OPS
 
-ACARS & OPS is a self-hosted dispatch app for virtual airlines using vAMSYS. It brings company flights, PIREP review and Hoppie TELEX into one dashboard and sends automatic flight updates.
+ACARS & OPS is a self-hosted dispatch app for virtual airlines using vAMSYS. It brings company flights and Hoppie TELEX into one dashboard and sends automatic flight updates.
 
 ![Example Air Flights dashboard with Flight Watch, delays and network status](docs/images/ops-dashboard.png)
 

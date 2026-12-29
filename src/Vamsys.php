@@ -6,9 +6,7 @@ namespace VaAcars;
 
 final class Vamsys
 {
-    public const PIREP_REVIEW_FILTER = ['status' => 'failed', 'need_reply' => 'false'];
     private const BASE_URL = 'https://vamsys.io';
-    private const PIREP_QUEUE_MAX_AGE = 300;
     private const FLEET_MAX_AGE = 86400;
     private const FLEET_COOLDOWN = 60;
     private const FLEET_REFRESH_LEASE = 600;
@@ -136,57 +134,6 @@ final class Vamsys
             throw new ApiFailure("{$service}: invalid page.", service: $service);
         }
         return $page;
-    }
-
-    public function pireps(int $size, string $cursor, array $filters, string $sort): array
-    {
-        $query = ['page[size]' => $size, 'sort' => $sort];
-        foreach ($filters as $field => $value) {
-            $query['filter[' . $field . ']'] = $value;
-        }
-        if ($cursor !== '') {
-            $query['page[cursor]'] = $cursor;
-        }
-        $service = 'vAMSYS PIREPs';
-        $page = $this->get($service, '/pireps', $query);
-        if (!is_array($page['data'] ?? null) || !array_is_list($page['data'])) {
-            throw new ApiFailure("{$service}: missing list.", service: $service);
-        }
-        return $page;
-    }
-
-    public function refreshPirepQueue(): void
-    {
-        $page = $this->pireps(1, '', self::PIREP_REVIEW_FILTER, '-id');
-        $this->cache->store('vamsys-pirep-review:' . $this->clientId,
-            ['pending' => $page['data'] !== []], self::PIREP_QUEUE_MAX_AGE);
-    }
-
-    public static function hasPendingPireps(Cache $cache, string $clientId): bool
-    {
-        return ($cache->cached('vamsys-pirep-review:' . $clientId)['pending'] ?? false) === true;
-    }
-
-    public function pirep(string $id): array
-    {
-        $service = 'vAMSYS PIREP';
-        $report = $this->get($service, '/pireps/' . rawurlencode($id))['data'] ?? null;
-        if (!is_array($report) || (string) ($report['id'] ?? '') !== $id) {
-            throw new ApiFailure("{$service}: missing report.", service: $service);
-        }
-        return $report;
-    }
-
-    public function commentOnPirep(string $id, string $comment, bool $replyRequired): void
-    {
-        $this->authenticatedRequest('vAMSYS PIREP comment', '/pireps/' . rawurlencode($id) . '/comments',
-            json: ['comment' => $comment, 'mark_required' => $replyRequired]);
-    }
-
-    public function decidePirep(string $id, bool $accept): void
-    {
-        $decision = $accept ? '/accept' : '/reject';
-        $this->authenticatedRequest('vAMSYS PIREP decision', '/pireps/' . rawurlencode($id) . $decision, form: []);
     }
 
     public function activities(): iterable
@@ -327,17 +274,11 @@ final class Vamsys
 
     private function get(string $service, string $endpoint, array $query = []): array
     {
-        return jsonResponse($this->authenticatedRequest($service, $endpoint, $query), $service);
-    }
-
-    private function authenticatedRequest(string $service, string $endpoint, array $query = [],
-        ?array $form = null, ?array $json = null): string
-    {
         $key = 'vamsys-oauth:' . hash('sha256', $this->clientId . "\0" . $this->secret . "\0" . $this->scope);
         $cached = $this->cache->cached($key);
         $token = $cached['token'] ?? $this->issueToken($key);
         try {
-            return $this->request($service, $endpoint, $token, $query, $form, $json);
+            return $this->request($service, $endpoint, $token, $query);
         } catch (ApiFailure $error) {
             if ($error->status !== 401) {
                 throw $error;
@@ -346,21 +287,19 @@ final class Vamsys
             if ($cached === null) {
                 throw $error;
             }
-            return $this->request($service, $endpoint, $this->issueToken($key), $query, $form, $json);
+            return $this->request($service, $endpoint, $this->issueToken($key), $query);
         }
     }
 
-    private function request(string $service, string $endpoint, string $token, array $query, ?array $form,
-        ?array $json): string
+    private function request(string $service, string $endpoint, string $token, array $query): array
     {
-        return $this->http->request(
+        $body = $this->http->request(
             $service,
             self::BASE_URL . '/api/v3/operations' . $endpoint,
             $query,
-            form: $form,
-            headers: ['Accept: application/json', 'Authorization: Bearer ' . $token],
-            json: $json,
+            headers: ['Accept: application/json', 'Authorization: Bearer ' . $token]
         );
+        return jsonResponse($body, $service);
     }
 
     private function issueToken(string $key): string

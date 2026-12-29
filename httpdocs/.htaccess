@@ -1,7 +1,7 @@
 RewriteEngine On
 RewriteRule ^vamsys$ index.php [NC,END]
-RewriteRule ^(flights|acars|settings|pireps)/$ $1 [R=308,L]
-RewriteRule ^(?:flights|acars|settings|pireps)$ index.php [END]
+RewriteRule ^(flights|acars|settings)/$ $1 [R=308,L]
+RewriteRule ^(?:flights|acars|settings)$ index.php [END]
 
 <IfModule mod_headers.c>
     Header onsuccess unset Strict-Transport-Security "expr=%{HTTPS} == 'on'"

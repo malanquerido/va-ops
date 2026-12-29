@@ -2,7 +2,7 @@
 
 ## Setup
 
-1. Install PHP 8.2 or newer with `curl` and `sqlite3`. Enable `sodium` in the web and CLI PHP installations for OPS and in the CLI for deployment smoke checks. Serve `httpdocs/` as the HTTPS document root and give PHP and cron access to the private runtime directories. On Apache, enable `mod_rewrite` and allow `FileInfo` overrides for `httpdocs/.htaccess`. On other servers, route `/flights`, `/acars`, `/pireps`, `/settings` and `/vamsys` to `index.php` and preserve the query string.
+1. Install PHP 8.2 or newer with `curl` and `sqlite3`. Enable `sodium` in the web and CLI PHP installations for OPS and in the CLI for deployment smoke checks. Serve `httpdocs/` as the HTTPS document root and give PHP and cron access to the private runtime directories. On Apache, enable `mod_rewrite` and allow `FileInfo` overrides for `httpdocs/.htaccess`. On other servers, route `/flights`, `/acars`, `/settings` and `/vamsys` to `index.php` and preserve the query string.
 2. Copy `.env.example` to `.env`. Set `CALLSIGN_PREFIXES` and configure [OPS sign-in](configuration.md#set-up-ops-sign-in). For TELEX, set `HOPPIE_LOGON_VATSIM`, `HOPPIE_LOGON_IVAO`, or both. Leave `CALLSIGN_STATION_ROUTES` empty to use a station such as `DLHOPS` for `DLH` callsigns.
 3. Run `php cli.php check` to validate configuration and initialize SQLite. Schedule `cron.php` using the [worker setup](#schedule-the-worker).
 4. Keep the supplied `.maintenance` marker in the project root and set `MAINTENANCE=0` when ready. The next scheduled run checks the deployment and clears the marker on success. Then verify OPS sign-in.
