@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace VaAcars;
 
 const PIREP_SORT_LABELS = ['id' => 'ID', 'pilot_id' => 'Pilot', 'created_at' => 'Filed', 'points' => 'Points', 'bonus_sum' => 'Bonus'];
+const PIREP_PILOT_QUERY_LIMIT = 120;
 const PIREP_STATUSES = [
     '' => 'All statuses', 'pending' => 'Pending review', 'awaiting' => 'Awaiting pilot',
     'accepted' => 'Accepted', 'rejected' => 'Rejected',
@@ -14,15 +15,23 @@ const PIREP_STATUSES = [
 function pirepListQuery(): array
 {
     $query = [];
-    foreach (['id', 'pilot_id'] as $name) {
-        $id = trim(field($_GET, $name));
-        if ($id === '') {
-            continue;
-        }
+    $id = trim(field($_GET, 'id'));
+    if ($id !== '') {
         if (!validBookingId($id)) {
-            page(422, 'Enter a valid ' . ($name === 'id' ? 'PIREP ID.' : 'pilot ID.'));
+            page(422, 'Enter a valid PIREP ID.');
         }
-        $query[$name] = $id;
+        $query['id'] = $id;
+    }
+    $legacyPilotId = !isset($_GET['pilot']);
+    $pilot = trim(field($_GET, $legacyPilotId ? 'pilot_id' : 'pilot'));
+    if ($pilot !== '') {
+        if (($legacyPilotId || ctype_digit($pilot)) && !validBookingId($pilot)) {
+            page(422, 'Enter a valid pilot ID.');
+        }
+        if (!preg_match('/\A[^\p{Cc}]{1,' . PIREP_PILOT_QUERY_LIMIT . '}\z/u', $pilot)) {
+            page(422, 'Enter a pilot name of up to ' . PIREP_PILOT_QUERY_LIMIT . ' characters.');
+        }
+        $query['pilot'] = $pilot;
     }
     $callsign = trim(field($_GET, 'callsign'));
     if ($callsign !== '') {
@@ -34,7 +43,10 @@ function pirepListQuery(): array
     if (field($_GET, 'type') === 'claim') {
         $query['type'] = 'claim';
     }
-    $filters = $query;
+    $filters = array_diff_key($query, ['pilot' => true]);
+    if (validBookingId($pilot)) {
+        $filters['pilot_id'] = $pilot;
+    }
     $status = field($_GET, 'status');
     if ($status !== '' && isset(PIREP_STATUSES[$status])) {
         $query['status'] = $status;

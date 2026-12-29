@@ -46,8 +46,14 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
     }
 
     [$query, $filters, $sort] = pirepListQuery();
+    $searchingPilotName = isset($query['pilot']) && !isset($filters['pilot_id']);
+    $pilotMatches = $searchingPilotName ? $vamsys->pirepPilotsByName($query['pilot']) : null;
+    if ($pilotMatches !== null && count($pilotMatches) === 1) {
+        $filters['pilot_id'] = (string) array_key_first($pilotMatches);
+    }
     try {
-        $listing = $vamsys->pireps($preferences['page_size'], $cursor, $filters, $sort);
+        $listing = $searchingPilotName && !isset($filters['pilot_id']) ? null
+            : $vamsys->pireps($preferences['page_size'], $cursor, $filters, $sort);
     } catch (ApiFailure $error) {
         $message = pirepProviderError($error);
         if ($action === 'pirep-list') {
@@ -62,17 +68,22 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
         endPage('ops-feedback.js', 'ops.js');
     }
     $checkedAt = time();
-    $pilots = [];
-    foreach ($listing['data'] as $report) {
+    $pilots = $pilotMatches ?? [];
+    foreach ($listing['data'] ?? [] as $report) {
         $pilotId = $report['pilot_id'] ?? null;
         if (validBookingId($pilotId) && !array_key_exists($pilotId, $pilots)) {
             $pilots[$pilotId] = $vamsys->pilotDisplay((string) $pilotId);
         }
     }
-    if ($action === 'pirep-list') {
-        ob_start();
+    ob_start();
+    if ($listing === null) {
+        renderPirepPilotMatches($pilotMatches, $query);
+    } else {
         renderPirepList($listing, $query, $actor, $reviewEnabled, $pilots);
-        respond(['listing' => ob_get_clean(), 'checkedUtc' => gmdate('H:i', $checkedAt)]
+    }
+    $results = ob_get_clean();
+    if ($action === 'pirep-list') {
+        respond(['listing' => $results, 'checkedUtc' => gmdate('H:i', $checkedAt)]
             + opsNavigationStatus(opsConfig(), true, $actor['id']));
     }
 
@@ -81,9 +92,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
     echo '<section id="pireps-dashboard" aria-label="Pilot reports" data-filter-panel>';
     renderDashboardHeading('PIREPs', $checkedAt);
     renderPirepFilters($query, true);
-    echo '<div data-pirep-list>';
-    renderPirepList($listing, $query, $actor, $reviewEnabled, $pilots);
-    echo '</div></section>';
+    echo '<div data-pirep-list>', $results, '</div></section>';
     renderPirepDialog($csrf, $reviewEnabled);
     endPage('ops-disabled.js', 'ops-feedback.js', 'ops.js');
 }
@@ -108,17 +117,39 @@ function renderPirepFilters(array $query, bool $mobileToggle = false): void
     if (isset($query['sort'])) {
         echo '<input type="hidden" name="sort" value="', escape($query['sort']), '">';
     }
-    foreach (['callsign' => 'Callsign', 'id' => 'PIREP ID', 'pilot_id' => 'Pilot ID'] as $name => $label) {
+    foreach (['callsign' => 'Callsign', 'id' => 'PIREP ID'] as $name => $label) {
         echo '<label>', escape($label), '<input name="', $name, '" value="', escape($query[$name] ?? ''), '" size="11"',
             $name === 'callsign' ? ' maxlength="16" spellcheck="false"' : ' maxlength="20" inputmode="numeric" pattern="[1-9][0-9]{0,19}"',
             '></label>';
     }
-    echo '<label>Status<select name="status">';
+    echo '<label>Pilot<input name="pilot" value="', escape($query['pilot'] ?? ''), '" size="11" maxlength="',
+        PIREP_PILOT_QUERY_LIMIT, '" placeholder="Name or ID" spellcheck="false"></label><label>Status<select name="status">';
     renderOptions(PIREP_STATUSES, $query['status'] ?? '');
     echo '</select></label><label>Report type<select name="type">';
     renderOptions(['' => 'All types', 'claim' => 'Manual'], $query['type'] ?? '');
     echo '</select></label><div class="button-row"><button>Search</button><a class="button" href="',
         escape(pirepListUrl($sort)), '">Clear filters</a></div></form>';
+}
+
+/** @param array<int|string, array{name: string, username: string}>|null $matches */
+function renderPirepPilotMatches(?array $matches, array $query): void
+{
+    if ($matches === null) {
+        echo '<p>Pilot name search is available once the vAMSYS pilot directory has loaded. You can search by pilot ID now.</p>';
+        return;
+    }
+    if ($matches === []) {
+        echo '<p>No pilots match this name.</p>';
+        return;
+    }
+    $visible = array_slice($matches, 0, 20, true);
+    echo '<p>Choose a pilot to see their PIREPs.', count($matches) > count($visible) ? ' Enter more of the name to narrow the results.' : '', '</p><ul>';
+    foreach ($visible as $id => $pilot) {
+        $query['pilot'] = (string) $id;
+        $label = $pilot['name'] . ($pilot['username'] === '' ? '' : ' · ' . $pilot['username']) . ' · #' . $id;
+        echo '<li><a href="', escape(pirepListUrl($query)), '">', escape($label), '</a></li>';
+    }
+    echo '</ul>';
 }
 
 function renderPirepPilot(?array $pilot, mixed $id): void

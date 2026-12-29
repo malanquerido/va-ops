@@ -12,7 +12,7 @@
 
 - **PIREPs** — Browse reports and point totals, accept or reject with a comment, and request a pilot reply. Observed flight times for confirmed network matches are available for 24 hours after landing. [Dispatcher guide](docs/ops-guide.md#review-pireps)
 - **PIREP review controls** — Search and sort reports, and reserve self-approval for OPS admins.
-- **Navigation** — See unread TELEX and pending PIREPs in the page controls. Swipe the single navigation row on mobile to reach Settings and Sign out.
+- **Navigation** — See unread TELEX and pending PIREPs in the page controls. Swipe the single navigation row on mobile to reach Settings and Sign out, with the scrollbar hidden.
 - **PIREP layout and settings** — Show linked pilot names, collapse filters on mobile, and let admins enable PIREPs or restrict review to admins.
 - **NEXT by TELEX** — Book a follow-on flight with the same aircraft using the existing Pilot API client, then open it in vAMSYS. [Pilot guide](docs/ops-guide.md#book-the-next-flight-by-telex)
 
@@ -30,6 +30,7 @@
 - **Flights and ACARS layout** — Keep network groups aligned, show Hoppie consistently and place the last update beside each dashboard heading.
 - **Page navigation** — Label page selectors with the current page and total, and show previous and next arrows when there are multiple pages.
 - **PIREP details** — Open the overlay immediately with the same loading animation as FLT INFO.
+- **PIREP pilot search** — Find reports by pilot ID or name in the Pilot filter.
 - **Dashboard controls** — Use the same sort controls on Flights and ACARS and a thin keyboard focus outline for sorting and flight views.
 - **Gate departure** — Keep planned times during Pegasus preflight despite early network movement and prefer the Pegasus departure report when available.
 - **TELEX history** — Load earlier messages into the open conversation.
