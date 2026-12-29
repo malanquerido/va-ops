@@ -239,7 +239,10 @@ grep -qF '>Show pending</a>' "$dir/body"
 grep -qF 'data-label="Pilot"' "$dir/body"
 if grep -qF 'Review requires PIREP write permissions' "$dir/body"; then exit 1; fi
 grep -qF 'data-label="Points">0</td><td data-label="Bonus points">17</td>' "$dir/body"
-grep -qF 'href="./pireps?cursor=next-page"' "$dir/body"
+grep -qF 'class="message-pages" aria-label="PIREP pages"' "$dir/body"
+grep -qF 'data-current-page="1" aria-label="PIREP page (Page 1)"' "$dir/body"
+grep -qF '<option value="2:next-page">Page 2</option>' "$dir/body"
+grep -qF 'href="./pireps?pirep_page=2%3Anext-page#pireps-dashboard"' "$dir/body"
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 [[ $(request "$pirep_fixture" -b "$cookie" -d 'csrf=fixture') == 403 ]]
 [[ $(request "$pirep_fixture&action=pirep-pilot&pilot_id=456" -b "$cookie" -H 'Accept: application/json') == 200 ]]
@@ -261,9 +264,12 @@ grep -qF 'href="./pireps?pilot=456&amp;type=claim">Example Dispatcher · EXV456 
 grep -qF 'href="./pireps?pilot=123&amp;type=claim">Example Pilot · EXV123 · #123</a>' "$dir/body"
 if grep -qF 'data-pirep-id=' "$dir/body"; then exit 1; fi
 [[ $(request "$pirep_fixture&pilot=example+dispatcher&callsign=exv10&sort=-points" -b "$cookie") == 200 ]]
-grep -qF 'href="./pireps?pilot=example+dispatcher&amp;callsign=EXV10&amp;sort=-points&amp;cursor=next-page"' "$dir/body"
+grep -qF 'href="./pireps?pilot=example+dispatcher&amp;callsign=EXV10&amp;sort=-points&amp;pirep_page=2%3Anext-page#pireps-dashboard"' "$dir/body"
 [[ $(grep -oE 'data-pirep-id="[0-9]+"' "$dir/body" | head -1) == 'data-pirep-id="108"' ]]
-[[ $(request "$pirep_fixture&pilot=example+dispatcher&callsign=EXV10&sort=-points&cursor=next-page" -b "$cookie") == 200 ]]
+[[ $(request "$pirep_fixture&pilot=example+dispatcher&callsign=EXV10&sort=-points&pirep_page=2%3Anext-page" -b "$cookie") == 200 ]]
+grep -qF '<option value="2:next-page" selected>Page 2</option>' "$dir/body"
+grep -qF 'href="./pireps?pilot=example+dispatcher&amp;callsign=EXV10&amp;sort=-points&amp;pirep_page=1#pireps-dashboard"' "$dir/body"
+grep -qF 'aria-label="Next page" title="Next page" role="link" aria-disabled="true"' "$dir/body"
 grep -qF 'data-pirep-id="102"' "$dir/body"
 if grep -qF 'data-pirep-id="101"' "$dir/body"; then exit 1; fi
 [[ $(request "$pirep_fixture&pilot=J%C3%96RG" -b "$cookie") == 200 ]]
@@ -303,7 +309,7 @@ grep -qF 'Only OPS admins can manage PIREPs.' "$dir/body"
 [[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=pireps_admins_only') == 204 ]]
 [[ $(request "$dispatcher_settings" -b "$cookie") == 200 ]]
 [[ $(request "$pirep_fixture&pilot_id=456&callsign=exv10&sort=-points" -b "$cookie") == 200 ]]
-grep -qF 'href="./pireps?pilot=456&amp;callsign=EXV10&amp;sort=-points&amp;cursor=next-page"' "$dir/body"
+grep -qF 'href="./pireps?pilot=456&amp;callsign=EXV10&amp;sort=-points&amp;pirep_page=2%3Anext-page#pireps-dashboard"' "$dir/body"
 [[ $(grep -oE 'data-pirep-id="[0-9]+"' "$dir/body" | head -1) == 'data-pirep-id="108"' ]]
 [[ $(request "$pirep_fixture&pilot_id=456&callsign=EXV10&sort=-points&cursor=next-page" -b "$cookie") == 200 ]]
 grep -qF 'EXV102' "$dir/body"
@@ -352,7 +358,8 @@ done
 [[ $(request "$pirep_fixture&cursor=next-page" -b "$cookie") == 200 ]]
 grep -qF 'EXV105' "$dir/body"
 [[ $(grep -oF 'class="message-origin">Manual<' "$dir/body" | wc -l) == 4 ]]
-grep -qF 'href="./pireps?cursor=first-page"' "$dir/body"
+grep -qF 'data-current-page="0:next-page" aria-label="PIREP page (Current page)"' "$dir/body"
+grep -qF 'href="./pireps?pirep_page=0%3Afirst-page#pireps-dashboard"' "$dir/body"
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 revision=$(grep -oE 'data-pirep-id="105" data-revision="[a-f0-9]{64}"' "$dir/body" | cut -d '"' -f 4)
 [[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&id=105&decision=accept&revision=$revision&comment=Example") == 403 ]]

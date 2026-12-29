@@ -7,7 +7,6 @@ namespace VaAcars;
 function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, array $preferences, bool $reviewEnabled,
     FlightObservations $observations): never {
     $action = field($_GET, 'action');
-    $cursor = field($_GET, 'cursor');
     if ($action === 'pirep-pilot') {
         $pilotId = field($_GET, 'pilot_id');
         if (!validBookingId($pilotId)) {
@@ -41,10 +40,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
         renderPirepDetail($report, $actor, $reviewEnabled, $duration, $pilot);
         respond(['detail' => ob_get_clean()]);
     }
-    if (strlen($cursor) > 1024) {
-        page(422, 'Invalid PIREP paging cursor.');
-    }
-
+    [$page, $cursor] = pirepPageRequest();
     [$query, $filters, $sort] = pirepListQuery();
     $searchingPilotName = isset($query['pilot']) && !isset($filters['pilot_id']);
     $pilotMatches = $searchingPilotName ? $vamsys->pirepPilotsByName($query['pilot']) : null;
@@ -80,6 +76,9 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
         renderPirepPilotMatches($pilotMatches, $query);
     } else {
         renderPirepList($listing, $query, $actor, $reviewEnabled, $pilots);
+        if ($listing['data'] !== [] || $cursor !== '') {
+            renderPirepPagination($listing['meta'] ?? [], $query, $page, $cursor);
+        }
     }
     $results = ob_get_clean();
     if ($action === 'pirep-list') {
@@ -262,20 +261,47 @@ function renderPirepList(array $listing, array $query, array $actor, bool $revie
         }
         echo '</tbody></table></div>';
     }
-
-    $previous = pirepCursorUrl($listing['meta']['prev_cursor'] ?? null, $query);
-    $next = pirepCursorUrl($listing['meta']['next_cursor'] ?? null, $query);
-    if ($previous !== null || $next !== null) {
-        echo '<div class="message-pages" role="group" aria-label="PIREP pages">';
-        renderPageLink($previous, true);
-        renderPageLink($next, false);
-        echo '</div>';
-    }
 }
 
-function pirepCursorUrl(mixed $cursor, array $query): ?string
+function renderPirepPagination(array $meta, array $query, ?int $page, string $cursor): void
 {
-    return is_string($cursor) && $cursor !== '' ? pirepListUrl($query + ['cursor' => $cursor]) : null;
+    $url = pirepListUrl($query) . '#pireps-dashboard';
+    $previousCursor = field($meta, 'prev_cursor');
+    $nextCursor = field($meta, 'next_cursor');
+    $previous = match (true) {
+        $page === 1 => null,
+        $page === 2 => '1',
+        $previousCursor === '' => null,
+        default => ($page === null ? 0 : $page - 1) . ':' . $previousCursor,
+    };
+    $next = $nextCursor === '' ? null : ($page === null ? 0 : $page + 1) . ':' . $nextCursor;
+    $selected = $cursor === '' ? '1' : ($page ?? 0) . ':' . $cursor;
+    $label = match (true) {
+        $page === null => 'Current page',
+        $page === 1 && $next === null => 'Page 1 of 1',
+        default => 'Page ' . $page,
+    };
+    $options = ['1' => 'Page 1'];
+    if ($previous !== null) {
+        $options[$previous] = $page === null ? 'Previous page' : 'Page ' . ($page - 1);
+    }
+    $options[$selected] = $label;
+    if ($next !== null) {
+        $options[$next] = $page === null ? 'Next page' : 'Page ' . ($page + 1);
+    }
+    $singlePage = count($options) === 1;
+
+    echo '<form method="get" action="./pireps#pireps-dashboard" class="message-pages" aria-label="PIREP pages">';
+    foreach ($query as $name => $value) {
+        echo '<input type="hidden" name="', escape($name), '" value="', escape($value), '">';
+    }
+    renderPagePicker(PIREP_PAGE_PARAMETER, $url, 'PIREP page (' . $label . ')', $selected, $options,
+        $previous === null ? null : opsPageUrl($url, PIREP_PAGE_PARAMETER, $previous),
+        $next === null ? null : opsPageUrl($url, PIREP_PAGE_PARAMETER, $next), $singlePage);
+    if (!$singlePage) {
+        echo '<noscript><button type="submit">Go</button></noscript>';
+    }
+    echo '</form>';
 }
 
 function renderPirepDecisionButtons(string $id, bool $includeReply, ?string $approvalBlocker): void
