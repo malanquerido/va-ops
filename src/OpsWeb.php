@@ -21,7 +21,7 @@ function opsConfig(): Config
 function opsCache(): Cache
 {
     static $cache;
-    return $cache ??= new Cache(opsConfig()->databaseDirectory());
+    return $cache ??= new Cache(opsConfig()->dataDirectory());
 }
 
 function redirect(string $url): never

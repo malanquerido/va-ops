@@ -34,26 +34,27 @@ function fleetSettings(
         completeSettingsSave($url . '?notice=preferences-saved');
     }
     $nextEnabled = !isset($unavailable['NEXT']) && $settings->telexEnabled('NEXT');
-    if ($method === 'POST' && $option === 'personal_next') {
+    if ($method === 'POST' && $option === 'booking_access') {
         if (!isset($actor['airline'])) {
             page(409, 'Your vAMSYS pilot account could not be identified.');
         }
-        $store = new NextLegStore($config);
+        $connections = new VamsysPilotConnections($config);
         if (!$enabled) {
-            $store->stopBookings($actor['id'], $actor['airline']);
-            redirect($url . '?notice=next-disconnected');
+            $connections->stopBookings($actor['id'], $actor['airline']);
+            redirect($url . '?notice=booking-access-disabled');
         }
         if (!$nextEnabled) {
             page(409, 'Next flight booking is disabled.');
         }
-        if ($store->connection($actor['id'], $actor['airline']) !== null) {
+        $grant = $connections->connection($actor['id'], $actor['airline']);
+        if (Config::hasNextPilotScopes($grant['scope'] ?? '')) {
             redirect($url);
         }
-        startNextLegSession($config);
-        beginNextLegConsent($config, PilotOAuth::configured($http, $config), $actor);
+        startVamsysConnectionSession($config);
+        beginVamsysConsent($config, PilotOAuth::configured($http, $config), $actor);
     }
     $nextConnected = isset($actor['airline'])
-        ? (new NextLegStore($config))->connection($actor['id'], $actor['airline']) !== null : null;
+        ? Config::hasNextPilotScopes((new VamsysPilotConnections($config))->connection($actor['id'], $actor['airline'])['scope'] ?? '') : null;
     if (!$actor['admin'] && $method === 'POST') {
         page(403, 'Only OPS admins can change dispatch settings.');
     }
@@ -84,8 +85,8 @@ function fleetSettings(
         'pireps-saved' => 'PIREP settings saved.',
         'template-saved' => 'TELEX template saved.',
         'template-deleted' => 'TELEX template deleted.',
-        'next-connected' => 'vAMSYS booking access enabled.',
-        'next-disconnected' => 'vAMSYS booking access disabled.',
+        'booking-access-enabled' => 'vAMSYS booking access enabled.',
+        'booking-access-disabled' => 'vAMSYS booking access disabled.',
         default => '',
     };
     if (!$actor['admin']) {

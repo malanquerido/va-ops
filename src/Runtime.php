@@ -10,14 +10,15 @@ function loadRuntime(string $entry): void
 {
     $core = ['Schema', 'Config', 'Http', 'Cache', 'Hoppie', 'Ivao', 'FlightPhase', 'FlightForecast', 'MatchRules', 'MatchState', 'FlightDestination', 'FlightMatching', 'FlightRegistry', 'Flight', 'FlightTimes', 'RecipientResolver', 'ActiveFlights'];
     $web = ['WebSecurity', 'OpsWeb', 'OpsPage'];
-    $next = ['PilotOAuth', 'VamsysTokenCipher', 'NextLegStore', 'NextLeg'];
+    $pilotAuth = ['PilotOAuth', 'VamsysTokenCipher', 'VamsysPilotConnections'];
+    $next = ['NextLegStore', 'NextLeg'];
     $modules = match ($entry) {
         'ops-bootstrap' => $web,
-        'ops' => [...$web, ...$core, ...$next, 'NextLegConnect', 'NextLegPreview', 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
+        'ops' => [...$web, ...$core, ...$pilotAuth, ...$next, 'VamsysConnect', 'NextLegPreview', 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
             'OpsAccess', 'OpsAuthorization', 'OpsRequest', 'OpsDispatch', 'OpsSettingsRequest', 'OpsPirepsRequest', 'FlightObservations',
             'OpsDashboard', 'OpsNetworks', 'OpsFlightsView', 'OpsAcarsView', 'OpsComposerView', 'OpsSettingsView', 'OpsPirepsView',
             'FlightInfo', 'ReleaseUpdates'],
-        'cli' => [...$core, ...$next, 'DatabaseBackups', 'MigrationRunner', 'AircraftSpeeds', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
+        'cli' => [...$core, ...$pilotAuth, ...$next, 'DatabaseBackups', 'MigrationRunner', 'AircraftSpeeds', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
             'TelexLimits', 'Requests', 'Airports', 'Arrivals', 'PegasusReminder', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',
             'FlightFeeds', 'FlightObservations', 'OpsWorker', 'PublicEvents', 'CronHealth', 'InstallCheck', 'ReleaseUpdates', 'BookingBoard', 'Timetable', 'Connections'],
         'public-flights' => [...$core, 'PublicFlights'],

@@ -90,7 +90,7 @@ jobs:
               exit 1
             fi
           done
-          for runtime_dir in db sessions; do
+          for runtime_dir in data sessions; do
             test -f "$runtime_dir/.gitkeep"
             if [[ -n "$(find "$runtime_dir" -mindepth 1 ! -path "$runtime_dir/.gitkeep" -print -quit)" ]]; then
               echo "Unexpected runtime files in $runtime_dir"

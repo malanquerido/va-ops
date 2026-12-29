@@ -4,8 +4,10 @@
 .well-known/
 
 # Runtime data
-/db/*
-!/db/.gitkeep
+/data/*
+!/data/.gitkeep
+# Protect runtime files that have not yet been moved during an upgrade.
+/db/
 /sessions/*
 !/sessions/.gitkeep
 *.sqlite3

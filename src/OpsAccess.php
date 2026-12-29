@@ -53,9 +53,11 @@ final class OpsAccess
 
     public function unsealSession(array $stored, string $sessionId): ?array
     {
+        if (array_intersect_key($stored, self::TOKEN_FIELDS)) {
+            return null;
+        }
         if (!array_key_exists('encrypted_tokens', $stored)) {
-            // Read shared grants and sessions written before OPS token encryption.
-            return isset($stored['pilot_connection']) || is_string($stored['token'] ?? null) ? $stored : null;
+            return isset($stored['pilot_connection']) ? $stored : null;
         }
         if (!is_string($stored['encrypted_tokens']) || isset($stored['pilot_connection'])) {
             return null;
@@ -76,16 +78,16 @@ final class OpsAccess
             return null;
         }
         if (isset($session['pilot_connection'])) {
-            if (!$this->config->nextLegReady()) {
+            if (!$this->config->vamsysConnectionReady()) {
                 return null;
             }
-            $store = new NextLegStore($this->config);
-            $connection = $store->browserConnection($session['pilot_connection'], $now);
+            $connections = new VamsysPilotConnections($this->config);
+            $connection = $connections->connectionById($session['pilot_connection'], $now);
             if ($connection === null) {
                 return null;
             }
             try {
-                $token = $store->pilotToken($this->oauth, $connection, $now);
+                $token = $connections->pilotToken($this->oauth, $connection, $now);
             } catch (ApiFailure $error) {
                 if ($connection['token_expires'] <= $now) {
                     throw $error;
@@ -130,21 +132,21 @@ final class OpsAccess
     }
 
     /** Save the booking grant only after dispatcher access has been verified. */
-    public function rememberNextConsent(array $session, array $profile): ?string
+    public function rememberVamsysConsent(array $session, array $profile): ?string
     {
         $pilot = $profile['pilot_id'] ?? $profile['id'] ?? null;
         $airline = $profile['airline_id'] ?? null;
         if (!validBookingId($pilot) || !validBookingId($airline)
             || !empty($profile['banned']) || empty($session['refresh_token'])
             || !Config::hasNextPilotScopes($session['scope'] ?? '')
-            || !NextLeg::enabled($this->config, new Settings($this->config->databaseDirectory()))) {
+            || !NextLeg::enabled($this->config, new Settings($this->config->dataDirectory()))) {
             return null;
         }
-        $tokens = array_intersect_key($session, ['token' => true, 'refresh_token' => true, 'token_expires' => true]);
-        return (new NextLegStore($this->config))->connect((string) $pilot, (string) $airline, $tokens, onSignIn: true);
+        $tokens = array_intersect_key($session, ['token' => true, 'refresh_token' => true, 'token_expires' => true, 'scope' => true]);
+        return (new VamsysPilotConnections($this->config))->connect((string) $pilot, (string) $airline, $tokens, onSignIn: true);
     }
 
-    /** @return array{id: string, name: string, admin: bool, airline?: string}|null */
+    /** @return array{id: string, name: string, admin: bool, username?: string, airline?: string}|null */
     public function actor(string $token, ?array $profile = null): ?array
     {
         $profile ??= $this->profile($token);
@@ -171,6 +173,7 @@ final class OpsAccess
         $name = is_string($record['name'] ?? null) ? trim($record['name']) : '';
         $airline = $profile['airline_id'] ?? null;
         return ['id' => (string) $pilot, 'name' => $name === '' ? $username : $name, 'admin' => $admin]
+            + (Vamsys::validPilotUsername($username) ? ['username' => $username] : [])
             + (validBookingId($airline) ? ['airline' => (string) $airline] : []);
     }
 }

@@ -63,7 +63,7 @@ function checkInstallation(Config $config, bool $smoke): int
     $liveDataMaxAgeSeconds = $config->liveDataMaxAgeSeconds();
     $http = new CurlHttp();
     $stations = array_values(array_unique($config->routes()));
-    $directory = $config->databaseDirectory();
+    $directory = $config->dataDirectory();
     $opsEnabled = $config->opsReady();
     if ($smoke) {
         require_once dirname(__DIR__) . '/tests/regression.php';

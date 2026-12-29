@@ -80,6 +80,14 @@ function renderDashboardHeading(string $title, ?int $updated): void
     echo '</header>';
 }
 
+function renderClearFiltersLink(string $url): void
+{
+    echo '<a class="filter-icon" data-clear-filters href="', escape($url), '" aria-label="Clear filters" title="Clear filters">',
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"',
+        ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">',
+        '<path d="M4 5v5h5M4.5 10a8 8 0 1 1 1 7"/></svg></a>';
+}
+
 function renderOpsPage(
     OpsLog $log,
     string $csrf,

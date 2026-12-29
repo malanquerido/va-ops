@@ -4,9 +4,10 @@
 
 ### Before upgrading
 
+- **Runtime data** — Move an existing `db/` directory to `data/` before deploying. Keep its databases, key, and backups together. [Upgrade procedure](docs/database-upgrades.md#deploying-a-release)
 - **Required configuration** — Add missing settings and replace blank required values using [.env.example](.env.example). Run `php cli.php check` before deployment. [Configuration reference](docs/configuration.md#environment-variables)
-- **NEXT configuration** — Add `flights:read flights:write` to `VAMSYS_PILOT_SCOPE` and allow both in Orwell to use NEXT. [NEXT setup](docs/configuration.md#configure-next-bookings)
-- **OPS sign-in** — Enable PHP Sodium to protect session tokens. [Deployment guide](docs/deployment.md#setup)
+- **NEXT configuration** — Allow `identity:networks`, `flights:read` and `flights:write` in `VAMSYS_PILOT_SCOPE` and Orwell. Renew existing NEXT grants to allow the network ID check. [NEXT setup](docs/admin-guide.md#configure-next-bookings)
+- **OPS sign-in** — Enable PHP Sodium to protect session tokens. [Deployment guide](docs/quick-setup.md#prepare-the-host)
 
 ### New
 
@@ -22,27 +23,33 @@
 - **ACARS logon** — Include the configured acknowledgement in waiting DEPINFO when both can be sent together.
 - **ARRINFO** — Show the transition level from VATSIM or IVAO ATIS below the weather when available.
 - **vAMSYS access** — Disable features when their required OAuth scopes are missing. [Scope reference](docs/configuration.md#vamsys-oauth-scopes)
-- **Pilot requests** — Show italic command arguments in OPS settings for NEXT, METAR and DLY.
+- **Pilot requests** — Show commands in inline TELEX boxes with italic arguments for NEXT, METAR and DLY.
 - **Command formats** — Reply with a SYSINFO hint for malformed METAR and DLY requests and for the literal `NEXT ICAO`. Treat other text beginning with `NEXT` as free text unless it matches `NEXT` followed by exactly four letters.
 - **NEXT connection** — Open `/vamsys` to connect, see a TELEX example and go directly to booking in Phoenix.
+- **Browser sessions** — Use `vaops_login` for OPS sign-in and `vaops_vamsys` for the pilot connection under `sessions/vamsys/`. Sign in or reconnect after upgrading from the old cookie names.
 - **NEXT replies** — Name the command to resend after authorization and retain vAMSYS failure codes in the worker.
+- **NEXT network identity** — Cross-check the pilot's VATSIM or IVAO ID once per leg and keep NEXT available after ATC logoff while the established Hoppie route remains valid.
 - **NEXT cutoff** — Accept follow-on booking requests in flight until touchdown.
 - **Flights and ACARS layout** — Keep network groups aligned, show Hoppie consistently and place the last update beside each dashboard heading.
 - **Page navigation** — Label page selectors with the current page and total, and show previous and next arrows when there are multiple pages.
-- **PIREP list** — Browse newest first and load older reports in place with the current filters.
+- **PIREP list** — Browse newest first, load older reports in place, and refresh the list when an opened report has changed status.
+- **PIREP filters** — Filter by PIREP ID, callsign, pilot and status. Use the reset icon to clear filters and refresh unfiltered results older than 30 seconds.
 - **PIREP points** — Show regular and bonus points together in the list.
-- **PIREP timestamps** — Show the Filed date and Zulu time in the list and details.
-- **PIREP and claim review** — Open pending reports with **Review** and make decisions in the overlay. Award time and points when accepting a manual claim.
+- **PIREP columns** — Show the Filed date and Zulu time first, with Points before Status.
+- **PIREP and claim review** — Use equally sized **Accept**, **Request pilot reply** and **Reject** buttons in the review overlay. Award time and points when accepting a manual claim.
+- **PIREP comments** — Append the signed-in dispatcher's vAMSYS username to review comments.
 - **PIREP cache** — Refresh list results every five minutes and use the last successful results for up to 30 minutes during an outage.
-- **PIREP details** — Open the overlay immediately with the same loading animation as FLT INFO.
+- **PIREP details** — Use the same loading animation as FLT INFO and consistent section headings in the overlay.
+- **Flight details labels** — Use Pilot in FLT INFO and show the pilot first in PIREP details with the Origin, Dest. and Aircraft labels.
 - **PIREP pilot search** — Find reports by pilot ID or name in the Pilot filter.
 - **Dashboard controls** — Use the same sort controls on Flights and ACARS and a thin keyboard focus outline for sorting and flight views.
-- **Gate departure** — Keep planned times during Pegasus preflight despite early network movement and prefer the Pegasus departure report when available.
+- **Gate departure** — Use the first Pegasus pushback or taxi-out report for AOBT and refine it with nearby confirmed VATSIM or IVAO movement.
 - **TELEX history** — Load earlier messages into the open conversation.
 - **FLT INFO tracker links** — Keep VATSIM and IVAO tracker links available while a flight match awaits another position update.
 - **Network status** — Show when each online source was last observed in Flights and FLT INFO.
 - **SayIntentions previews** — Group a compatible scheduled booking with its SayIntentions track while waiting for Pegasus position data, even when the tracker has no flight phase.
-- **Flight continuity** — Keep confirmed flights grouped during feed outages and wait for repeated reports of absence before showing an ATC connection as offline.
+- **Flight continuity** — Keep confirmed flights grouped during feed outages and brief vAMSYS booking omissions. Wait for repeated reports of absence before showing an ATC connection as offline.
+- **Hoppie continuity** — Keep manual TELEX and ARRINFO available on an established Hoppie address after an in-flight ATC disconnect while the address remains reachable and unclaimed.
 - **ACARS callsigns** — Open current flight details from messages even when they have no saved association with the active flight.
 - **ACARS status** — Show the message type beside the delivery status when its callsign links to FLT INFO.
 - **Personal preferences** — Save notification checkboxes immediately and keep the save button beside the remaining fields.
@@ -51,6 +58,7 @@
 - **NEXT permissions** — Enable configured NEXT by default and let pilots turn off their booking consent in Personal settings or on the connection page.
 - **Personal settings** — Put the booking permission first as **Allow creation of vAMSYS bookings for me**.
 - **Personal settings layout** — Match the size and alignment of booking access and notification checkboxes.
+- **Settings layout** — Use the same checkbox row height in Personal and Admin settings.
 - **Flights layout** — Stack networks and actions in narrower tables. Give the side-by-side actions the full width of mobile flight cards.
 - **Network badges** — Show the active ATC network and group the badges consistently in Flights and FLT INFO.
 
@@ -59,7 +67,7 @@
 ### Before upgrading
 
 - **Taxi times** — Set both `TAXI_OUT_MIN` and `TAXI_IN_MIN` in `.env` to whole minutes from 0 to 30.
-- **Deployment** — Back up your data and deploy the full release, including `migrations/`. Preserve `.env`, `db/` and `sessions/`.
+- **Deployment** — Back up your data and deploy the full release, including `migrations/`. Preserve `.env`, `data/` and `sessions/`.
 - **SQLite** — The next cron run backs up affected databases and applies pending migrations. See [upgrades and recovery](docs/database-upgrades.md).
 - **Sign-in** — Sign in again after upgrading if your session has no fixed expiry. Sessions now last at most seven days.
 

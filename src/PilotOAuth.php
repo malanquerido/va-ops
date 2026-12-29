@@ -68,6 +68,19 @@ final class PilotOAuth
         return is_array($response['data'] ?? null) ? $response['data'] : $response;
     }
 
+    public function user(string $token): array
+    {
+        $service = 'vAMSYS Pilot user';
+        $body = $this->http->request($service, self::BASE_URL . '/api/v3/pilot/user', headers: [
+            'Accept: application/json', 'Authorization: Bearer ' . $token,
+        ]);
+        $response = jsonResponse($body, $service);
+        if (!is_array($response['data'] ?? null)) {
+            throw new ApiFailure('vAMSYS Pilot user: invalid identity response.', service: $service);
+        }
+        return $response['data'];
+    }
+
     private function tokens(array $grant, int $now, ?string $previousRefreshToken = null): array
     {
         $body = $this->http->request('vAMSYS Pilot OAuth', self::BASE_URL . '/oauth/token', form: [

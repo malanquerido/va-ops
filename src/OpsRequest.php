@@ -43,13 +43,14 @@ function runOps(?Http $http = null): never
 
     $http ??= new CurlHttp();
     $callbackPath = parse_url($config->opsRedirectUri(), PHP_URL_PATH) ?: '/';
-    $nextCallback = $method === 'GET' && $requestPath === $callbackPath
-        && str_starts_with(field($_GET, 'state'), 'next-');
-    if ($nextCallback || strcasecmp($requestPath, Config::NEXT_LEG_PATH) === 0) {
-        connectNextLeg($config, $http, $method, $nextCallback);
+    $state = field($_GET, 'state');
+    $vamsysConsentCallback = $method === 'GET' && $requestPath === $callbackPath
+        && str_starts_with($state, VAMSYS_CONSENT_STATE_PREFIX);
+    if ($vamsysConsentCallback || strcasecmp($requestPath, Config::VAMSYS_CONNECTION_PATH) === 0) {
+        connectVamsys($config, $http, $method, $vamsysConsentCallback);
     }
 
-    $directory = $config->databaseDirectory();
+    $directory = $config->dataDirectory();
     if ($method === 'GET' && $action === 'login') {
         $retry = WebSecurity::retryAfter($directory, 'login', $_SERVER['REMOTE_ADDR'] ?? '');
         if ($retry) {

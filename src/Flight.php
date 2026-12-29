@@ -84,7 +84,7 @@ final readonly class Flight
         }
         return ['departure' => $this->departure, 'arrival' => $this->arrival, 'aircraft' => $this->aircraft,
             'network_session' => $this->atc['session'] ?? null, 'eobt' => $this->atc['eobt'] ?? null,
-            'booking' => $booking, 'source' => isset($this->row['ivao']) ? 'IVAO' : 'VATSIM'];
+            'booking' => $booking, 'source' => ActiveFlights::hoppieRoute($this->row) === Hoppie::IVAO ? 'IVAO' : 'VATSIM'];
     }
 
     private static function operationalBooking(array $flight, array $leg): array

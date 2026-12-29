@@ -86,7 +86,8 @@ final class Arrivals
             $id = (string) $id;
             $booked = $callsign;
             $match = $matches[$id] ?? null;
-            if ($match === null ? isset($previousLegs[$callsign]) : (!$match['ready'] || !empty($match['pending']))) {
+            $canSend = !empty($match['ready']) || !empty($match['hoppie_continuing']);
+            if ($match === null ? isset($previousLegs[$callsign]) : (!$canSend || !empty($match['pending']))) {
                 continue;
             }
             $live = $match === null ? $callsign : ActiveFlights::callsign($match['key']);
@@ -143,7 +144,7 @@ final class Arrivals
                     continue;
                 }
                 if ($match !== null || isset($previousLegs[$callsign])) {
-                    $reason = matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $match['ready'] ?? false, $this->report);
+                    $reason = matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $canSend, $this->report);
                     if ($reason !== null) {
                         $this->ops->setStatus($pending['id'], 'pending', $reason);
                         continue;
@@ -171,7 +172,7 @@ final class Arrivals
             }
             try {
                 $unavailable = $match === null && !isset($previousLegs[$callsign]) ? $this->hoppie->unavailableReason($station, $callsign)
-                    : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $match['ready'] ?? false, $this->report);
+                    : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $canSend, $this->report);
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
                 break;

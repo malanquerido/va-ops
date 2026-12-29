@@ -9,6 +9,7 @@ final class Vamsys
     public const PIREP_REVIEW_FILTER = ['status' => 'failed', 'need_reply' => 'false'];
     public const PIREP_LIST_REFRESH = 300;
     public const PIREP_LIST_MAX_AGE = 1800;
+    private const PIREP_LIST_MANUAL_REFRESH = 30;
     private const BASE_URL = 'https://vamsys.io';
     private const PILOT_DIRECTORY_MAX_AGE = 86400;
     private const FLEET_MAX_AGE = 86400;
@@ -144,32 +145,39 @@ final class Vamsys
     }
 
     /** @param array<string, string> $filters
-     *  @return array{data: list<array>, next: ?string, received: int, fallback?: true} */
-    public function pireps(int $size, string $cursor, array $filters): array
+     *  @return array{data: list<array>, next: ?string, received: int, page_key: string, fallback?: true} */
+    public function pireps(int $size, string $cursor, array $filters, bool $refresh = false): array
     {
         ksort($filters);
         $generation = $this->cache->cached('vamsys-pirep-generation:' . $this->clientId)['value'] ?? '';
-        $key = 'vamsys-pireps:' . hash('sha256', json_encode([$this->clientId, $this->scope, $generation, $size, $cursor, $filters], JSON_THROW_ON_ERROR));
+        $pageKey = hash('sha256', json_encode([$this->clientId, $this->scope, $generation, $size, $cursor, $filters], JSON_THROW_ON_ERROR));
+        $key = 'vamsys-pireps:' . $pageKey;
+        $retryKey = $key . ':retry';
+        $maxAge = $refresh ? self::PIREP_LIST_MANUAL_REFRESH : self::PIREP_LIST_REFRESH;
         $cached = $this->cache->cached($key);
-        if ($cached !== null && $cached['received'] > time() - self::PIREP_LIST_REFRESH) {
-            return $cached;
+        if ($cached !== null && $cached['received'] > time() - $maxAge) {
+            return $cached + ['page_key' => $pageKey];
         }
 
         $service = 'vAMSYS PIREPs';
         try {
             // Share the refresh attempt across browser requests and the worker, even during an outage.
-            if (!$this->cache->claim($key . ':retry', self::PIREP_LIST_REFRESH)) {
+            if (!$this->cache->claim($retryKey, self::PIREP_LIST_REFRESH)) {
                 throw new ApiFailure('The PIREP list is temporarily unavailable. Try again shortly.', 503, $service);
             }
-            $page = $this->fetchPirepPage($service, $size, $cursor, $filters);
-            $snapshot = $page + ['received' => time()];
-            $this->cache->store($key, $snapshot, self::PIREP_LIST_MAX_AGE);
-            return $snapshot;
+            $cached = $this->cache->cached($key) ?? $cached;
+            if ($cached === null || $cached['received'] <= time() - $maxAge) {
+                $cached = $this->fetchPirepPage($service, $size, $cursor, $filters)
+                    + ['received' => time(), 'generation' => $generation];
+                $this->cache->store($key, $cached, self::PIREP_LIST_MAX_AGE);
+            }
+            $this->cache->expire($retryKey);
+            return $cached + ['page_key' => $pageKey];
         } catch (ApiFailure $error) {
             if ($error->status !== 0 && $error->status !== 429 && $error->status < 500) {
                 $this->cache->expire($key);
             } elseif ($cached !== null && $cached['received'] > time() - self::PIREP_LIST_MAX_AGE) {
-                return $cached + ['fallback' => true];
+                return $cached + ['page_key' => $pageKey, 'fallback' => true];
             }
             throw $error;
         }
@@ -209,6 +217,31 @@ final class Vamsys
     {
         // An older request can finish after a review, but its cache key belongs to the previous generation.
         $this->cache->store('vamsys-pirep-generation:' . $this->clientId, ['value' => bin2hex(random_bytes(16))]);
+    }
+
+    public static function pirepListStatus(array $report): string
+    {
+        return json_encode([$report['status'] ?? null, $report['need_reply'] ?? null], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function invalidateChangedPirepLists(string $pageKey, array $report): void
+    {
+        if (!preg_match('/\A[a-f0-9]{64}\z/', $pageKey)) {
+            return;
+        }
+        // Compare provider results against the cached page, without trusting a status from the browser.
+        $page = $this->cache->cached('vamsys-pireps:' . $pageKey);
+        foreach ($page['data'] ?? [] as $listed) {
+            if ((string) $listed['id'] !== (string) $report['id'] || self::pirepListStatus($listed) === self::pirepListStatus($report)) {
+                continue;
+            }
+            $generation = $page['generation'] ?? '';
+            $this->cache->update('vamsys-pirep-generation:' . $this->clientId,
+                static fn (array $current): array => ($current['value'] ?? '') === $generation
+                    ? ['value' => bin2hex(random_bytes(16))] : $current,
+                static fn (): ?int => null);
+            return;
+        }
     }
 
     public function refreshPirepQueue(): array
@@ -278,6 +311,11 @@ final class Vamsys
             throw new ApiFailure('vAMSYS Operations pilot: invalid pilot record.');
         }
         return $pilot;
+    }
+
+    public static function validPilotUsername(string $username): bool
+    {
+        return preg_match('/^(?![0-9]+$)[A-Z0-9_-]{1,32}$/iD', $username) === 1;
     }
 
     /** @return array{name: string, username: string}|null */

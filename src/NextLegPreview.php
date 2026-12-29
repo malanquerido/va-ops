@@ -18,7 +18,7 @@ final class NextLegPreview
 
     public function flight(array $connection, int $now): ?array
     {
-        $token = $this->next->pilotToken($connection, $now);
+        $token = $this->next->bookingToken($connection, $now);
         if ($token === null || !$this->store->hasConfirmedBookings($now)) {
             return null;
         }
@@ -28,7 +28,7 @@ final class NextLegPreview
             if ($error->status !== 401) {
                 throw $error;
             }
-            $token = $this->next->pilotToken(['token' => $token] + $connection, $now, force: true);
+            $token = $this->next->bookingToken(['token' => $token] + $connection, $now, force: true);
             if ($token === null) {
                 return null;
             }

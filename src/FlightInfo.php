@@ -10,7 +10,7 @@ function flightInfoSchedule(array $vamsys, ?array $timing): ?array
     if (in_array($timing['label'] ?? '', ['ELDT', 'ALDT'], true)) {
         return null; // Runway times cannot be compared directly to a gate schedule.
     }
-    $difference = FlightForecast::opsDeviation($vamsys, $timing ?? ['value' => $vamsys['atd'] ?? null]);
+    $difference = FlightForecast::opsDeviation($vamsys, $timing);
     if ($difference === null) {
         return null;
     }
@@ -151,7 +151,7 @@ function renderFlightInfo(
         echo '<div class="flight-info-card"><h3>Shared cockpit</h3>', crewLinks($vamsys), '</div>';
     }
     renderFlightInfoFields('Flight plan', [
-        'PIC' => isset($vamsys['crew']) ? null : $name,
+        'Pilot' => isset($vamsys['crew']) ? null : $name,
         'Booked C/S' => ($vamsys['callsign'] ?? $callsign) !== $callsign ? $vamsys['callsign'] : null,
         'Hoppie C/S' => $vamsys['hoppie_callsign'] ?? null,
         'ATC type' => isset($live['aircraft'], $vamsys['aircraft']) && $live['aircraft'] !== $vamsys['aircraft'] ? $live['aircraft'] : null,
@@ -265,7 +265,7 @@ function renderFlightInfoFields(string $heading, array $fields, array $hints = [
     foreach ($fields as $label => $value) {
         $hint = $hints[$label] ?? null;
         echo '<dt>', $hint === null ? escape($label) : '<span title="' . escape($hint) . '">' . escape($label) . '</span>',
-            '</dt>', $label === 'PIC' ? '<dd class="flight-text">' : '<dd>',
+            '</dt>', $label === 'Pilot' ? '<dd class="flight-text">' : '<dd>',
             escape($value), '</dd>';
     }
     echo '</dl></div>';

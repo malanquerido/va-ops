@@ -82,10 +82,10 @@ final class WorkerState
         $this->query('DELETE FROM cron_events WHERE stamp < ?', [$cutoff]);
     }
 
-    public function pruneNextLeg(int $now): void
+    public function pruneExpiredState(int $now): void
     {
         $this->query('DELETE FROM next_leg_bookings WHERE requested_at <= ?', [$now - NextLegStore::BOOKING_TTL]);
-        $this->query('DELETE FROM next_leg_connections WHERE refresh_expires_at <= ?', [$now]);
+        $this->query('DELETE FROM vamsys_pilot_connections WHERE refresh_expires_at <= ?', [$now]);
     }
 
     public function markPruned(string $task, string $period): void

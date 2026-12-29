@@ -1,35 +1,14 @@
-# Configuration
+# Configuration Reference
 
-## Set up OPS sign-in
+Use the [Quick Setup Guide](quick-setup.md) for a first installation and the [Admin Guide](admin-guide.md) for airline-wide features and permissions.
 
-1. In **Orwell → Settings → API → API v3**, create a Pilot API client of type **Authorization Code + PKCE**. Register the exact public OPS URL as its callback, supply a public privacy policy URL, and ask the VA owner to **Attest & Activate**. Use this same Pilot client for booking consent. [vAMSYS API setup](https://vamsys.co.uk/docs/orwell/api)
-2. Set `OPS_REDIRECT_URI`, `VAMSYS_PILOT_CLIENT_ID` and `VAMSYS_PILOT_SCOPE="identity:basic pilot:read"` for basic OPS access. Allow the corresponding scopes on the Pilot client. Configure the Operations API client for the same airline. [Pilot API](https://vamsys.io/docs/pilot)
-3. Add at least one approved pilot to `OPS_ADMINS` or `OPS_DISPATCHERS`, set `OPS_ENABLED=1` and run `php cli.php check`.
+## Sign-in and token storage
 
 OPS has one **Sign in with vAMSYS** button. It requests the scopes configured in `VAMSYS_PILOT_SCOPE`. Orwell defines which scopes vAMSYS may grant. The Operations client uses its own credentials in the background.
 
-OPS requires PHP Sodium and generates the private key at `db/vamsys.key` the first time it stores tokens. OPS-only sessions and saved NEXT grants use the same key file with separate encryption contexts. An OPS session that shares a NEXT grant stores a reference to that grant. Existing OPS sessions with plaintext tokens are encrypted on their next valid request. Preserve `db/` across deployments. If the key is lost or the Pilot Client ID changes, sign in again and renew booking access as needed.
+OPS requires PHP Sodium and generates the private key at `data/vamsys.key` the first time it stores tokens. OPS-only sessions and saved vAMSYS Pilot grants use the same key file with separate encryption contexts. An OPS session that shares a Pilot grant stores a reference to that grant. Preserve `data/` across deployments. If the key is lost or the Pilot Client ID changes, sign in again and renew booking access as needed.
 
-## Configure NEXT bookings
-
-Allow `flights:read` and `flights:write` on the same Pilot client in Orwell and request them at sign-in.
-
-```dotenv
-VAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"
-```
-
-NEXT also needs a matching live feed and Hoppie logon. Configure either `VATSIM_ENABLED=1` with `HOPPIE_LOGON_VATSIM` or `IVAO_ENABLED=1` with `HOPPIE_LOGON_IVAO`.
-
-With these prerequisites in place, **NEXT _ICAO_ · Book next flight** is available under **Settings → Admin settings → Pilot requests**. It starts enabled when no preference has been saved. A saved Admin choice survives upgrades and configuration changes. Turning NEXT off pauses bookings and new connections for everyone. Existing grants are retained.
-
-### Troubleshoot NEXT settings
-
-- **Admin checkbox is disabled.** Open its tooltip to see the missing prerequisite. Check the effective settings and PHP extensions for both the web server and cron. Process environment values take precedence over `.env`.
-- **Personal checkbox is missing.** The current Settings page shows it when OPS can identify the vAMSYS pilot and airline. If Settings has no personal booking control, check the installed build.
-- **Personal checkbox is unchecked.** OPS has no usable booking grant for this pilot. Check that the vAMSYS consent included both booking scopes. An earlier personal opt-out stays in effect across sign-ins. Turn the checkbox on to authorize again. If global NEXT is off, existing users can still remove a grant, and new grants are paused.
-- **The pilot receives `PLS BOOK MANUALLY.`** Check the worker output around the request's UTC time. `vAMSYS NEXT preflight` identifies local checks such as the arrival forecast or aircraft eligibility. `vAMSYS NEXT booking` identifies a provider rejection and includes the vAMSYS error code when available.
-
-See [booking access and preflight](ops-guide.md#book-the-next-flight-by-telex) and [data retention](database-upgrades.md#live-data-retention).
+OPS sign-in uses the `vaops_login` cookie and stores browser sessions in `sessions/`. The `/vamsys` connection uses `vaops_vamsys` and `sessions/vamsys/`. Sign in to OPS again or reconnect at `/vamsys` if you still have a session from before the cookie rename. Saved vAMSYS grants can be used by the worker after the browser closes.
 
 ## Provider credentials
 
@@ -80,7 +59,7 @@ See [booking access and preflight](ops-guide.md#book-the-next-flight-by-telex) a
 | `VAMSYS_SCOPE` | Yes | `"ops:read"` | Space-separated [scopes requested for the Operations client](#vamsys-oauth-scopes). |
 | `OPS_REDIRECT_URI` | For OPS | `"https://ops.example.com/"` | Exact HTTPS callback URL registered with the Pilot API client. |
 | `VAMSYS_PILOT_CLIENT_ID` | For OPS | `"456"` | Pilot API client ID for OPS and optional NEXT consent. |
-| `VAMSYS_PILOT_SCOPE` | Yes | `"identity:basic pilot:read"` | Space-separated [scopes requested at OPS sign-in](#vamsys-oauth-scopes). Include both booking scopes to enable NEXT. |
+| `VAMSYS_PILOT_SCOPE` | Yes | `"identity:basic pilot:read"` | Space-separated [scopes requested at OPS sign-in](#vamsys-oauth-scopes). See [NEXT setup](admin-guide.md#configure-next-bookings) for the full list. |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Yes | `10000` | Initially trigger Arrival Info above this altitude in feet (0–60,000). |
 | `ARRIVAL_MAX_DISTANCE_NM` | Yes | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles (1–2,000). |
 | `TAXI_OUT_MIN` | Yes | `10` | Whole minutes from gate departure to take-off (0–30). |
@@ -97,11 +76,9 @@ The OAuth client in Orwell defines which scopes vAMSYS may grant. `.env` specifi
 | Operations | `ops:flights:write` | Post PIREP comments and request replies. |
 | Operations | `ops:moderation:write` | Accept and reject PIREPs. |
 | Pilot | `identity:basic` | Authorize the base identity. vAMSYS requires it for Pilot OAuth. |
+| Pilot | `identity:networks` | Read the pilot's VATSIM or IVAO ID from `/api/v3/pilot/user` to cross-check the matched flight for NEXT. |
 | Pilot | `pilot:read` | Read the airline pilot profile to identify the pilot during OPS sign-in and NEXT connection. |
 | Pilot | `flights:read` | Read pilot booking data, including any linked SimBrief OFP for NEXT. |
 | Pilot | `flights:write` | Create the follow-on booking for NEXT. |
-| Pilot | `identity:networks` | Unused by OPS. This scope exposes the account's network IDs. NEXT uses the matched active flight and the pilot ID on its vAMSYS booking. |
 
-OPS sign-in requires `ops:read`, `identity:basic` and `pilot:read`. NEXT additionally requires `flights:read` and `flights:write` in both `.env` and Orwell. OPS checks that vAMSYS grants both scopes for each pilot before saving their booking access. [Orwell API setup](https://vamsys.co.uk/docs/orwell/api) · [Pilot API reference](https://vamsys.io/docs/pilot)
-
-To enable PIREP review for OPS dispatchers and admins, allow `ops:flights:write` and `ops:moderation:write` on the Operations client in Orwell and set `VAMSYS_SCOPE="ops:read ops:flights:write ops:moderation:write"` in `.env`. With the default `ops:read` scope, staff can browse PIREPs and their details. [Operations API reference](https://vamsys.io/docs/operations)
+OPS sign-in requires `ops:read`, `identity:basic` and `pilot:read`. NEXT additionally requires `identity:networks`, `flights:read` and `flights:write` in both `.env` and Orwell. Pilots who previously authorized NEXT need to grant the network identity scope. [Orwell API setup](https://vamsys.co.uk/docs/orwell/api) · [Pilot API reference](https://vamsys.io/docs/pilot)

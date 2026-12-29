@@ -9,8 +9,10 @@ use RuntimeException;
 final class Config
 {
     private const OPS_PILOT_SCOPES = ['identity:basic', 'pilot:read'];
-    private const NEXT_PILOT_SCOPES = [...self::OPS_PILOT_SCOPES, 'flights:read', 'flights:write'];
-    public const NEXT_LEG_PATH = '/vamsys';
+    private const BOOKING_PILOT_SCOPES = [...self::OPS_PILOT_SCOPES, 'flights:read', 'flights:write'];
+    private const NEXT_PILOT_SCOPES = [...self::BOOKING_PILOT_SCOPES, 'identity:networks'];
+    public const DATA_DIRECTORY = 'data';
+    public const VAMSYS_CONNECTION_PATH = '/vamsys';
     public const OPS_PILOT_PATTERN = '/^(?:[1-9][0-9]{0,19}|[A-Z][A-Z0-9_-]*)$/D';
 
     private function __construct(private array $values, private string $root, private bool $useEnvironment)
@@ -118,9 +120,9 @@ final class Config
         return $this->number('TAXI_IN_MIN', 0, 30);
     }
 
-    public function databaseDirectory(): string
+    public function dataDirectory(): string
     {
-        return $this->root . '/db';
+        return $this->root . '/' . self::DATA_DIRECTORY;
     }
 
     public function sessionDirectory(): string
@@ -209,10 +211,10 @@ final class Config
         return $this->enabled('OPS_ENABLED') && $this->opsMissingSettings() === [] && $this->routes() !== [];
     }
 
-    public function nextLegUrl(): string
+    public function vamsysConnectionUrl(): string
     {
         $parts = parse_url($this->opsRedirectUri());
-        return 'https://' . ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '') . self::NEXT_LEG_PATH;
+        return 'https://' . ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '') . self::VAMSYS_CONNECTION_PATH;
     }
 
     public function opsRedirectUri(): string
@@ -234,6 +236,11 @@ final class Config
         return self::missingScopes($scope, self::NEXT_PILOT_SCOPES) === [];
     }
 
+    public static function hasBookingPilotScopes(string $scope): bool
+    {
+        return self::missingScopes($scope, self::BOOKING_PILOT_SCOPES) === [];
+    }
+
     private static function missingScopes(string $scope, array $required): array
     {
         return array_diff($required, preg_split('/[ \t]+/', trim($scope)) ?: []);
@@ -249,12 +256,12 @@ final class Config
         return implode(' ', self::NEXT_PILOT_SCOPES);
     }
 
-    public function nextLegReady(): bool
+    public function vamsysConnectionReady(): bool
     {
-        return $this->nextLegBlocker() === null;
+        return $this->vamsysConnectionBlocker() === null;
     }
 
-    private function nextLegBlocker(): ?string
+    private function vamsysConnectionBlocker(): ?string
     {
         if (!$this->enabled('OPS_ENABLED')) {
             return 'Set OPS_ENABLED=1 in .env.';
@@ -264,7 +271,7 @@ final class Config
             return 'Set ' . implode(', ', $missing ?: ['CALLSIGN_PREFIXES']) . ' in .env.';
         }
         if (!extension_loaded('sodium')) {
-            return 'Enable the PHP Sodium extension for NEXT.';
+            return 'Enable the PHP Sodium extension for the vAMSYS connection.';
         }
         return null;
     }
@@ -303,12 +310,12 @@ final class Config
 
     public function nextLegCommandBlocker(): ?string
     {
-        $blocker = $this->nextLegBlocker();
+        $blocker = $this->vamsysConnectionBlocker();
         if ($blocker !== null) {
             return $blocker;
         }
         if (!self::hasNextPilotScopes($this->pilotScope())) {
-            return 'Include flights:read and flights:write in VAMSYS_PILOT_SCOPE and allow them on the Pilot OAuth client in Orwell.';
+            return 'Include flights:read, flights:write and identity:networks in VAMSYS_PILOT_SCOPE and allow them on the Pilot OAuth client in Orwell.';
         }
         $feeds = $this->flightNetworks();
         $hoppie = $this->hoppieNetworks();

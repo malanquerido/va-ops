@@ -154,11 +154,9 @@ function renderMessageFilters(array $stations, array $types): void
     renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', 'unread' => 'Unread messages', 'delays' => 'Open delays', ...array_combine($types, array_map('strtoupper', $types))]);
     echo '</div></td><td><div class="message-filter-controls">';
     renderMessageFilter('message', 'Search messages', $values, 'maxlength="120" placeholder="At least 3 characters" autocomplete="off"');
-    echo '</div></td><td class="message-filter-actions"><a class="filter-icon" data-clear-filters href="./acars#messages-dashboard"',
-        ' aria-label="Clear filters" title="Clear filters">',
-        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"',
-        ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">',
-        '<path d="M4 5v5h5M4.5 10a8 8 0 1 1 1 7"/></svg></a></td></tr>';
+    echo '</div></td><td class="message-filter-actions">';
+    renderClearFiltersLink('./acars#messages-dashboard');
+    echo '</td></tr>';
 }
 
 function renderMessageFilter(string $name, string $label, array $values, string $attributes = '', ?array $options = null): void

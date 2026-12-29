@@ -31,25 +31,43 @@ final class FlightForecast
         return $leg['vamsys_off_blocks_at'] ?? (($leg['off_source'] ?? 'vAMSYS') === 'vAMSYS' ? ($leg['off_blocks_at'] ?? null) : null);
     }
 
-    /** Use ATC movement as a fallback when Pegasus has no conflicting preflight phase. */
     public static function offBlocksAt(array $flight): ?int
     {
+        return self::offBlocksObservation($flight)['stamp'] ?? null;
+    }
+
+    /** @return array{stamp: int, source: string}|null */
+    public static function offBlocksObservation(array $flight): ?array
+    {
         $leg = $flight['vamsys'] ?? [];
+        $atc = $flight['vatsim'] ?? $flight['ivao'] ?? [];
+        $sample = empty($atc['provisional']) ? ($atc['sample'] ?? []) : [];
+        $takeoff = $leg['takeoff_at'] ?? $sample['takeoff_at'] ?? PHP_INT_MAX;
         $pegasus = self::vamsysOffBlocksAt($leg);
-        if ($pegasus !== null || FlightPhase::beforeOffBlocks($leg['phase'] ?? null)) {
-            return $pegasus;
+        if ($pegasus === null && $leg !== [] && (empty($leg['booking_only']) || !empty($leg['landed']))) {
+            // A tracked Pegasus leg needs a pushback or taxi-out observation to establish its departure.
+            return null;
         }
-        $network = $flight['vatsim']['sample']['off_blocks_at'] ?? $flight['ivao']['sample']['off_blocks_at'] ?? null;
-        $saved = $leg['off_blocks_at'] ?? null;
-        return $network === null || $saved === null ? ($network ?? $saved) : min($network, $saved);
+        $selected = $pegasus !== null && $pegasus < $takeoff ? ['stamp' => $pegasus, 'source' => 'vAMSYS'] : null;
+        $earliest = $pegasus === null ? PHP_INT_MIN : $pegasus - FlightMatching::MAX_TRACK_AGE;
+        $latest = min($pegasus ?? PHP_INT_MAX, $takeoff);
+        foreach (['vatsim' => 'VATSIM', 'ivao' => 'IVAO'] as $network => $source) {
+            $track = $flight[$network] ?? [];
+            $live = empty($track['provisional']) ? ($track['sample']['confirmed_off_blocks_at'] ?? null) : null;
+            if ($live !== null && $live >= $earliest && $live < $latest) {
+                $selected = ['stamp' => $live, 'source' => $source];
+                $latest = $live;
+            }
+        }
+        $saved = empty($leg['off_blocks_confirmed']) ? null : ($leg['off_blocks_at'] ?? null);
+        if ($saved !== null && $saved >= $earliest && $saved < $latest) {
+            $selected = ['stamp' => $saved, 'source' => $leg['off_source']];
+        }
+        return $selected;
     }
 
     public static function actualDeparture(array $flight): ?array
     {
-        $atd = $flight['vamsys']['atd'] ?? null;
-        if ($atd !== null) {
-            return ['label' => 'ATD', 'value' => $atd];
-        }
         $off = self::offBlocksAt($flight);
         return $off === null ? null : ['label' => 'AOBT', 'value' => gmdate('Hi\Z', $off)];
     }
@@ -63,23 +81,13 @@ final class FlightForecast
                 || FlightPhase::taxiOut($sample['phase'] ?? null)));
     }
 
-    public static function source(array $flight, ?string $label, bool $forForecast = false): string
+    public static function source(array $flight, ?string $label): string
     {
         $leg = $flight['vamsys'] ?? [];
         $live = $flight['vatsim'] ?? $flight['ivao'] ?? [];
         $network = isset($flight['vatsim']) ? 'VATSIM' : 'IVAO';
-        if ($label === 'AOBT') {
-            if (self::vamsysOffBlocksAt($leg) !== null) {
-                return 'vAMSYS';
-            }
-            if ($forForecast && isset($leg['off_source'])) {
-                return $leg['off_source'];
-            }
-            // The displayed observation prefers a matching live fix.
-            return isset($live['sample']['off_blocks_at']) && $live['sample']['off_blocks_at'] === self::offBlocksAt($flight)
-                ? $network : ($leg['off_source'] ?? 'vAMSYS');
-        }
         return match ($label) {
+            'AOBT' => self::offBlocksObservation($flight)['source'] ?? 'vAMSYS',
             'CTOT', 'TSAT', 'TOBT' => 'vIFF',
             'EOBT' => isset($live['eobt']) ? $network : 'vAMSYS',
             'ATOT' => $leg['takeoff_source'] ?? $network,
@@ -255,7 +263,7 @@ final class FlightForecast
             };
             return ['value' => self::shift($sta, $minutes), 'eldt' => self::shift($sta, $minutes - $taxi),
                 'gate_calc' => $gate, 'landing_calc' => "$gate - $taxi min taxi-in",
-                'at' => isset($leg['sta_at']) ? $leg['sta_at'] + 60 * $minutes : null, 'source' => self::source($flight, $label, forForecast: true)];
+                'at' => isset($leg['sta_at']) ? $leg['sta_at'] + 60 * $minutes : null, 'source' => self::source($flight, $label)];
         }
         if (isset($network['filed_eta']) && empty($leg['original_arrival'])) {
             // The feed supplies EOBT and airborne duration, so include taxi-out before take-off.

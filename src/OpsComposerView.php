@@ -7,7 +7,7 @@ namespace VaAcars;
 function conversationTarget(OpsLog $log, array $routes, ?array $flights, int $messageId, string $aircraft, array $online = []): ?array
 {
     $target = $messageId > 0 ? $log->replyTarget($messageId) : null;
-    if ($messageId === 0 && !empty($flights['flights'][$aircraft]['vamsys']['no_live_telex'])) {
+    if ($messageId === 0 && flightTelexBlockedReason($flights['flights'][$aircraft] ?? []) !== null) {
         return null;
     }
     $callsign = ActiveFlights::callsign($aircraft);

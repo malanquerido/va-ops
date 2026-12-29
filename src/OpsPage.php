@@ -131,7 +131,7 @@ function opsNavigationStatus(Config $config, bool $pirepsEnabled, string $actor,
 {
     $networks = $config->flightNetworks();
     $unread ??= $networks['vatsim'] || $networks['ivao']
-        ? (int) (new OpsLog($config->databaseDirectory()))->unread($actor)['count'] : 0;
+        ? (int) (new OpsLog($config->dataDirectory()))->unread($actor)['count'] : 0;
     return ['unread' => $unread, 'pendingPireps' => $pirepsEnabled && Vamsys::hasPendingPireps(opsCache(), $config->get('VAMSYS_CLIENT_ID'))];
 }
 
@@ -139,7 +139,7 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
     int $refreshSeconds = Settings::DEFAULT_REFRESH_SECONDS, ?int $unread = null): void
 {
     $config = opsConfig();
-    $pirepsEnabled = (new Settings($config->databaseDirectory()))->pirepsEnabled();
+    $pirepsEnabled = (new Settings($config->dataDirectory()))->pirepsEnabled();
     $status = opsNavigationStatus($config, $pirepsEnabled, $actor['id'], $unread);
     echo '<nav aria-label="Main navigation" data-ops-navigation data-refresh-seconds="', $refreshSeconds, '"><div class="nav-links">';
     $networks = $config->flightNetworks();

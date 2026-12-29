@@ -9,7 +9,7 @@ use RuntimeException;
 final class VamsysTokenCipher
 {
     public const OPS_SESSION = 'vamsys-ops-session:';
-    public const NEXT_GRANT = 'vamsys-pilot:';
+    public const PILOT_GRANT = 'vamsys-pilot:';
     private ?string $key = null;
 
     public function __construct(private Config $config, private string $purpose)
@@ -40,7 +40,7 @@ final class VamsysTokenCipher
         if ($this->key !== null) {
             return $this->key;
         }
-        $directory = $this->config->databaseDirectory();
+        $directory = $this->config->dataDirectory();
         $path = $directory . '/vamsys.key';
         if (!is_file($path)) {
             $temporary = tempnam($directory, 'pilot-token-');

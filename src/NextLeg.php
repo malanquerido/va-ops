@@ -9,9 +9,14 @@ use Closure;
 final class NextLeg
 {
     public const BOOKING_URL = 'https://vamsys.io/api/v3/pilot/bookings';
+    public const NETWORK_SETTINGS_URL = 'https://vamsys.io/user/social';
+    private const NETWORK_CHECK_RETRY = 300;
     private int $remaining = 4;
+    private int $remainingNetworkChecks = 4;
     private PilotOAuth $oauth;
     private NextLegStore $store;
+    private VamsysPilotConnections $connections;
+    private Cache $cache;
 
     public function __construct(
         private Config $config,
@@ -22,6 +27,8 @@ final class NextLeg
     ) {
         $this->oauth = PilotOAuth::configured($http, $config);
         $this->store = new NextLegStore($config);
+        $this->connections = new VamsysPilotConnections($config);
+        $this->cache = new Cache($config->dataDirectory());
     }
 
     public function acceptsStation(string $station, string $callsign): bool
@@ -34,42 +41,67 @@ final class NextLeg
         return $settings->telexEnabled('NEXT') && $config->nextLegCommandBlocker() === null;
     }
 
-    public function reply(string $station, string $network, string $destination, Flight $flight, int $now): ?string
+    public function reply(string $station, string $network, string $destination, Flight $flight, int $now, array $match = []): ?string
     {
         $leg = $flight->booking;
         $network = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
         $source = (string) ($leg['session'] ?? '');
-        $landing = $leg['landing_at'] ?? $flight->atc['sample']['landing_at'] ?? $flight->si['sample']['landing_at'] ?? null;
-        if (!validBookingId($source) || empty($leg['airborne']) || !empty($leg['landed']) || $landing !== null
-            || !empty($leg['completed']) || strtolower($leg['phase'] ?? '') === 'completed'
-            || !empty($leg['booking_only']) || !empty($leg['crew']) || !empty($leg['no_live_telex'])
-            || ($leg['network'] ?? null) !== strtoupper($network)
+        $live = self::liveMatch($flight, $match);
+        $held = !empty($match['confirmed']) && !empty($match['hoppie_continuing']) && !empty($leg['hoppie_continuing'])
+            && isset($leg['hoppie_hold']) && $leg['hoppie_hold'] === ($match['session'] ?? null);
+        if ((!$live && !$held) || !self::activeLeg($flight, $network) || empty($leg['airborne'])
             || !$this->settings->telexEnabled('NEXT')) {
             return null;
+        }
+        if (!validBookingId($match['pilot_id'] ?? null)) {
+            return frameTelex($station, "NETWORK ID UNAVAILABLE.\nPLS RETRY SHORTLY.", 'SYSINFO');
         }
         if ($this->remaining-- <= 0) {
             return self::notice($station, $destination, 'PLS TRY AGAIN SHORTLY');
         }
         $failure = self::notice($station, $destination, 'PLS BOOK MANUALLY');
         try {
-            $booking = $this->operations->booking($source);
+            $booking = $this->sourceBooking($source);
+            if ($booking === null) {
+                return null;
+            }
             $pilot = (string) ($booking['pilot_id'] ?? '');
             $airline = (string) ($booking['airline_id'] ?? '');
             $aircraftId = (string) ($booking['aircraft_id'] ?? '');
             $fleet = (string) ($booking['fleet_id'] ?? '');
-            if ((string) ($booking['id'] ?? '') !== $source || !validBookingId($pilot)
-                || !validBookingId($airline) || !empty($booking['deleted_at']) || !empty($booking['pirep_id'])) {
-                return null;
+            $connection = $this->connections->connection($pilot, $airline, $now);
+            $token = $connection === null ? null : $this->bookingToken($connection, $now);
+            if ($connection === null || $token === null) {
+                return $this->connectionNotice($station, $destination);
+            }
+            $key = self::verificationKey($flight, $network, (string) $match['pilot_id']);
+            if (($this->cache->cached($key)['connection'] ?? null) !== $connection['connection']) {
+                $ids = $this->networkIds($connection, $now, $token);
+                if ($ids === null) {
+                    return $this->connectionNotice($station, $destination);
+                }
+                if ($ids[$network] === null) {
+                    return frameTelex($station, "UNABLE TO VERIFY YOUR\nVATSIM/IVAO ID IN VAMSYS\nFOR NEXT BOOKING. PLEASE\nSET IN VAMSYS AND RETRY.", 'SYSINFO');
+                }
+                $networkName = strtoupper($network);
+                if (!$live) {
+                    return frameTelex($station, "UNABLE TO VERIFY YOUR\n{$networkName} ID FOR NEXT.\nLOG ON TO {$networkName}\nAND RESEND NEXT {$destination}.", 'SYSINFO');
+                }
+                if ($ids[$network] !== (string) $match['pilot_id']) {
+                    return frameTelex($station, "{$networkName} ID DOES NOT MATCH\nYOUR VAMSYS PROFILE.\nCHECK ID AND RESEND\nNEXT {$destination}.", 'SYSINFO');
+                }
+                $this->rememberVerification($key, $connection);
+                // Reading the identity may have refreshed the access token.
+                $latest = $this->connections->connectionById($connection['connection'], $now);
+                $token = $latest === null ? null : $this->bookingToken($latest, $now);
+                if ($token === null) {
+                    return $this->connectionNotice($station, $destination);
+                }
             }
             $previous = $this->store->attempt($source, $now);
             $registration = (string) ($leg['registration'] ?? '');
             if ($previous !== null) {
                 return $this->previousReply($station, $destination, $registration, $source, $pilot, $airline, $previous, $now);
-            }
-            $connection = $this->store->connection($pilot, $airline, $now);
-            $token = $connection === null ? null : $this->pilotToken($connection, $now);
-            if ($token === null) {
-                return $this->connectionNotice($station, $destination);
             }
             $origin = icaoCode($leg['arrival'] ?? null);
             if ($origin === null || !empty($leg['diversion_pending'])) {
@@ -120,9 +152,134 @@ final class NextLeg
         }
     }
 
-    public function pilotToken(array $connection, int $now, bool $force = false): ?string
+    public function bookingToken(array $connection, int $now, bool $force = false): ?string
     {
-        return $this->store->pilotToken($this->oauth, $connection, $now, $force);
+        if (isset($connection['scope']) && !Config::hasNextPilotScopes($connection['scope'])) {
+            return null;
+        }
+        $token = $this->connections->pilotToken($this->oauth, $connection, $now, $force);
+        if ($token !== null && ($force || $connection['token_expires'] <= $now + 60 || $token !== $connection['token'])) {
+            $latest = $this->connections->connectionById($connection['connection'], $now);
+            if ($latest === null || (isset($latest['scope']) && !Config::hasNextPilotScopes($latest['scope']))) {
+                return null;
+            }
+        }
+        return $token;
+    }
+
+    /** @return array{vatsim: ?string, ivao: ?string}|null Null means renewed consent is needed. */
+    public function networkIds(array $connection, int $now, ?string $token = null): ?array
+    {
+        $token ??= $this->bookingToken($connection, $now);
+        if ($token === null) {
+            return null;
+        }
+        try {
+            $user = $this->oauth->user($token);
+        } catch (ApiFailure $error) {
+            if ($error->status !== 401) {
+                throw $error;
+            }
+            $token = $this->bookingToken(['token' => $token] + $connection, $now, force: true);
+            if ($token === null) {
+                return null;
+            }
+            $user = $this->oauth->user($token);
+        }
+        if ((string) ($user['pilot']['id'] ?? '') !== $connection['pilot']
+            || (string) ($user['pilot']['airline_id'] ?? '') !== $connection['airline'] || !empty($user['pilot']['banned'])) {
+            throw new ApiFailure('vAMSYS NEXT: consent identity does not match the booking pilot.', service: 'vAMSYS Pilot user');
+        }
+        $networks = $user['networks'] ?? null;
+        if ($networks === null) {
+            return array_key_exists('networks', $user) && Config::hasNextPilotScopes($connection['scope'] ?? '')
+                ? ['vatsim' => null, 'ivao' => null] : null;
+        }
+        if (!is_array($networks)) {
+            throw new ApiFailure('vAMSYS NEXT: invalid network identity response.', service: 'vAMSYS Pilot user');
+        }
+        return [
+            'vatsim' => validBookingId($networks['vatsim_id'] ?? null) ? (string) $networks['vatsim_id'] : null,
+            'ivao' => validBookingId($networks['ivao_id'] ?? null) ? (string) $networks['ivao_id'] : null,
+        ];
+    }
+
+    /** Establish the association while both feeds are live, even before the pilot sends NEXT. */
+    public function verifyLiveContacts(string $route, array $rows, array $matches, array $presence, int $now): void
+    {
+        $network = $route === Hoppie::IVAO ? 'ivao' : 'vatsim';
+        foreach ($rows as $key => $row) {
+            if ($this->remainingNetworkChecks <= 0) {
+                break;
+            }
+            $source = (string) ($row['vamsys']['session'] ?? '');
+            $match = $matches[$source] ?? [];
+            $recipient = $match['recipient'] ?? ActiveFlights::callsign($key);
+            if (($presence[$recipient] ?? null) !== 'online' || !validBookingId($match['pilot_id'] ?? null)) {
+                continue;
+            }
+            $flight = new Flight($row);
+            if (!self::activeLeg($flight, $network) || !self::liveMatch($flight, $match)) {
+                continue;
+            }
+            $pilotId = (string) $match['pilot_id'];
+            $verification = self::verificationKey($flight, $network, $pilotId);
+            $verified = $this->cache->cached($verification);
+            if ($verified !== null) {
+                if ($this->connections->connected($verified['connection'], $now)) {
+                    continue;
+                }
+                $this->cache->expire($verification);
+                $this->cache->expire($verification . ':retry');
+            }
+            if (!$this->cache->claim($verification . ':retry', self::NETWORK_CHECK_RETRY)) {
+                continue;
+            }
+            $this->remainingNetworkChecks--;
+            try {
+                $booking = $this->sourceBooking($source);
+                $connection = $booking === null ? null : $this->connections->connection((string) $booking['pilot_id'], (string) $booking['airline_id'], $now);
+                if ($connection !== null && ($this->networkIds($connection, $now)[$network] ?? null) === $pilotId) {
+                    $this->rememberVerification($verification, $connection);
+                }
+            } catch (ApiFailure $error) {
+                ($this->report)($error->getMessage(), $error);
+            }
+        }
+    }
+
+    private function sourceBooking(string $source): ?array
+    {
+        $booking = $this->operations->booking($source);
+        return (string) ($booking['id'] ?? '') === $source && validBookingId($booking['pilot_id'] ?? null)
+            && validBookingId($booking['airline_id'] ?? null) && empty($booking['deleted_at']) && empty($booking['pirep_id']) ? $booking : null;
+    }
+
+    private static function activeLeg(Flight $flight, string $network): bool
+    {
+        $leg = $flight->booking;
+        return validBookingId($leg['session'] ?? null) && empty($leg['landed'])
+            && !isset($leg['landing_at']) && !isset($flight->atc['sample']['landing_at']) && !isset($flight->si['sample']['landing_at'])
+            && empty($leg['completed']) && strtolower($leg['phase'] ?? '') !== 'completed'
+            && empty($leg['booking_only']) && empty($leg['crew']) && empty($leg['no_live_telex'])
+            && ($leg['network'] ?? null) === strtoupper($network);
+    }
+
+    private static function liveMatch(Flight $flight, array $match): bool
+    {
+        return !empty($match['confirmed']) && !empty($match['ready']) && !empty($match['session'])
+            && $match['session'] === ($flight->atc['session'] ?? null);
+    }
+
+    private static function verificationKey(Flight $flight, string $network, string $pilot): string
+    {
+        $leg = $flight->booking;
+        return 'next-network:' . hash('sha256', implode(':', [$leg['session'], $leg['flight_id'] ?? '', $network, $pilot]));
+    }
+
+    private function rememberVerification(string $key, array $connection): void
+    {
+        $this->cache->store($key, ['connection' => $connection['connection']], NextLegStore::BOOKING_TTL);
     }
 
     private function create(
@@ -137,7 +294,7 @@ final class NextLeg
                     throw $error;
                 }
                 try {
-                    $token = $this->pilotToken(['token' => $token] + $connection, $now, force: true);
+                    $token = $this->bookingToken(['token' => $token] + $connection, $now, force: true);
                 } catch (ApiFailure $refreshError) {
                     $this->store->rejected($source);
                     throw $refreshError;
@@ -159,7 +316,7 @@ final class NextLeg
             if ($error->providerCode !== 'duplicate_booking' && in_array($error->status, [400, 401, 403, 404, 422, 429], true)) {
                 $this->store->rejected($source);
                 if (in_array($error->status, [401, 403], true)) {
-                    $this->store->disconnect($connection['connection']);
+                    $this->connections->disconnect($connection['connection']);
                     return $this->connectionNotice($station, $destination);
                 }
                 return self::notice($station, $destination, 'PLS BOOK MANUALLY');
@@ -209,7 +366,7 @@ final class NextLeg
             return self::notice($station, $requestedDestination, telexSentence('NEXT ALREADY BOOKED') . "\n"
                 . "NEXT {$callsign} TO {$previous['destination']}");
         }
-        $connection = $this->store->connection($pilot, $airline, $now);
+        $connection = $this->connections->connection($pilot, $airline, $now);
         $token = $connection !== null && $connection['token_expires'] > $now ? $connection['token'] : null;
         return $this->success($station, $previous['destination'], $callsign, $registration,
             $token !== null && $this->hasOfp($id, $token));
@@ -262,7 +419,7 @@ final class NextLeg
 
     private function connectionNotice(string $station, string $destination): string
     {
-        $link = substr($this->config->nextLegUrl(), strlen('https://'));
+        $link = substr($this->config->vamsysConnectionUrl(), strlen('https://'));
         return frameTelex($station, "PLS VERIFY IDENTITY AT\n" . implode("\n", str_split($link, 23))
             . "\n\nAFT VERIFY PLS RESEND\nNEXT {$destination}");
     }

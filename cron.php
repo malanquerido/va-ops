@@ -19,7 +19,7 @@ runCli(static function (): int {
         return 0;
     }
     $config->validate();
-    $directory = $config->databaseDirectory();
+    $directory = $config->dataDirectory();
     $lock = openWorkerLock($directory);
     if ($lock === null) {
         return 0;
@@ -51,7 +51,7 @@ runCli(static function (): int {
         $delivery = new DeliveryState($directory);
         $log = new OpsLog($directory);
         $now = time();
-        $worker->pruneNextLeg($now);
+        $worker->pruneExpiredState($now);
         $log->pruneExpiredMessages($now);
         $http = new CronHealth(new CurlHttp(), $worker);
         $report = $http->report(...);
@@ -204,11 +204,12 @@ runCli(static function (): int {
             $arrivals->useBoardFlights($tracks);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
+            $presence = [];
             if ($ops !== null || $pegasus || $networkMatches !== []) {
-                $opsWorker->refreshOnline($availableStations,
+                $presence = $opsWorker->refreshOnline($availableStations,
                     RecipientResolver::knownCallsigns($boardFlights, $networkMatches, $network));
             }
-            [$networkMatches, $decisions] = $opsWorker->recipients($networkMatches, $boardFlights, $cache, $settings, time());
+            [$networkMatches, $decisions] = $opsWorker->recipients($networkMatches, $boardFlights, $cache, $settings, time(), $presence);
             $matchedBookings = FlightMatching::dispatchBookings($departureFlightMap, $networkMatches);
             $requestBoard = RecipientResolver::requestBoard($boardSnapshot, $source, $decisions);
             if ($vamsys === null) {
@@ -225,6 +226,7 @@ runCli(static function (): int {
                 matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs,
                 reminder: $reminder, sendWithLogon: $sendWithLogon);
             $departureNotices = $requests->respond($batches, $requestBoard, $networkMatches, $sendDepartures);
+            $nextForNetwork?->verifyLiveContacts($network, $requestBoard['flights'] ?? [], $networkMatches, $presence, time());
             if (is_array($flightMap)) {
                 $arrivals->run($availableStations, $departureFlightMap, $networkMatches, $previousLegs, $boardFlights);
             }

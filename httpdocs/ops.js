@@ -608,6 +608,7 @@ function initPireps(dialog) {
     const listing = document.querySelector('[data-pirep-list]');
     const dashboard = listing.closest('section');
     const filters = dashboard.querySelector('#pirep-filters');
+    const pendingToggle = dashboard.querySelector('[data-pirep-pending-toggle]');
     const title = dialog.querySelector('h2');
     const body = dialog.querySelector('[data-pirep-body]');
     const fallbackNotice = dashboard.querySelector('[data-pirep-fallback]');
@@ -680,8 +681,11 @@ function initPireps(dialog) {
         }
     }
 
-    async function readBatch(more, signal) {
-        const url = urlFor('pirep-list');
+    async function readBatch(more, signal, destination, refresh = false) {
+        const url = new URL(destination ?? window.location.href);
+        url.searchParams.set('action', 'pirep-list');
+        url.searchParams.delete('refresh');
+        if (refresh) url.searchParams.set('refresh', '1');
         if (more) url.searchParams.set('before', more.elements.before.value);
         const data = await jsonRequest(url, { signal });
         if (typeof data?.listing !== 'string' || typeof data.refreshIn !== 'number'
@@ -705,22 +709,21 @@ function initPireps(dialog) {
         }
     }
 
-    async function updateListing(more = null, afterReview = false) {
+    async function updateListing(more = null, { allowInUse = false, destination, refresh = false } = {}) {
         listRequest?.abort();
         const request = new AbortController();
         listRequest = request;
         const button = more?.querySelector('button');
-        if (button) {
-            button.disabled = true;
-            listing.setAttribute('aria-busy', 'true');
-        }
-        const report = more ? beginActionFeedback(pageActionNotice, 'Loading older PIREPs…') : null;
+        if (button) button.disabled = true;
+        listing.setAttribute('aria-busy', 'true');
+        const feedback = more ? 'Loading older PIREPs…' : refresh ? 'Updating PIREPs…' : '';
+        const report = feedback ? beginActionFeedback(pageActionNotice, feedback) : null;
         try {
-            const first = await readBatch(more, request.signal);
+            const first = await readBatch(more, request.signal, destination, refresh);
             const { content, data } = first;
             const batches = [first];
             const cursors = more ? new Set(shownCursors).add(more.elements.before.value) : new Set();
-            if (!more) {
+            if (!more && !destination) {
                 // Refresh the batches already opened, using the new cursors to avoid gaps after reviews.
                 let next = moreForm(content);
                 while (next && batches.length < shownBatches && !cursors.has(next.elements.before.value)) {
@@ -737,7 +740,7 @@ function initPireps(dialog) {
                     }
                 }
             }
-            if (listRequest !== request || (more && !more.isConnected) || (!more && !afterReview && listingInUse())) return;
+            if (listRequest !== request || (more && !more.isConnected) || (!more && !allowInUse && listingInUse())) return false;
             const next = moreForm(content);
             if (next && cursors.has(next.elements.before.value)) next.remove();
             if (more) {
@@ -755,15 +758,18 @@ function initPireps(dialog) {
             showUnread(data.unread);
             showPendingPireps(data.pendingPireps);
             void loadPilotNames();
+            return true;
         } catch (error) {
-            if (listRequest !== request) return;
-            if (more) {
-                report('error', error instanceof TypeError ? 'Could not load older PIREPs.' : error.message);
-                return;
+            if (listRequest !== request) return false;
+            if (report) {
+                const message = more ? 'Could not load older PIREPs.' : 'Could not refresh the PIREP list.';
+                report('error', error instanceof TypeError ? message : error.message);
+                return false;
             }
             refreshAt = Date.now() + 60000;
             showListFallback(Number.isFinite(expiresAt));
-            if (afterReview) throw error;
+            if (allowInUse) throw error;
+            return false;
         } finally {
             report?.('');
             if (button) button.disabled = false;
@@ -772,6 +778,22 @@ function initPireps(dialog) {
                 listing.removeAttribute('aria-busy');
             }
         }
+    }
+
+    async function changeFilters(destination, refresh = false) {
+        if (!await updateListing(null, { allowInUse: true, destination, refresh })) return;
+        for (const input of filters.elements) {
+            if (!input.name) continue;
+            input.value = destination.searchParams.get(input.name)
+                ?? (input.name === 'pilot' ? destination.searchParams.get('pilot_id') : null) ?? '';
+        }
+        if (pendingToggle) {
+            const pending = destination.searchParams.get('status') === 'pending';
+            pendingToggle.textContent = pending ? 'Reset filters' : 'Show pending';
+            pendingToggle.href = pending ? './pireps?refresh=1#pireps-dashboard' : './pireps?status=pending';
+            pendingToggle.toggleAttribute('data-clear-filters', pending);
+        }
+        if (refresh && destination.href !== window.location.href) window.history.pushState(null, '', destination);
     }
 
     function open(button, heading) {
@@ -790,10 +812,12 @@ function initPireps(dialog) {
 
     async function showDetails(button, id) {
         open(button, `PIREP #${id}`);
+        const row = button.closest('[data-pirep-id]');
         const controller = new AbortController();
         detailRequest = controller;
         const url = urlFor('pirep-detail');
         url.searchParams.set('id', id);
+        url.searchParams.set('list_page', row.dataset.pirepPage);
         body.setAttribute('aria-busy', 'true');
         body.innerHTML = detailPlaceholder('Loading PIREP details');
         notice.replaceChildren();
@@ -803,6 +827,13 @@ function initPireps(dialog) {
             if (typeof data?.detail !== 'string' || !data.detail) throw new Error('PIREP details are unavailable.');
             body.innerHTML = data.detail;
             void loadPilotNames();
+            if (typeof data.status === 'string' && data.status !== row.dataset.pirepStatus) {
+                void updateListing(null, { allowInUse: true }).catch(() => {
+                    if (detailRequest === controller && dialog.open) {
+                        beginActionFeedback(notice)('error', 'Could not refresh the PIREP list.');
+                    }
+                });
+            }
         } catch (error) {
             if (detailRequest !== controller || !dialog.open) return;
             beginActionFeedback(notice)('error', error instanceof TypeError ? 'Could not load the PIREP.' : error.message);
@@ -833,6 +864,7 @@ function initPireps(dialog) {
         }
         const submit = form.querySelector('button[type="submit"]');
         submit.textContent = label;
+        submit.classList.toggle('delete-button', decision === 'reject');
         delete submit.dataset.disabledReason;
         submit.disabled = false;
         form.hidden = false;
@@ -849,6 +881,17 @@ function initPireps(dialog) {
     listing.addEventListener('click', event => {
         const button = event.target.closest('[data-pirep-detail]');
         if (button) void showDetails(button, button.closest('[data-pirep-id]').dataset.pirepId);
+    });
+    dashboard.addEventListener('click', event => {
+        const link = event.target.closest('a[data-clear-filters]');
+        if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const destination = new URL(link.href);
+        destination.searchParams.delete('refresh');
+        void changeFilters(destination, true);
+    });
+    window.addEventListener('popstate', () => {
+        void changeFilters(new URL(window.location.href)).catch(() => window.location.reload());
     });
     dialog.addEventListener('click', event => {
         const button = event.target.closest('[data-pirep-decision]');
@@ -887,7 +930,7 @@ function initPireps(dialog) {
             if (result?.success !== true) throw new TypeError('Unconfirmed review');
             const pageReport = beginActionFeedback(pageActionNotice);
             try {
-                await updateListing(null, true);
+                await updateListing(null, { allowInUse: true });
                 pageReport('success', result.message);
             } catch {
                 pageReport('success', `${result.message} Reload the page to update the list.`);

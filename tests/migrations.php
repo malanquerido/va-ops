@@ -58,9 +58,13 @@ function exerciseMigrations(string $root): void
         $db->exec('PRAGMA user_version = 1');
         $db->close();
         $db = openDatabase($directory, 'worker.sqlite3');
-        $db->exec('DROP TABLE next_leg_opt_outs');
+        $db->exec('ALTER TABLE vamsys_pilot_connections RENAME TO next_leg_connections');
+        $db->exec('ALTER TABLE vamsys_booking_opt_outs RENAME TO next_leg_opt_outs');
+        $db->exec('DROP INDEX vamsys_pilot_refresh_expires');
+        $db->exec('CREATE INDEX next_leg_refresh_expires ON next_leg_connections (refresh_expires_at)');
         $db->exec("INSERT INTO next_leg_connections VALUES ('12','34','fixture','fixture',unixepoch() + 3600)");
-        $db->exec('PRAGMA user_version = 2');
+        $db->exec("INSERT INTO next_leg_opt_outs VALUES ('56', '34')");
+        $db->exec('PRAGMA user_version = 3');
         $db->close();
         $path = $directory . '/settings.sqlite3';
         $db = openDatabase($directory, 'settings.sqlite3');
@@ -74,13 +78,17 @@ function exerciseMigrations(string $root): void
         expectMigrationFailure($runner->migrate(...), 'lock unavailable');
         fclose($reader);
         $snapshot = $runner->migrate();
-        expect($backups->available()[$snapshot] === ['settings' => 0, 'acars' => 1, 'worker' => 2], 'Only pending files are backed up.');
+        expect($backups->available()[$snapshot] === ['settings' => 0, 'acars' => 1, 'worker' => 3], 'Only pending files are backed up.');
         expect($runner->migrate() === null && count($backups->available()) === 1, 'Repeat runs do nothing.');
         $db = openDatabase($directory, 'worker.sqlite3');
-        expect($db->querySingle("SELECT count(*) FROM next_leg_connections WHERE pilot = '12' AND airline = '34'") === 1,
-            'Adding pilot opt-outs preserves existing NEXT credentials on upgrade.');
-        $db->exec("INSERT INTO next_leg_opt_outs VALUES ('56', '34')");
+        expect($db->querySingle("SELECT tokens FROM vamsys_pilot_connections WHERE pilot = '12' AND airline = '34'") === 'fixture'
+            && $db->querySingle("SELECT count(*) FROM vamsys_booking_opt_outs WHERE pilot = '56' AND airline = '34'") === 1,
+            'Rename the tables without losing a pilot grant or a booking opt-out.');
         $db->close();
+        $archived = DatabaseBackups::read("$directory/backups/$snapshot/worker.sqlite3");
+        expect($archived->querySingle('SELECT count(*) FROM next_leg_connections') === 0,
+            'Omit pilot grants even in the backup taken before the rename.');
+        $archived->close();
         $settings = new Settings($directory);
         expect(!$settings->aircraftPolicy()['active'] && count($settings->templates()) === 4
             && $settings->preferences('sample')['page_size'] === 40
@@ -151,8 +159,8 @@ function exerciseMigrations(string $root): void
         $nextBackup = $backups->create(['worker']);
         $archived = DatabaseBackups::read("$directory/backups/$nextBackup/worker.sqlite3");
         expect($archived->querySingle('SELECT count(*) FROM next_leg_bookings') === 0
-            && $archived->querySingle('SELECT count(*) FROM next_leg_connections') === 0
-            && $archived->querySingle("SELECT count(*) FROM next_leg_opt_outs WHERE pilot = '56' AND airline = '34'") === 1,
+            && $archived->querySingle('SELECT count(*) FROM vamsys_pilot_connections') === 0
+            && $archived->querySingle("SELECT count(*) FROM vamsys_booking_opt_outs WHERE pilot = '56' AND airline = '34'") === 1,
             'Preserve personal opt-outs in worker snapshots and omit booking attempts and tokens.');
         $archived->close();
         $archived = DatabaseBackups::read("$directory/backups/$full/acars.sqlite3");

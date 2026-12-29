@@ -6,7 +6,7 @@ namespace VaAcars;
 
 function vamsysPilotProfileUrl(mixed $username): ?string
 {
-    return is_string($username) && preg_match('/^(?![0-9]+$)[A-Z0-9_-]{1,32}$/iD', $username)
+    return is_string($username) && Vamsys::validPilotUsername($username)
         ? 'https://vamsys.io/orwell/pilots/pilots/' . rawurlencode($username) : null;
 }
 

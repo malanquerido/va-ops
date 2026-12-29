@@ -7,7 +7,7 @@ namespace VaAcars;
 function exerciseNextLeg(string $directory): void
 {
     $root = $directory . '/next-leg';
-    mkdir($root . '/db', 0700, true);
+    mkdir($root . '/data', 0700, true);
     file_put_contents($root . '/.env', exampleEnv() . "\n" . <<<'ENV'
 OPS_ENABLED=1
 OPS_REDIRECT_URI="https://next.ops.example.com/"
@@ -18,20 +18,22 @@ VAMSYS_CLIENT_ID="1"
 VAMSYS_CLIENT_SECRET="fixture-secret"
 VAMSYS_SCOPE="ops:read"
 VAMSYS_PILOT_CLIENT_ID="2"
-VAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write"
+VAMSYS_PILOT_SCOPE="identity:basic pilot:read flights:read flights:write identity:networks"
 ENV
     );
     $config = Config::load($root, useEnvironment: false);
-    (new MigrationRunner($config->databaseDirectory()))->migrate();
-    $settings = new Settings($config->databaseDirectory());
-    $cache = new Cache($config->databaseDirectory());
+    (new MigrationRunner($config->dataDirectory()))->migrate();
+    $settings = new Settings($config->dataDirectory());
+    $cache = new Cache($config->dataDirectory());
     $store = new NextLegStore($config);
-    expect(!is_file($config->databaseDirectory() . '/vamsys.key'), 'An unused NEXT store does not create a key.');
+    $connections = new VamsysPilotConnections($config);
+    expect(!is_file($config->dataDirectory() . '/vamsys.key'), 'An unused vAMSYS connection store does not create a key.');
     $now = strtotime('2026-04-04T23:40:00Z');
     expect(NextLeg::enabled($config, $settings), 'A fully configured NEXT command is enabled by default.');
     exerciseAdminSettingRequirements($root, $config);
     $settings->setTelexEnabled('NEXT', true);
-    $flight = new Flight(['vamsys' => [
+    $match = ['confirmed' => true, 'ready' => true, 'session' => 'vatsim-fixture', 'pilot_id' => '1234567'];
+    $flight = new Flight(['vatsim' => ['session' => $match['session']], 'vamsys' => [
         'session' => '100', 'airborne' => true, 'phase' => 'Cruise', 'cruise_count' => 3, 'network' => 'VATSIM', 'arrival' => 'EDDH',
         'registration' => 'D-AEXV', 'eldt_at' => $now + 10 * 60, 'taxi_in' => 8,
     ]]);
@@ -41,8 +43,9 @@ ENV
     $route = ['id' => 200, 'departure_time' => '00:40:00', 'hidden' => false];
     $http = new FakeHttp([
         'vAMSYS OAuth' => [['access_token' => 'ops-token', 'expires_in' => 86400]],
-        'vAMSYS NEXT source booking' => array_fill(0, 4, ['data' => $booking]),
+        'vAMSYS NEXT source booking' => array_fill(0, 5, ['data' => $booking]),
         'vAMSYS Pilot OAuth' => [['access_token' => 'new-pilot-token', 'refresh_token' => 'rotated', 'expires_in' => 3600]],
+        'vAMSYS Pilot user' => [['data' => ['pilot' => ['id' => 123, 'airline_id' => 10], 'networks' => ['vatsim_id' => 1234567]]]],
         'vAMSYS NEXT aircraft' => [['data' => ['id' => 456, 'airline_id' => 10, 'fleet_id' => 24, 'registration' => 'D-AEXV']]],
         'vAMSYS timetable airports' => [['data' => [['id' => 14, 'icao' => 'EDDH']]], ['data' => [['id' => 15, 'icao' => 'EDDM']]]],
         'vAMSYS NEXT routes' => [['data' => [$route, ['id' => 201, 'departure_time' => '01:00:00']]]],
@@ -56,7 +59,7 @@ ENV
     $ops = new Vamsys($http, $cache, '1', 'fixture-secret', 'ops:read');
     $reply = new NextLeg($config, $http, $ops, $settings, static function (): void {});
     $hoppie = new Hoppie($http, 'fixture-next', ['EXVOPS'], $cache);
-    $log = new OpsLog($config->databaseDirectory());
+    $log = new OpsLog($config->dataDirectory());
     $requests = new Requests($hoppie, new Vatsim($http, $cache), ['EXV'], static function (): void {}, $settings, $cache,
         $log, nextLeg: $reply);
     $first = $requests->receive('EXVOPS');
@@ -66,11 +69,11 @@ ENV
         'NEXT without a confirmed match stays silent and makes no vAMSYS request.');
     expect($requests->receive('EXVOPS') === [], 'Suppress immediate duplicate NEXT requests.');
 
-    $row = $flight->row + ['vatsim' => ['session' => 'vatsim-fixture']];
+    $row = $flight->row;
     $requests->respond(['EXVOPS' => $first], [
         'flights' => ['EXV707' => $row],
         'sources' => ['vamsys' => true, 'vatsim' => true],
-    ], ['100' => ['confirmed' => true, 'ready' => true, 'session' => 'vatsim-fixture']]);
+    ], ['100' => $match]);
     $notice = end($http->calls)['form']['packet'] ?? null;
     expect($notice === "COMPANY MSG FROM EXVOPS\n\nPLS VERIFY IDENTITY AT\nnext.ops.example.com/va\nmsys"
         . "\n\nAFT VERIFY PLS RESEND\nNEXT EDDM\n\nEND",
@@ -79,44 +82,51 @@ ENV
     expect(count($messages) === 2 && $messages[0]['expires_at'] > $messages[0]['stamp']
         && $messages[1]['expires_at'] === $messages[1]['stamp'] + NextLegStore::BOOKING_TTL,
         'Keep both the incoming NEXT request and its reply in the expiring TELEX history.');
-    $connection = $store->connect('123', '10', [
+    $connection = $connections->connect('123', '10', [
         'token' => 'old-pilot-token', 'refresh_token' => 'original', 'token_expires' => $now - 1,
     ], $now);
-    expect($store->connected($connection, $now) && !$store->connected(str_repeat('0', 48), $now), 'Only the current connection can disconnect.');
-    $pending = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now);
+    expect($connections->connected($connection, $now) && !$connections->connected(str_repeat('0', 48), $now), 'Only the current connection can disconnect.');
+    $taxi = ['vamsys' => ['airborne' => false, 'phase' => 'Taxiing to runway'] + $flight->booking] + $row;
+    $reply->verifyLiveContacts(Hoppie::VATSIM, ['EXV707' => $taxi], ['100' => $match], ['EXV707' => 'online'], $now);
+    $reply->verifyLiveContacts(Hoppie::VATSIM, ['EXV707' => $row], ['100' => $match], ['EXV707' => 'online'], $now + 60);
+    $held = new Flight(['vamsys' => ['hoppie_continuing' => true, 'hoppie_hold' => $match['session']] + $flight->booking]);
+    $heldMatch = ['ready' => false, 'hoppie_continuing' => true] + $match;
+    $pending = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $held, $now, $heldMatch);
     expect(is_string($pending) && str_contains($pending, 'PLS CHECK VAMSYS.'), 'Treat a timeout as an uncertain booking.');
-    $confirmed = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now + 120);
+    $confirmed = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $held, $now + 120, $heldMatch);
     expect(is_string($confirmed) && str_contains($confirmed, "NEXT EXV1234 TO EDDM.\nCREATE OFP IN VAMSYS.\n"
         . "ATCFP NEEDS SUBMISSION.\nEXPECT DEPINFO AFT LOGON"), 'Confirm the recovered booking and state that OFP and ATCFP are needed.');
-    $withOfp = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now + 240);
+    $withOfp = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now + 240, $match);
     expect(is_string($withOfp) && !str_contains($withOfp, 'CREATE OFP') && str_contains($withOfp, 'ATCFP NEEDS SUBMISSION.'),
         'Omit OFP creation when a plan is attached and retain the ATCFP reminder.');
     $calls = array_values(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'vAMSYS NEXT booking'));
     expect(count($calls) === 1 && $calls[0]['json'] === $request
         && in_array('Authorization: Bearer new-pilot-token', $calls[0]['headers'], true),
         'Refresh consent and submit only the requested fields, with the ETD across UTC midnight.');
+    expect(count(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'vAMSYS Pilot user')) === 1,
+        'Cross-check the VATSIM CID while online, then accept the first NEXT after logoff and reuse the result for this leg.');
     $aircraftCalls = array_values(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'vAMSYS NEXT aircraft'));
     expect(count($aircraftCalls) === 1 && $aircraftCalls[0]['url'] === 'https://vamsys.io/api/v3/operations/fleet/24/aircraft/456',
         'Read the booked aircraft through its fleet, using the documented Operations API GET endpoint.');
-    $rotated = $store->connection('123', '10', $now);
+    $rotated = $connections->connection('123', '10', $now);
     expect(is_array($rotated) && $rotated['refresh_token'] === 'rotated'
-        && $rotated['refresh_expires_at'] === $now + NextLegStore::REFRESH_TTL,
+        && $rotated['refresh_expires_at'] === $now + VamsysPilotConnections::REFRESH_TTL,
         'Store the rotated refresh token with its new expiry.');
-    $store->disconnect($connection);
-    expect($store->connection('123', '10', $now) === null && $store->attempt('100', $now)['booked_callsign'] === 'EXV1234',
+    $connections->disconnect($connection);
+    expect($connections->connection('123', '10', $now) === null && $store->attempt('100', $now)['booked_callsign'] === 'EXV1234',
         'Disconnect removes consent without forgetting the prior booking.');
     $settings->setTelexEnabled('NEXT', false);
-    expect($reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now + 360) === null,
+    expect($reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now + 360, $match) === null,
         'The booking service honors a disabled admin setting.');
     expect(NextLeg::selectRoute([$route, ['id' => 202] + $route], strtotime($request['departure_time'])) === false,
         'A tie between different company routes requires manual booking.');
-    exerciseNextLegOutcomes($config, $settings, $cache, $store, $now);
+    exerciseNextLegOutcomes($config, $settings, $cache, $store, $connections, $now);
     exerciseNextLegAfterLanding($config, $settings, $cache, $log);
     exercisePilotCommandFormats($config, $settings, $cache, $log);
-    exerciseNextLegPreview($config, $settings, $cache, $store, $now);
-    exerciseNextLegRetention($config, $store, $now);
-    exerciseSharedPilotConsent($config, $settings, $cache, $store);
-    exercisePilotKey($root, $config, $store);
+    exerciseNextLegPreview($config, $settings, $cache, $store, $connections, $now);
+    exerciseNextLegRetention($config, $store, $connections, $now);
+    exerciseSharedPilotConsent($config, $settings, $cache, $connections);
+    exercisePilotKey($root, $config, $connections);
     $full = 'EXPECT DEPINFO AFT LOGON';
     expect(telexSentence($full) === $full && telexSentence($full . '.') === $full
         && wrapTelexText(str_repeat('A', 24) . ".\nNEXT LINE.", 24) === str_repeat('A', 24) . "\nNEXT LINE.",
@@ -203,7 +213,8 @@ function exerciseNextLegAfterLanding(Config $config, Settings $settings, Cache $
     expect($hoppie->awaitingContact('EXV240'), 'Landing requires renewed Hoppie contact.');
     $batches = ['EXVOPS' => $requests->receive('EXVOPS')];
     $worker->syncContacts($board['flights'], $batches, $cache, $landing);
-    $requests->respond($batches, $board, ['240' => ['confirmed' => true, 'ready' => true, 'session' => 'taxi-in-session']]);
+    $match = ['confirmed' => true, 'ready' => true, 'session' => 'taxi-in-session', 'pilot_id' => '1234567'];
+    $requests->respond($batches, $board, ['240' => $match]);
     $messages = $log->latest(['callsign' => 'EXV240']);
     expect(!$hoppie->awaitingContact('EXV240') && array_column($messages, 'status') === ['received'],
         'Log NEXT after touchdown even when the message resumes Hoppie contact and the match remains confirmed.');
@@ -214,7 +225,8 @@ function exerciseNextLegAfterLanding(Config $config, Settings $settings, Cache $
         ['vamsys' => $airborne, 'vatsim' => ['sample' => ['landing_at' => $landing]]],
         ['vamsys' => $airborne, 'sayintentions' => ['sample' => ['landing_at' => $landing]]],
     ] as $flight) {
-        expect($service->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', new Flight($flight), $landing) === null,
+        $flight['vatsim']['session'] = $match['session'];
+        expect($service->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', new Flight($flight), $landing, $match) === null,
             'NEXT stays silent after observed touchdown, even before Pegasus updates its phase.');
     }
     expect(array_column($http->calls, 'service') === ['Hoppie poll', 'Hoppie ping'],
@@ -222,7 +234,7 @@ function exerciseNextLegAfterLanding(Config $config, Settings $settings, Cache $
     $settings->setTelexEnabled('NEXT', false);
 }
 
-function exerciseNextLegOutcomes(Config $config, Settings $settings, Cache $cache, NextLegStore $store, int $now): void
+function exerciseNextLegOutcomes(Config $config, Settings $settings, Cache $cache, NextLegStore $store, VamsysPilotConnections $connections, int $now): void
 {
     $settings->setTelexEnabled('NEXT', true);
     $settings->setDepartureInfo(false);
@@ -240,10 +252,15 @@ function exerciseNextLegOutcomes(Config $config, Settings $settings, Cache $cach
             null, 'PLS CHECK VAMSYS.', true],
         ['Consent withdrawn', $routes, null, new ApiFailure('Consent withdrawn', 400, providerCode: 'invalid_grant'),
             'PLS VERIFY IDENTITY AT', false],
+        ['Missing IVAO ID', $routes, null, null, 'UNABLE TO VERIFY YOUR', false],
+        ['Different IVAO ID', $routes, null, null, 'IVAO ID DOES NOT MATCH', false],
+        ['Unverified after ATC logoff', $routes, null, null, "LOG ON TO IVAO\nAND RESEND NEXT EDDM.", false],
+        ['Missing feed ID', $routes, null, null, 'NETWORK ID UNAVAILABLE.', false],
+        ['Different vAMSYS pilot', $routes, null, null, 'PLS BOOK MANUALLY.', false],
     ];
     foreach ($cases as $index => [$label, $routeData, $bookingResponse, $refreshResponse, $message, $expectPost]) {
         $bookingId = (string) (220 + $index);
-        $connection = $store->connect('123', '10', [
+        $connection = $connections->connect('123', '10', [
             'token' => 'active-pilot-token', 'refresh_token' => 'refresh-fixture',
             'token_expires' => $now + ($refreshResponse === null ? 3600 : -1),
         ], $now);
@@ -256,23 +273,42 @@ function exerciseNextLegOutcomes(Config $config, Settings $settings, Cache $cach
             'vAMSYS NEXT routes' => [$routeData instanceof ApiFailure ? $routeData : ['data' => $routeData]],
             'vAMSYS NEXT booking' => [$bookingResponse],
             'vAMSYS Pilot OAuth' => [$refreshResponse],
+            'vAMSYS Pilot user' => [['data' => ['pilot' => ['id' => $label === 'Different vAMSYS pilot' ? 234 : 123, 'airline_id' => 10],
+                'networks' => ['vatsim_id' => 1234567, 'ivao_id' => match ($label) {
+                    'Missing IVAO ID' => null, 'Different IVAO ID' => 555222, default => 340001,
+                }]]]],
             'vAMSYS NEXT OFP' => [new ApiFailure('Missing OFP', 404)],
         ]);
-        $health = new CronHealth($http, new WorkerState($config->databaseDirectory()));
+        $health = new CronHealth($http, new WorkerState($config->dataDirectory()));
         $operations = new Vamsys($health, $cache, '1', 'fixture-secret', 'ops:read');
         $service = new NextLeg($config, $health, $operations, $settings, $health->report(...));
-        $flight = new Flight(['vamsys' => [
+        $match = ['confirmed' => true, 'ready' => true, 'session' => 'ivao-fixture', 'pilot_id' => '340001'];
+        $flight = new Flight(['ivao' => ['session' => $match['session']], 'vamsys' => [
             'session' => $bookingId, 'airborne' => true, 'phase' => 'Cruise', 'cruise_count' => 3,
             'network' => 'IVAO', 'arrival' => 'EDDH', 'registration' => 'D-AEXV', 'eldt_at' => $now + 10 * 60, 'taxi_in' => 8,
         ]]);
-        expect($service->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now) === null && $http->calls === [],
+        expect($service->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now, $match) === null && $http->calls === [],
             "{$label}: never book an IVAO flight from the VATSIM Hoppie route.");
-        $reply = $service->reply('EXVOPS', Hoppie::IVAO, 'EDDM', $flight, $now);
+        if ($label === 'Unverified after ATC logoff') {
+            $flight = new Flight(['vamsys' => ['hoppie_continuing' => true, 'hoppie_hold' => $match['session']] + $flight->booking]);
+            $match = ['ready' => false, 'hoppie_continuing' => true] + $match;
+        }
+        if ($label === 'Missing feed ID') {
+            unset($match['pilot_id']);
+        }
+        $reply = $service->reply('EXVOPS', Hoppie::IVAO, 'EDDM', $flight, $now, $match);
         $posts = array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'vAMSYS NEXT booking');
         expect(is_string($reply) && str_contains($reply, $message) && count($posts) === (int) $expectPost,
             "{$label}: return the expected TELEX and only submit when appropriate.");
         if ($expectPost) {
             expect(reset($posts)['json']['network'] === 'ivao', "{$label}: use the incoming Hoppie network.");
+        }
+        if ($label === 'Missing IVAO ID') {
+            expect($reply === "SYSINFO FROM EXVOPS\n\nUNABLE TO VERIFY YOUR\nVATSIM/IVAO ID IN VAMSYS\nFOR NEXT BOOKING. PLEASE\nSET IN VAMSYS AND RETRY.\n\nEND",
+                'Send the requested SYSINFO exactly when the selected network ID is missing, even if the other ID is set.');
+        }
+        if ($label === 'Missing feed ID') {
+            expect($http->calls === [], 'Keep NEXT read-only when the resolved ATC contact has no network ID.');
         }
         if ($index === 0) {
             expect($store->attempt($bookingId, $now)['booked_callsign'] === 'EXV0022'
@@ -283,7 +319,7 @@ function exerciseNextLegOutcomes(Config $config, Settings $settings, Cache $cach
             expect($store->attempt($bookingId, $now) === null, "{$label}: leave no pending attempt after a definitive result.");
         }
         if ($refreshResponse !== null) {
-            expect(!$store->connected($connection, $now), 'Remove revoked consent and ask the pilot to reconnect.');
+            expect(!$connections->connected($connection, $now), 'Remove revoked consent and ask the pilot to reconnect.');
         }
         if ($label === 'Booking refused') {
             $diagnostics = [];
@@ -298,12 +334,12 @@ function exerciseNextLegOutcomes(Config $config, Settings $settings, Cache $cach
     $settings->setTelexEnabled('NEXT', false);
 }
 
-function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache, NextLegStore $store, int $now): void
+function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache, NextLegStore $store, VamsysPilotConnections $connections, int $now): void
 {
-    $id = $store->connect('123', '10', [
+    $id = $connections->connect('123', '10', [
         'token' => 'preview-token', 'refresh_token' => 'preview-refresh', 'token_expires' => $now + 3600,
     ], $now);
-    $identity = $store->browserConnection($id, $now);
+    $identity = $connections->connectionById($id, $now);
     expect(is_array($identity) && $identity['pilot'] === '123' && $identity['airline'] === '10',
         'Resolve the preview account from the verified connection ID.');
     $booking = ['id' => 101, 'pilot_id' => 123, 'airline_id' => 10, 'callsign' => 'EXV1234',
@@ -337,20 +373,20 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
     $bookingUrl = 'https://vamsys.io/phoenix/flight-center/booking/101';
     expect(is_array($flight) && $flight['booking_url'] === $bookingUrl, 'Open the displayed pilot booking in Phoenix.');
     expect($preview->flight($identity, $now) === null, 'Remove the flight card once Phoenix reports cancellation.');
-    $store->disconnect($id);
+    $connections->disconnect($id);
 }
 
-function exerciseNextLegRetention(Config $config, NextLegStore $store, int $now): void
+function exerciseNextLegRetention(Config $config, NextLegStore $store, VamsysPilotConnections $connections, int $now): void
 {
-    $directory = $config->databaseDirectory();
+    $directory = $config->dataDirectory();
     $worker = new WorkerState($directory);
     $log = new OpsLog($directory);
-    $consent = $store->connect('42', '21', [
+    $consent = $connections->connect('42', '21', [
         'token' => 'access-fixture', 'refresh_token' => 'refresh-fixture', 'token_expires' => $now + 3600,
     ], $now);
-    $expiredConsent = $store->connect('44', '21', [
+    $expiredConsent = $connections->connect('44', '21', [
         'token' => 'old-access', 'refresh_token' => 'old-refresh', 'token_expires' => $now - 3600,
-    ], $now - NextLegStore::REFRESH_TTL + NextLegStore::BOOKING_TTL);
+    ], $now - VamsysPilotConnections::REFRESH_TTL + NextLegStore::BOOKING_TTL);
     expect($store->claim('301', 'EDDM', ['route_id' => 210], $now, $consent), 'Keep a fresh NEXT attempt.');
     $store->booked('301', 'EXV301', '302');
     $expires = $now + NextLegStore::BOOKING_TTL;
@@ -358,25 +394,25 @@ function exerciseNextLegRetention(Config $config, NextLegStore $store, int $now)
         stamp: $now, expiresAt: $expires);
     $log->record('EXVOPS', 'EXV301', 'manual_in', 'ORDINARY TELEX', 'received', stamp: $now);
 
-    $worker->pruneNextLeg($expires - 1);
+    $worker->pruneExpiredState($expires - 1);
     $log->pruneExpiredMessages($expires - 1);
-    expect($store->attempt('301', $expires - 1) !== null && $store->connected($expiredConsent, $expires - 1)
+    expect($store->attempt('301', $expires - 1) !== null && $connections->connected($expiredConsent, $expires - 1)
         && count($log->latest(['callsign' => 'EXV301'])) === 2,
         'Preserve NEXT records and consent until their respective expiry.');
     expect($store->attempt('301', $expires) === null && $store->confirmedBookings(['302'], $expires) === []
-        && !$store->connected($expiredConsent, $expires), 'Read paths reject expired bookings and consent at the cutoff.');
-    $worker->pruneNextLeg($expires);
+        && !$connections->connected($expiredConsent, $expires), 'Read paths reject expired bookings and consent at the cutoff.');
+    $worker->pruneExpiredState($expires);
     $log->pruneExpiredMessages($expires);
     $state = openDatabase($directory, 'worker.sqlite3');
     expect($state->querySingle("SELECT count(*) FROM next_leg_bookings WHERE source_booking = '301'") === 0
-        && $state->querySingle("SELECT count(*) FROM next_leg_connections WHERE pilot = '44'") === 0
-        && $store->connected($consent, $expires)
+        && $state->querySingle("SELECT count(*) FROM vamsys_pilot_connections WHERE pilot = '44'") === 0
+        && $connections->connected($consent, $expires)
         && array_column($log->latest(['callsign' => 'EXV301']), 'body') === ['ORDINARY TELEX'],
         'Physically delete expired NEXT state and TELEX while preserving valid consent and other messages.');
     $state->close();
 }
 
-function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $cache, NextLegStore $store): void
+function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $cache, VamsysPilotConnections $connections): void
 {
     $settings->setTelexEnabled('NEXT', true);
     $now = time();
@@ -389,47 +425,49 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
     $tokens = ['token' => 'old-access', 'refresh_token' => 'old-refresh', 'token_expires' => $now - 1,
         'scope' => Config::nextPilotScope()];
     $profile = ['pilot_id' => 321, 'airline_id' => 22];
-    expect($access->rememberNextConsent(['scope' => 'identity:basic pilot:read flights:read'] + $tokens, $profile) === null,
+    expect($access->rememberVamsysConsent(['scope' => 'identity:basic pilot:read flights:read'] + $tokens, $profile) === null,
         'A grant that omits booking scopes cannot create a durable NEXT connection.');
-    $id = $access->rememberNextConsent($tokens, $profile);
+    expect($access->rememberVamsysConsent(['scope' => 'identity:basic pilot:read flights:read flights:write'] + $tokens, $profile) === null,
+        'An earlier grant with booking scopes alone cannot enable NEXT.');
+    $id = $access->rememberVamsysConsent($tokens, $profile);
     expect(is_string($id), 'Persist the verified dispatcher’s booking grant.');
     $session = ['pilot_connection' => $id, 'expires' => $now + 1800, 'absolute_expiry' => $now + 3600];
     $renewed = $access->maintainSession($session, $now);
-    $connection = $store->connection('321', '22', $now);
+    $connection = $connections->connection('321', '22', $now);
     expect(is_array($renewed) && $renewed['token'] === 'renewed-access' && is_array($connection)
-        && $connection['refresh_token'] === 'renewed-refresh' && $next->pilotToken($connection, $now) === 'renewed-access'
+        && $connection['refresh_token'] === 'renewed-refresh' && $next->bookingToken($connection, $now) === 'renewed-access'
         && count($http->calls) === 1,
         'OPS and the worker share the rotated token without making a second refresh request.');
     assert(is_string($id));
-    $store->stopBookings('321', '22');
+    $connections->stopBookings('321', '22');
     expect($access->maintainSession($session, $now) === null, 'A disconnected shared grant cannot continue the dispatcher session.');
-    expect($store->connection('321', '22', $now) === null && $access->rememberNextConsent($tokens, $profile) === null,
+    expect($connections->connection('321', '22', $now) === null && $access->rememberVamsysConsent($tokens, $profile) === null,
         'Personal opt-out deletes the grant and survives a new OPS sign-in.');
-    $store->connect('321', '22', $tokens);
-    expect($access->rememberNextConsent($tokens, $profile) !== null, 'A new explicit grant clears the opt-out.');
+    $connections->connect('321', '22', $tokens);
+    expect($access->rememberVamsysConsent($tokens, $profile) !== null, 'A new explicit grant clears the opt-out.');
     $settings->setTelexEnabled('NEXT', false);
-    expect(!NextLeg::enabled($config, $settings) && $store->connection('321', '22', $now) !== null,
+    expect(!NextLeg::enabled($config, $settings) && $connections->connection('321', '22', $now) !== null,
         'The Admin switch pauses bookings without deleting an existing pilot grant.');
 }
 
-function exercisePilotKey(string $root, Config $config, NextLegStore $store): void
+function exercisePilotKey(string $root, Config $config, VamsysPilotConnections $connections): void
 {
-    $file = $config->databaseDirectory() . '/vamsys.key';
+    $file = $config->dataDirectory() . '/vamsys.key';
     $mode = fileperms($file);
     $stamp = hash_file('sha256', $file);
     expect($mode !== false && ($mode & 0777) === 0600 && filesize($file) === SODIUM_CRYPTO_SECRETBOX_KEYBYTES,
         'Create a private installation key automatically.');
     $now = time();
     $tokens = ['token' => 'offline-client-access', 'refresh_token' => 'offline-client-refresh', 'token_expires' => $now + 3600];
-    $id = $store->connect('78', '9', $tokens, $now);
-    expect((new NextLegStore($config))->connected($id, $now), 'Use the same key across requests and the worker.');
+    $id = $connections->connect('78', '9', $tokens, $now);
+    expect((new VamsysPilotConnections($config))->connected($id, $now), 'Use the same key across requests and the worker.');
 
     $env = $root . '/.env';
     $original = (string) file_get_contents($env);
     try {
         file_put_contents($env, str_replace('VAMSYS_PILOT_CLIENT_ID="2"', 'VAMSYS_PILOT_CLIENT_ID="3"', $original));
-        $other = new NextLegStore(Config::load($root, useEnvironment: false));
-        expect(!$other->connected($id, $now) && !$store->connected($id, $now)
+        $other = new VamsysPilotConnections(Config::load($root, useEnvironment: false));
+        expect(!$other->connected($id, $now) && !$connections->connected($id, $now)
             && hash_file('sha256', $file) === $stamp, 'Changing the OAuth client invalidates old consent without replacing the private key.');
         $new = $other->connect('78', '9', $tokens, $now);
         expect($other->connected($new, $now), 'The new client can establish fresh consent.');
@@ -450,7 +488,7 @@ function exerciseAdminSettingRequirements(string $root, Config $config): void
     try {
         file_put_contents($env, $original . "\nVAMSYS_PILOT_SCOPE=\"identity:basic pilot:read\"\n");
         $basePilotScope = Config::load($root, useEnvironment: false);
-        expect($basePilotScope->opsReady() && $basePilotScope->nextLegReady()
+        expect($basePilotScope->opsReady() && $basePilotScope->vamsysConnectionReady()
             && str_contains(dispatchSettingBlockers($basePilotScope)['NEXT'] ?? '', 'VAMSYS_PILOT_SCOPE'),
             'Allow OPS sign-in with base scopes and block new NEXT bookings without both booking scopes.');
         file_put_contents($env, $original . "\n" . 'VAMSYS_PILOT_SCOPE="identity:basic identity:networks"' . "\n");
@@ -460,7 +498,7 @@ function exerciseAdminSettingRequirements(string $root, Config $config): void
         file_put_contents($env, $original . "\n" . 'VAMSYS_SCOPE="ops:flights:write"' . "\n");
         $writeOnlyOps = Config::load($root, useEnvironment: false);
         $reasons = dispatchSettingBlockers($writeOnlyOps);
-        expect(!$writeOnlyOps->opsReady() && configuredVamsys($writeOnlyOps, new FakeHttp([]), new Cache($writeOnlyOps->databaseDirectory())) === null
+        expect(!$writeOnlyOps->opsReady() && configuredVamsys($writeOnlyOps, new FakeHttp([]), new Cache($writeOnlyOps->dataDirectory())) === null
             && str_contains($reasons['NEXT'] ?? '', 'ops:read') && isset($reasons['CONX'], $reasons['fleet_filter']),
             'A write-only operations scope cannot enable read-dependent controls.');
         file_put_contents($env, $original . "\nVATSIM_ENABLED=0\nIVAO_ENABLED=1\n");

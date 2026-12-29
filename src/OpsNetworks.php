@@ -61,6 +61,9 @@ function opsSayRecipient(Config $config, array $flight): ?array
 
 function flightTelexBlockedReason(array $flight): ?string
 {
+    if (!empty($flight['vatsim']['no_live_telex']) || !empty($flight['ivao']['no_live_telex'])) {
+        return 'This callsign is still associated with a different flight.';
+    }
     if (empty($flight['vamsys']['no_live_telex'])) {
         return null;
     }

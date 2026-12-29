@@ -56,6 +56,7 @@ nav { justify-content: space-between; }
 .release-notice form { display: flex; flex-wrap: wrap; gap: .5rem; }
 .release-notice button:last-child { min-width: var(--control-height); }
 .nav-links, .filter-toggle, .session-controls { display: flex; align-items: center; gap: .75rem; }
+.filter-toggle { min-height: var(--control-height); }
 .nav-links { flex-wrap: wrap; }
 .nav-links .nav-button { gap: .35rem; white-space: nowrap; }
 .nav-badge {
@@ -237,26 +238,29 @@ button.message-callsign {
 .next-flight-details dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 
 .button-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
-.next-connection-actions { flex-wrap: nowrap; align-items: stretch; }
-.next-connection-actions > .button { min-width: 0; text-align: center; }
+.vamsys-connection-actions { flex-wrap: nowrap; align-items: stretch; }
+.vamsys-connection-actions > .button { min-width: 0; text-align: center; }
 .mobile-message-actions, .mobile-sort, .messages .message-mobile-sort { display: none; }
 .message-filter-row, .responsive-table thead th, .mobile-sort { background: #14222a; }
 .message-filter-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 .message-filter-controls label { font-size: .85rem; }
 .message-filter-actions { text-align: right; }
 .pirep-filters {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: .5rem .65rem;
     margin-bottom: .65rem;
     padding: .5rem;
     border-radius: .35rem;
     align-items: end;
 }
-.pirep-filters label { font-size: .85rem; }
-.pirep-filters .button-row { grid-column: 1 / -1; }
+.pirep-filters label { min-width: 0; font-size: .85rem; }
+.pirep-filters > label { flex: 1 1 7rem; }
+.pirep-filter-tools { display: flex; flex: 2 1 15rem; align-items: end; gap: .65rem; min-width: 0; }
+.pirep-filter-tools label { flex: 1; }
+.pirep-filter-tools .message-filter-actions { display: flex; padding: 0; }
 @media (width > 42rem) {
-    .message-filter-actions { font-size: .85rem; padding-block-start: calc(.6rem + 1lh); }
+    .messages .message-filter-actions { font-size: .85rem; padding-block-start: calc(.6rem + 1lh); }
 }
 .filter-input { position: relative; min-width: 0; }
 .filter-icon {
@@ -401,6 +405,10 @@ select option { font-weight: 400; }
     flex: 0 0 var(--control-height);
 }
 .message-action-buttons > .disabled-control > button { width: 100%; }
+.pirep-decision-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; }
+@media (width <= 42rem) {
+    .pirep-decision-buttons { grid-template-columns: minmax(0, 1fr); }
+}
 .message-read-action { margin-top: .25rem; }
 .message-actions .message-read-toggle {
     margin: 0;
@@ -514,7 +522,7 @@ select option { font-weight: 400; }
     margin-top: .75rem;
 }
 .flight-info-card { padding: .75rem; border: 1px solid #39515c; border-radius: .4rem; }
-.flight-info-card h3 { margin: 0 0 .45rem; color: #a9cbce; font-size: .95rem; }
+:is(.flight-info-card, .flight-info-plan) > h3 { margin: 0 0 .45rem; color: #a9cbce; font-size: .95rem; }
 .flight-info-card dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .25rem .65rem; margin: 0; }
 .flight-info-card dt { color: #b6c8ce; }
 .flight-info-card dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
@@ -567,8 +575,7 @@ a.flight-connection.button { text-decoration: none; }
 .form-pair > label { min-width: 0; }
 .template-insert { grid-area: template; }
 .template-insert { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
-.personal-settings-panel .filter-toggle { min-height: var(--control-height); }
-.personal-toggles { display: grid; }
+.settings-toggles { display: grid; }
 .disabled-control { display: inline-flex; position: relative; vertical-align: middle; }
 .disabled-control > :disabled { pointer-events: none; }
 .disabled-control-hint { position: absolute; inset: 0; border-radius: .35rem; }
@@ -599,7 +606,6 @@ a.flight-connection.button { text-decoration: none; }
 .telex-settings { display: grid; gap: .55rem; }
 .telex-settings p { margin: 0; }
 .telex-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: .4rem 1rem; }
-.telex-setting-row .filter-toggle { min-height: 2.5rem; }
 .telex-text-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .35rem; }
 .telex-text-setting > label { min-width: 0; }
 .telex-text-setting input.telex-text { font-family: ui-monospace, Consolas, monospace; }
@@ -785,8 +791,6 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .session-controls { margin-inline-start: 0; }
     .session-controls .welcome { display: none; }
     :root { --control-height: 2.75rem; }
-    .filter-toggle { min-height: 2.75rem; }
-    .filter-toggle input { flex-shrink: 0; }
     .templates { align-items: stretch; }
     .templates button { flex: 1 1 13rem; }
     .responsive-table, .responsive-table tbody, .responsive-table tr { display: block; }
@@ -850,7 +854,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     [data-filter-panel]:has(.message-filter-toggle[aria-expanded="false"]:not([hidden])) .message-filter-row {
         display: none;
     }
-    .pirep-filters { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+    .pirep-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
     [data-message-filters] .message-filter-row {
         display: grid;
         grid-template-columns: minmax(0, 1fr);

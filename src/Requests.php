@@ -271,11 +271,10 @@ final class Requests
             $target = RecipientResolver::inbound($this->board, $network, $from);
             $flight = is_array($target) ? $target['flight'] : null;
             $match = $this->confirmedMatches[$flight?->booking['session'] ?? ''] ?? [];
-            if ($flight !== null && !empty($match['confirmed']) && !empty($match['ready'])
-                && ($match['session'] ?? null) === ($flight->atc['session'] ?? null)
+            if ($flight !== null && !empty($match['confirmed']) && (!empty($match['ready']) || !empty($match['hoppie_continuing']))
                 && ($match['recipient'] ?? $target['live']) === $from
                 && $this->replyUnavailableReason($station, $from) === null) {
-                $reply = $this->nextLeg->reply($station, $network, $airport, $flight, time());
+                $reply = $this->nextLeg->reply($station, $network, $airport, $flight, time(), $match);
                 if ($reply !== null) {
                     $this->sendReplies($station, $from, [$reply], null, defer: false, expiresAt: time() + NextLegStore::BOOKING_TTL);
                 }

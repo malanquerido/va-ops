@@ -41,9 +41,6 @@ function pirepListQuery(): array
         }
         $query['callsign'] = strtoupper($callsign);
     }
-    if (field($_GET, 'type') === 'claim') {
-        $query['type'] = 'claim';
-    }
     $filters = array_diff_key($query, ['pilot' => true]);
     if (validBookingId($pilot)) {
         $filters['pilot_id'] = $pilot;
@@ -161,7 +158,8 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $ena
             $invalidAward = true;
         } else {
             $writeStarted = true;
-            $vamsys->commentOnPirep($id, $comment, $decision === 'reply');
+            $signedComment = isset($actor['username']) ? $comment . "\n\n— " . $actor['username'] : $comment;
+            $vamsys->commentOnPirep($id, $signedComment, $decision === 'reply');
             $commentSaved = true;
             if ($decision !== 'reply') {
                 $vamsys->decidePirep($id, $decision === 'accept', $claim, $award);

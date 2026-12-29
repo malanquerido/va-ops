@@ -11,19 +11,19 @@ use SQLite3;
 final class Settings
 {
     public const TELEX_REPLIES = [
-        'LOGON' => 'LOGON/START · ACARS sign-in',
-        'METAR' => 'METAR ICAO · Airport weather',
-        'VATSIM' => 'VATSIM · Company flights list',
-        'IVAO' => 'IVAO · Company flights list',
-        'FRIENDS' => 'FRIENDS · Company flights list',
-        'DEPINFO' => 'DEPINFO · Departure info',
-        'ARRINFO' => 'ARRINFO · Arrival info',
-        'STANDINFO' => 'STANDINFO · Arrival stand info',
-        'DLY' => 'DLY m REASON · Send delay report',
-        'NEXT' => 'NEXT ICAO · Book next flight',
-        'CONX' => 'CONX · Possible conn. flights',
-        'TEST' => 'TEST · Check ACARS link',
-        'HELP' => 'HELP · List of commands',
+        'LOGON' => 'ACARS sign-in',
+        'METAR' => 'Airport weather',
+        'VATSIM' => 'Company flights list',
+        'IVAO' => 'Company flights list',
+        'FRIENDS' => 'Company flights list',
+        'DEPINFO' => 'Departure info',
+        'ARRINFO' => 'Arrival info',
+        'STANDINFO' => 'Arrival stand info',
+        'DLY' => 'Send delay report',
+        'NEXT' => 'Book next flight',
+        'CONX' => 'Possible conn. flights',
+        'TEST' => 'Check ACARS link',
+        'HELP' => 'List of commands',
     ];
     public const TELEX_TEXT = [
         'HELP' => ['text' => '', 'limit' => 24],

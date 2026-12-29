@@ -8,21 +8,18 @@ ACARS & OPS is a self-hosted dispatch app for virtual airlines using vAMSYS. It 
 
 - **Monitor flights.** Follow company traffic from vAMSYS, VATSIM, IVAO and SayIntentions. Open **FLT INFO** for flight details, delays and onward options.
 - **Dispatch over ACARS.** Exchange TELEX with pilots, manage delay reports and automate departure, slot and arrival updates.
-- **Request the next leg in flight.** Pilots can send `NEXT EDDM` by TELEX, then open the resulting booking in vAMSYS during preflight. [Pilot booking guide](docs/ops-guide.md#book-the-next-flight-by-telex)
+- **Review pilot reports.** Find PIREPs and manual claims, check points and flight details, and accept, reject or request a reply with review access. [PIREP guide](docs/ops-guide.md#review-pireps) · [PIREP setup](docs/admin-guide.md#configure-pirep-review)
+- **Request the next leg in flight.** Pilots can send `NEXT EDDM` by TELEX after OPS matches their VATSIM or IVAO ID. [Pilot booking guide](docs/ops-guide.md#book-the-next-flight-by-telex) · [NEXT setup](docs/admin-guide.md#configure-next-bookings)
 - **Publish on your airline website.** Add optional widgets for live company flights and vAMSYS events. [Widget guide](docs/widgets.md)
 
-## Get started
+## Guides
 
-ACARS & OPS runs on PHP 8.2 or newer with SQLite. Use the deployment guide to install it, configure your airline and schedule the worker. Then sign in with vAMSYS to open OPS. [Installation guide](docs/deployment.md#setup) · [Sign-in setup](docs/configuration.md#set-up-ops-sign-in)
+- Install on PHP 8.2 or newer, connect vAMSYS, and schedule the worker. [Quick Setup Guide](docs/quick-setup.md)
+- Work with flights, TELEX, PIREPs, and pilot requests. [User Guide](docs/ops-guide.md)
+- Configure airline-wide settings, PIREP permissions, NEXT bookings, and automatic messages. [Admin Guide](docs/admin-guide.md)
+- Look up environment variables, integrations, the public API, security limits, and upgrade procedures. [Technical Documentation](docs/technical-documentation.md)
 
-## Documentation
-
-- [Using OPS and ACARS](docs/ops-guide.md)
-- [Operator configuration and integrations](docs/configuration.md)
-- [Updates and diagnostics](docs/deployment.md#deploy-an-update)
-- [SQLite upgrades, backups and data retention](docs/database-upgrades.md)
-- [Flight matching and callsign changes](docs/flight-matching.md)
-- [Release notes](CHANGELOG.md) and [contributing](CONTRIBUTING.md)
+[Release notes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 

@@ -45,7 +45,7 @@ HELP;
     }
     if (in_array($command, ['arrivals-pending', 'arrival-resolve'], true)) {
         requireExtension('sqlite3');
-        return manageArrivals($command, $argv, $config->databaseDirectory());
+        return manageArrivals($command, $argv, $config->dataDirectory());
     }
 
     requireExtension('curl');
@@ -66,7 +66,7 @@ HELP;
     if ($command === 'send') {
         $stations = array_values(array_unique($config->routes()));
         requireExtension('sqlite3');
-        $directory = $config->databaseDirectory();
+        $directory = $config->dataDirectory();
         ensureStateDirectory($directory);
         $schemaLock = Schema::lock($directory, false);
         $clients = Hoppie::configured($config, $http, $stations, new Cache($directory));
@@ -131,7 +131,7 @@ function manageArrivals(string $command, array $args, string $directory): int
 
 function databaseCommand(Config $config, string $command, array $argv): int
 {
-    $directory = $config->databaseDirectory();
+    $directory = $config->dataDirectory();
     $runner = new MigrationRunner($directory);
     $backups = new DatabaseBackups($directory);
     if ($command === 'backup:list') {

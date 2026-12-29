@@ -65,7 +65,7 @@ final class DatabaseBackups
                 if (!$source->backup($copy)) {
                     throw new RuntimeException("Could not back up $name.");
                 }
-                self::excludeNextData($copy, $name);
+                self::excludeTransientData($copy, $name);
                 self::validate($copy);
                 $versions[$name] = $copy->querySingle('PRAGMA user_version');
             } finally {
@@ -96,13 +96,17 @@ final class DatabaseBackups
         return $id;
     }
 
-    private static function excludeNextData(SQLite3 $copy, string $name): void
+    private static function excludeTransientData(SQLite3 $copy, string $name): void
     {
         // Keep short-lived NEXT data and revocable credentials out of long-lived snapshots.
-        if ($name === 'worker' && $copy->querySingle("SELECT 1 FROM sqlite_master WHERE name = 'next_leg_bookings'")) {
+        if ($name === 'worker') {
             $copy->exec('PRAGMA secure_delete = ON');
-            $copy->exec('DELETE FROM next_leg_bookings');
-            $copy->exec('DELETE FROM next_leg_connections');
+            // A pre-upgrade backup must exclude grants under their previous table name too.
+            foreach (['next_leg_bookings', 'vamsys_pilot_connections', 'next_leg_connections'] as $table) {
+                if ($copy->querySingle("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '$table'")) {
+                    $copy->exec("DELETE FROM $table");
+                }
+            }
         }
         if ($name === 'acars' && $copy->querySingle("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'expires_at'")) {
             $copy->exec('PRAGMA secure_delete = ON');

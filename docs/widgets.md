@@ -21,7 +21,13 @@ Enable each widget in the OPS installation’s `.env`. Both are disabled in the 
 
 The flight widget fetches data on load, every 60 seconds while visible, and when its tab becomes visible again. It uses the same gate times as the Flights list. The widget shows delays exceeding 15 minutes when a vAMSYS scheduled time is available. Callsigns link to VATSIM Radar or IVAO WebEye for live network flights, with vAMSYS as a fallback. Airports link to VATSIM Radar.
 
-Events list visible upcoming and ongoing vAMSYS activities and link to Phoenix. Cron refreshes `db/events.json` at most every 15 minutes. A failed refresh keeps the last successful list. Website requests read the local snapshots.
+Events list visible upcoming and ongoing vAMSYS activities and link to Phoenix. Cron refreshes `data/events.json` at most every 15 minutes. A failed refresh keeps the last successful list. Website requests read the local snapshots.
+
+## Public API
+
+The endpoints in the table accept GET and HEAD and serve only enabled local snapshots. Custom clients can request the JSON from another origin. The public data excludes pilot account details, PIREPs, and TELEX. HTTP 404 indicates an unknown or disabled feed. HTTP 503 indicates unavailable data.
+
+If your site uses a Content Security Policy, allow the OPS origin in its `script-src` and `connect-src`. For high-traffic sites, cache the API at the reverse proxy or CDN and limit requests to `/api.php` before they reach PHP. [API request limits](deployment.md#protect-private-files)
 
 Use your site’s stylesheet. These examples can be used independently and keep the main columns visible on mobile.
 
@@ -63,5 +69,3 @@ Start and End take up only the space needed for their contents. The event name u
     .va-ops-event-end, .va-ops-event-clock { display: none; }
 }
 ```
-
-If your website uses a Content Security Policy, allow the OPS origin in its `script-src` and `connect-src`. Custom clients can read the JSON directly. The public API accepts GET and HEAD and serves only the enabled local snapshots. It does not expose pilot account details or TELEX and makes no upstream requests. HTTP 404 indicates an unknown or disabled feed, and HTTP 503 indicates unavailable data. For high-traffic sites, cache the API at the reverse proxy or CDN and apply a request limit to `/api.php` before traffic reaches PHP.

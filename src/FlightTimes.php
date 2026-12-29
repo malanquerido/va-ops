@@ -59,7 +59,9 @@ final class FlightTimes
         $actual = FlightForecast::actualDeparture($model->row);
         $atd = $actual['value'] ?? null;
         $offSource = FlightForecast::source($model->row, $actual['label'] ?? null);
-        $offRule = ($actual['label'] ?? null) === 'AOBT' ? 'First observed pushback or taxi' : null;
+        $offRule = ($actual['label'] ?? null) === 'AOBT'
+            ? ($offSource === 'vAMSYS' ? 'First Pegasus pushback or taxi report' : 'First confirmed pushback or taxi observation')
+            : null;
         $takeoff = $leg['takeoff_at'] ?? $sample['takeoff_at'] ?? null;
         $landing = $leg['landing_at'] ?? $sample['landing_at'] ?? $si['landing_at'] ?? null;
         $landingSource = $leg['landing_source'] ?? (isset($sample['landing_at']) ? $network : 'SI');

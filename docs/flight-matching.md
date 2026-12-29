@@ -25,7 +25,7 @@ A yellow question mark identifies a possible match while OPS waits for more data
 
 A known ATC pilot can reconnect or change callsign on the same leg. A changed SI session requires a fresh check. Switching ATC networks requires 120 seconds of verified absence and two observations of the matching flight within 10 NM. Confirmation expires at the end of the leg or after 24 hours without contact.
 
-When a confirmed source stops reporting fresh positions, Flights and FLT INFO keep the group together and mark the affected source with a yellow question mark. The next fresh report for the same flight clears it. TELEX routing and NEXT still require the usual live evidence. Conflicting evidence, such as a different pilot or a new leg, can separate the tracks.
+When a confirmed source stops reporting fresh positions, Flights and FLT INFO keep the group together and mark the affected source with a yellow question mark. This also covers a booking briefly omitted from an otherwise healthy vAMSYS flight map. The next fresh report for the same flight clears the warning. TELEX routing and NEXT still require the usual live evidence. Conflicting evidence, such as a different pilot or a new leg, can separate the tracks.
 
 OPS marks an ATC connection offline once successful feed snapshots spanning at least two minutes omit it. Repeated VATSIM snapshots with the same publication timestamp do not advance that interval. A feed outage resets the interval. The confirmed match remains available for a reconnect on the same leg.
 
@@ -41,13 +41,15 @@ After landing, the same session and flight plan remain Arrived. A new Preflight 
 
 ## Using a confirmed match
 
-`Flight` projects the cached row for Flights, FLT INFO and the public feed using the available sources. Pilot briefings and automatic notices look up the same vAMSYS booking by ID. A confirmed diversion replaces the destination and clears the old arrival forecast. The second shared cockpit booking is excluded from automatic dispatch.
+Flights, FLT INFO, and the public feed use the available sources for the cached flight. Pilot briefings and automatic notices use the same vAMSYS booking. A confirmed diversion replaces the destination and clears the old arrival forecast. Automatic dispatch uses the primary booking for a shared cockpit.
 
-`RecipientResolver` keeps the ATC callsign for operational lookups and selects the delivery address from the worker's cached Hoppie presence on the relevant network. For flight-specific requests an ambiguous address, a blocked leg or a stale alias produces `CHECK ACTIVE FLIGHT`. Only an unknown address can fall back to a standalone plan lookup where supported.
+OPS uses the ATC callsign for operational lookups and selects the delivery address from the latest cached Hoppie presence on the relevant network. For flight-specific requests an ambiguous address, a blocked leg or a stale alias produces `CHECK ACTIVE FLIGHT`. Only an unknown address can fall back to a standalone plan lookup where supported.
+
+After a VATSIM or IVAO disconnect, a fresh vAMSYS airborne leg can retain its established Hoppie address. OPS checks that address on the same Hoppie route with the regular worker ping and pauses flight-linked delivery if the ping stops confirming it, the ATC feed is unavailable, or another flight claims the address. Manual TELEX and ARRINFO can continue on the retained address. NEXT can also continue if OPS previously cross-checked the live network ID for this leg with the ID on the pilot's vAMSYS account and the same grant is still valid. OPS expires the cached verification after 24 hours.
 
 ## Operational flight records
 
-ACARS migration 002 adds an internal flight ID. The worker stores source sessions, callsigns, route endpoints and the diversion destination. It keeps positions in the live cache. A scheduled booking stays separate from a network track during provisional matching. When the matcher confirms a group, OPS consolidates its source references and messages, including both shared cockpit bookings.
+OPS associates source sessions, callsigns, route endpoints, and the diversion destination with the same flight record. Positions stay in the live cache. A scheduled booking stays separate from a network track during provisional matching. When OPS confirms a group, it brings the source references and messages together, including both shared cockpit bookings.
 
 A new booking or a changed departure on a continuous ATC connection starts a separate leg. A reconnect needs a surviving identifier such as a confirmed booking. A Hoppie callsign alone cannot carry history across sessions. A flight with no remaining messages is eligible for daily cleanup after 48 hours of inactivity.
 

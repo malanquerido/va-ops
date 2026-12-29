@@ -103,7 +103,8 @@ final class FlightFeeds
             && ($prior['flight_id'] ?? null) === $flightId;
         // A diversion resets cruise tracking but keeps observed events for the same booking.
         $events = $sameLeg && $session !== '' ? array_intersect_key($prior, array_flip([
-            'assigned_ctot', 'off_source', 'off_blocks_at', 'vamsys_off_blocks_at', 'takeoff_at', 'takeoff_source', 'landing_at', 'landing_source',
+            'assigned_ctot', 'off_source', 'off_blocks_at', 'off_blocks_confirmed', 'vamsys_off_blocks_at',
+            'takeoff_at', 'takeoff_source', 'landing_at', 'landing_source',
         ])) : [];
         if (!$sameLeg || ($prior['original_arrival'] ?? $prior['arrival'] ?? null) !== $arrival
             || !empty($prior['landed']) || ($session === '' && $flightId === null
@@ -120,7 +121,7 @@ final class FlightFeeds
         // Keep the first Pegasus pushback or taxi report separate from ATC movement.
         $vamsysOffBlocks = $events['vamsys_off_blocks_at']
             ?? (($events['off_source'] ?? 'vAMSYS') === 'vAMSYS' ? ($events['off_blocks_at'] ?? null) : null)
-            ?? (FlightPhase::taxiOut($phase) && $atd === null ? $this->now : null);
+            ?? (FlightPhase::taxiOut($phase) ? $this->now : null);
         $row = [
             'stamp' => $this->now, 'observed_at' => $flight['observed_at'] ?? null, 'cruise_count' => $cruise,
             'sta_at' => FlightPhase::timestamp($progress['sta'] ?? null),
