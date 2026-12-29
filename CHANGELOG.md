@@ -29,6 +29,7 @@
 - **NEXT cutoff** — Accept follow-on booking requests in flight until touchdown.
 - **Flights and ACARS layout** — Keep network groups aligned, show Hoppie consistently and place the last update beside each dashboard heading.
 - **Page navigation** — Label page selectors with the current page and total, and show previous and next arrows when there are multiple pages.
+- **PIREP details** — Open the overlay immediately with the same loading animation as FLT INFO.
 - **Dashboard controls** — Use the same sort controls on Flights and ACARS and a thin keyboard focus outline for sorting and flight views.
 - **Gate departure** — Keep planned times during Pegasus preflight despite early network movement and prefer the Pegasus departure report when available.
 - **TELEX history** — Load earlier messages into the open conversation.

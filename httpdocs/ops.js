@@ -512,19 +512,23 @@ function loadFlightWeather(dialog, briefingUrl) {
     }
 }
 
+function detailPlaceholder(label) {
+    return `<div role="status" aria-label="${label}">
+        <div class="flight-placeholder"></div>
+        <div class="flight-info-grid">
+            <div class="flight-info-card flight-placeholder"></div>
+            <div class="flight-info-card flight-placeholder"></div>
+        </div>
+    </div>`;
+}
+
 async function openFlightInfo(button) {
     if (!composerHost || composerRequest || composerHost.querySelector('dialog[open]')) return;
     composerHost.innerHTML = `
         <dialog class="ops-dialog flight-info" aria-labelledby="flight-info-title">
             <header><h2 id="flight-info-title" tabindex="-1" autofocus>FLT INFO</h2>
                 <form method="dialog"><button>Close</button></form></header>
-            <div role="status" aria-label="Loading flight info">
-                <div class="flight-placeholder"></div>
-                <div class="flight-info-grid">
-                    <div class="flight-info-card flight-placeholder"></div>
-                    <div class="flight-info-card flight-placeholder"></div>
-                </div>
-            </div>
+            ${detailPlaceholder('Loading flight info')}
             <p role="alert"></p><button type="button" hidden>Retry</button>
         </dialog>`;
     const dialog = composerHost.querySelector('dialog');
@@ -673,25 +677,22 @@ function initPireps(dialog) {
         const url = urlFor('pirep-detail');
         url.searchParams.set('id', id);
         body.setAttribute('aria-busy', 'true');
-        const report = beginActionFeedback(notice, 'Loading PIREP…');
+        body.innerHTML = detailPlaceholder('Loading PIREP details');
+        notice.replaceChildren();
         try {
             const data = await jsonRequest(url, { signal: controller.signal });
             if (detailRequest !== controller || !dialog.open) return;
             if (typeof data?.detail !== 'string' || !data.detail) throw new Error('PIREP details are unavailable.');
             body.innerHTML = data.detail;
             void loadPilotNames();
-            report();
         } catch (error) {
-            if (controller.signal.aborted) return;
-            report('error', error instanceof TypeError ? 'Could not load the PIREP.' : error.message);
+            if (detailRequest !== controller || !dialog.open) return;
+            beginActionFeedback(notice)('error', error instanceof TypeError ? 'Could not load the PIREP.' : error.message);
             const retry = document.createElement('button');
             retry.type = 'button';
             retry.textContent = 'Retry';
-            retry.addEventListener('click', () => {
-                retry.remove();
-                void showDetails(button, id);
-            });
-            body.append(retry);
+            retry.addEventListener('click', () => void showDetails(button, id));
+            body.replaceChildren(retry);
         } finally {
             if (detailRequest === controller) body.removeAttribute('aria-busy');
         }
@@ -731,6 +732,7 @@ function initPireps(dialog) {
     dialog.addEventListener('close', () => {
         detailRequest?.abort();
         detailRequest = undefined;
+        body.removeAttribute('aria-busy');
         const row = opener?.closest('[data-pirep-id]');
         const current = row && listing.querySelector(`[data-pirep-id="${CSS.escape(row.dataset.pirepId)}"]`);
         const target = opener?.isConnected && !opener.disabled
