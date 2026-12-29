@@ -83,7 +83,9 @@ function runOps(?Http $http = null): never
             handlePirepReview($operations(), $cache, $reviewEnabled);
         }
         $preferences = (new Settings($directory))->preferences($actor['id']);
-        showPireps($operations(), $access->redirectUri, $actor, $csrf, $preferences['page_size'], $reviewEnabled);
+        $flights = new ActiveFlights($cache, $config->liveDataMaxAgeSeconds());
+        showPireps($operations(), $access->redirectUri, $actor, $csrf, $preferences['page_size'], $reviewEnabled,
+            static fn (): ?array => $flights->snapshot(enabledNetworks: $config->flightNetworks(), includeBookings: true));
     }
     $log = new OpsLog($directory);
     $settings = new Settings($directory);

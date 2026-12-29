@@ -10,7 +10,7 @@
 
 ### New
 
-- **PIREPs** — Browse reports and point totals, accept or reject with a comment, and request a pilot reply. [Dispatcher guide](docs/ops-guide.md#review-pireps)
+- **PIREPs** — Browse reports and point totals, accept or reject with a comment, and request a pilot reply. Manual reports show observed flight time when OPS has a confirmed network match. [Dispatcher guide](docs/ops-guide.md#review-pireps)
 - **NEXT by TELEX** — Book a follow-on flight with the same aircraft using the existing Pilot API client, then open it in vAMSYS. [Pilot guide](docs/ops-guide.md#book-the-next-flight-by-telex)
 
 ### Changed

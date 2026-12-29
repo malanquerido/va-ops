@@ -28,7 +28,9 @@ When only an uncontested booked callsign is reachable on Hoppie, OPS can use it 
 
 Open **PIREPs** to browse the airline's reports. Use the previous and next arrows to move between pages. **Show details** displays flight information, regular and bonus point totals, and comments.
 
-On a report marked **Pending review**, select **Accept** or **Reject** from the row or details, enter a comment to the pilot, and confirm the decision. For clarification or investigation, open details and select **Request pilot reply**. vAMSYS marks the report **Awaiting pilot** and blocks new bookings until the pilot replies. Claims are reviewed in Orwell.
+On a report marked **Pending review**, select **Accept** or **Reject** from the row or details, enter a comment to the pilot, and confirm the decision. For clarification or investigation, open details and select **Request pilot reply**. vAMSYS marks the report **Awaiting pilot** and blocks new bookings until the pilot replies.
+
+Claims appear with a **Manual** badge and are reviewed in Orwell. If the live snapshot has both takeoff and landing for the claim's confirmed VATSIM or IVAO booking match, details show the estimated airborne time and its network. The estimate is available while OPS has those observations in the live snapshot. [Data retention](database-upgrades.md#live-data-retention)
 
 The public Operations API provides the current status and point totals. Use Orwell to inspect scoring entries or adjust points. If OPS reports that a comment was posted but the decision could not be completed, check the report in Orwell before trying again. [PIREP review permissions](configuration.md#vamsys-oauth-scopes) · [Orwell PIREP guide](https://vamsys.co.uk/docs/orwell/pireps)
 

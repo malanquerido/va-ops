@@ -11,6 +11,34 @@ function pirepReviewable(array $report): bool
         && ($report['type'] ?? null) !== 'claim';
 }
 
+/** @return array{seconds: int, network: string}|null */
+function observedClaimDuration(string $bookingId, ?array $snapshot): ?array
+{
+    $result = null;
+    foreach ($snapshot['flights'] ?? [] as $flight) {
+        $flightId = $flight['vamsys']['ops_id'] ?? null;
+        if ($flightId === null || ($flight['vamsys']['session'] ?? null) !== $bookingId) {
+            continue;
+        }
+        foreach (['vatsim', 'ivao'] as $source) {
+            $track = $flight[$source] ?? [];
+            $takeoff = $track['sample']['takeoff_at'] ?? null;
+            $landing = $track['sample']['landing_at'] ?? null;
+            // A display link to a scheduled or arrived booking does not establish a confirmed match.
+            if (($track['ops_id'] ?? null) !== $flightId || empty($snapshot['sources'][$source])
+                || !empty($track['provisional']) || !empty($track['position_warning'])
+                || !is_int($takeoff) || !is_int($landing) || $landing <= $takeoff) {
+                continue;
+            }
+            if ($result !== null) {
+                return null;
+            }
+            $result = ['seconds' => $landing - $takeoff, 'network' => strtoupper($source)];
+        }
+    }
+    return $result;
+}
+
 function pirepRevision(array $report): string
 {
     return hash('sha256', json_encode([

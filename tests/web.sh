@@ -58,14 +58,16 @@ function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?a
 {
     $file = __DIR__ . '/pirep-reports.json';
     $reports = is_file($file) ? json_decode(file_get_contents($file), true) : [];
-    foreach ([101, 102, 103, 104, 105] as $id) {
+    foreach ([101, 102, 103, 104, 105, 106, 107, 108] as $id) {
         $reports[$id] ??= ['id' => $id, 'callsign' => 'EXV' . $id, 'airline_id' => 1, 'pilot_id' => 456,
-            'status' => 'failed', 'type' => $id === 105 ? 'claim' : 'scheduled', 'need_reply' => false,
+            'status' => 'failed', 'type' => $id >= 105 ? 'claim' : 'scheduled', 'need_reply' => false,
+            'booking_id' => $id === 108 ? null : $id + 9000,
+            'flight_length' => $id >= 105 ? 1800 : null,
             'points' => 0, 'bonus_sum' => 17, 'updated_at' => '2025-01-27T18:00:00Z', 'comments' => []];
     }
     if (str_ends_with($url, '/pireps')) {
         $second = ($query['page[cursor]'] ?? null) === 'next-page';
-        return ['data' => array_slice(array_values($reports), $second ? 4 : 0, $second ? 1 : 4),
+        return ['data' => array_slice(array_values($reports), $second ? 4 : 0, 4),
             'meta' => ['next_cursor' => $second ? null : 'next-page', 'prev_cursor' => $second ? 'first-page' : null]];
     }
     preg_match('~/pireps/(\d+)(?:/(\w+))?$~', $url, $path);
@@ -211,11 +213,53 @@ for pair in 101:accept 102:reject 103:reply 104:accept; do
 done
 [[ $(request "$pirep_fixture&cursor=next-page" -b "$cookie") == 200 ]]
 grep -qF 'EXV105' "$dir/body"
+[[ $(grep -oF '>Manual<' "$dir/body" | wc -l) == 4 ]]
 grep -qF 'href="./pireps?cursor=first-page"' "$dir/body"
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 revision=$(grep -oE 'data-pirep-id="105" data-revision="[a-f0-9]{64}"' "$dir/body" | cut -d '"' -f 4)
 [[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&id=105&decision=accept&revision=$revision&comment=Example") == 409 ]]
+printf '\nIVAO_ENABLED=1\n' >> "$dir/.env"
+(cd "$dir" && php <<'PHP'
+<?php
+require 'src/Runtime.php';
+VaAcars\loadRuntime('cli');
+$cache = new VaAcars\Cache(__DIR__ . '/db');
+$now = time();
+$observed = ['takeoff_at' => $now - 7200, 'landing_at' => $now];
+$cache->store('ops-active-flights', [
+    'sources' => ['vamsys' => true, 'vatsim' => true, 'ivao' => true],
+    'checked' => ['vamsys' => $now, 'vatsim' => $now, 'ivao' => $now], 'updated' => $now,
+    'flights' => [
+        'EXV105' => ['vamsys' => ['session' => '9105', 'ops_id' => 1],
+            'vatsim' => ['ops_id' => 1, 'sample' => $observed]],
+        'EXV106' => ['vamsys' => ['session' => '9106', 'ops_id' => 2],
+            'ivao' => ['ops_id' => 2, 'sample' => $observed]],
+        'EXV107' => ['vamsys' => ['session' => '9107', 'ops_id' => 3],
+            'vatsim' => ['ops_id' => 4, 'sample' => $observed]],
+        'EXV108' => ['vatsim' => ['ops_id' => 5, 'sample' => $observed]],
+    ],
+], 600);
+PHP
+)
+for id in 105 106 107 108; do
+  [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+  grep -qF '>Manual<' "$dir/body"
+  case "$id" in
+    105) grep -qF '2h 00m (VATSIM estimate)' "$dir/body" ;;
+    106) grep -qF '2h 00m (IVAO estimate)' "$dir/body" ;;
+    *) grep -qF '>0h 30m<' "$dir/body" ;;
+  esac
+done
 mv "$dir/read-only.env" "$dir/.env"
+(cd "$dir" && php <<'PHP'
+<?php
+require 'src/Runtime.php';
+VaAcars\loadRuntime('cli');
+(new VaAcars\Cache(__DIR__ . '/db'))->expire('ops-active-flights');
+PHP
+)
+[[ $(request "$pirep_fixture&action=pirep-detail&id=105" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qF '>0h 30m<' "$dir/body"
 
 # NEXT defaults to enabled with both requested booking scopes and the Admin preference persists.
 settings_fixture='settings?secure&settings-fixture=1&dispatcher=1'
