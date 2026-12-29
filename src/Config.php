@@ -288,6 +288,13 @@ final class Config
         return array_intersect(['ops:read', '*'], preg_split('/[ \t]+/', $this->operationsScope()) ?: []) !== [];
     }
 
+    public function pirepReviewEnabled(): bool
+    {
+        $scope = $this->operationsScope();
+        return in_array('*', preg_split('/[ \t]+/', $scope) ?: [], true)
+            || self::missingScopes($scope, ['ops:flights:write', 'ops:moderation:write']) === [];
+    }
+
     /** @return list<string> Configured Hoppie subnetworks. */
     public function hoppieNetworks(): array
     {

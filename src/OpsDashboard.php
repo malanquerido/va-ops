@@ -44,15 +44,23 @@ function renderPageSelect(
 
 function renderPageArrow(string $url, string $parameter, int $page, int $lastPage, bool $previous): void
 {
-    $enabled = $page >= 1 && $page <= $lastPage;
-    $label = $previous ? 'Previous page' : 'Next page';
-    $tag = $enabled ? 'a' : 'span';
-    echo '<', $tag, ' class="button page-arrow" aria-label="', $label, '" title="', $label, '"';
-    if ($enabled) {
+    $href = null;
+    if ($page >= 1 && $page <= $lastPage) {
         [$base, $fragment] = array_pad(explode('#', $url, 2), 2, '');
         $base = rtrim($base, '?');
         $href = $base . (str_contains($base, '?') ? '&' : '?') . http_build_query([$parameter => $page]);
-        echo ' href="', escape($fragment === '' ? $href : $href . '#' . $fragment), '" data-page-step="',
+        $href .= $fragment === '' ? '' : '#' . $fragment;
+    }
+    renderPageLink($href, $previous);
+}
+
+function renderPageLink(?string $href, bool $previous): void
+{
+    $label = $previous ? 'Previous page' : 'Next page';
+    $tag = $href === null ? 'span' : 'a';
+    echo '<', $tag, ' class="button page-arrow" aria-label="', $label, '" title="', $label, '"';
+    if ($href !== null) {
+        echo ' href="', escape($href), '" data-page-step="',
             $previous ? 'previous' : 'next', '"';
     } else {
         echo ' role="link" aria-disabled="true"';
@@ -89,15 +97,16 @@ function renderOpsPage(
     bool $acarsView,
     string $telexWarning = '',
 ): never {
+    $unread = $showTelex ? $log->unread($actor['id']) : ['count' => 0, 'latest' => 0];
     beginPage();
-    navigation($home, $csrf, $actor, $dataOutdated, $acarsView ? 'ACARS' : 'Flights', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '');
+    navigation($home, $csrf, $actor, $dataOutdated, $acarsView ? 'ACARS' : 'Flights', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '',
+        $preferences['refresh_seconds'], (int) $unread['count']);
     if ($showTelex) {
         echo '<p class="data-health-warning" role="alert" data-telex-warning', $telexWarning === '' ? ' hidden' : '',
             '>', escape($telexWarning), '</p>';
     }
-    $unread = $showTelex ? $log->unread($actor['id']) : ['count' => 0, 'latest' => 0];
     if (!$acarsView) {
-        echo '<div id="active-flights" data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '"',
+        echo '<div id="active-flights" data-active-flights',
             $showTelex ? ' data-acars-alerts data-alerts="' . (int) $preferences['alerts'] . '" data-latest="' . $unread['latest']
                 . '" data-unread="' . $unread['count'] . '"' : '', '>',
             activeFlightsPanel($flights, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log), '</div>';
@@ -128,7 +137,6 @@ function renderSortLink(string $list, string $field, string $label, string $colu
 {
     $selected = $field === $column;
     $next = $selected ? ($order === 'asc' ? 'desc' : 'asc') : ($field === 'time' ? 'desc' : 'asc');
-    $direction = $next === 'asc' ? 'ascending' : 'descending';
     if ($list === 'flights') {
         $query = [...$query, 'flight_sort' => $field, 'flight_order' => $next];
         $anchor = 'active-flights';
@@ -143,11 +151,17 @@ function renderSortLink(string $list, string $field, string $label, string $colu
         $anchor = 'messages-dashboard';
     }
     $url = './' . $list . '?' . http_build_query($query) . '#' . $anchor;
-    $hint = escape('Sort ' . ($list === 'flights' ? 'flights' : 'messages') . ' by ' . $label . ', ' . $direction);
+    $direction = $next === 'asc' ? 'ascending' : 'descending';
+    $hint = 'Sort ' . ($list === 'flights' ? 'flights' : 'messages') . ' by ' . $label . ', ' . $direction;
+    renderSortControl($url, $field, $hint, $selected ? $order : '', $mobile ? mobileSortLabel($field) : null);
+}
+
+function renderSortControl(string $url, string $field, string $hint, string $order, ?string $shortLabel): void
+{
     echo '<a class="message-header-icon sort-link" href="', escape($url), '" data-sort-link="', escape($field),
-        '" data-sort-direction="', $selected ? $order : '', '" aria-label="', $hint, '" title="', $hint, '">';
-    if ($mobile) {
-        echo mobileSortLabel($field);
+        '" data-sort-direction="', escape($order), '" aria-label="', escape($hint), '" title="', escape($hint), '">';
+    if ($shortLabel !== null) {
+        echo escape($shortLabel);
     }
     echo '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
         ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">',
