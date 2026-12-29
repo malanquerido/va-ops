@@ -5,6 +5,9 @@ const acarsAlerts = board ?? document.querySelector('[data-acars-alerts]');
 const telexWarning = document.querySelector('[data-telex-warning]');
 const dataHealthWarning = document.querySelector('[data-data-health]');
 const pageActionNotice = document.querySelector('[data-action-notice]');
+const opsNavigation = document.querySelector('[data-ops-navigation]');
+const navUnread = opsNavigation?.querySelector('[data-nav-unread]');
+const navPireps = opsNavigation?.querySelector('[data-nav-pireps]');
 const pageTitle = document.title;
 let latestNotification = Number(acarsAlerts?.dataset.latest ?? 0);
 let latestMessage = Number(board?.dataset.latestMessage ?? 0);
@@ -145,7 +148,30 @@ function refreshPreviews(root, expandAll = false) {
     }
 }
 
+function showNavigationBadge(badge, description) {
+    if (!badge) return;
+    badge.hidden = !description;
+    const link = badge.closest('a');
+    if (description) {
+        link.setAttribute('aria-label', description);
+        link.title = description;
+    } else {
+        link.removeAttribute('aria-label');
+        link.removeAttribute('title');
+    }
+}
+
+function showPendingPireps(pending) {
+    if (typeof pending !== 'boolean') return;
+    showNavigationBadge(navPireps, pending ? 'PIREPs, reports awaiting review' : '');
+}
+
 function showUnread(count) {
+    if (!Number.isInteger(count)) return;
+    if (navUnread) {
+        navUnread.textContent = count > 99 ? '99+' : String(count);
+        showNavigationBadge(navUnread, count > 0 ? `ACARS, ${count} unread TELEX ${count === 1 ? 'message' : 'messages'}` : '');
+    }
     if (!acarsAlerts) return;
     const notice = board?.querySelector('[data-message-notice]');
     const label = count === 1 ? '1 unread message' : `${count} unread messages`;
@@ -161,7 +187,7 @@ async function jsonRequest(url, options = {}) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
         const message = typeof data?.message === 'string' && data.message.trim();
-        throw new Error(message || `OPS could not complete the request (HTTP ${response.status}).`);
+        throw new Error(message || `OPS could not complete the request (HTTP ${response.status}).`, { cause: data });
     }
     return data;
 }
@@ -558,6 +584,225 @@ async function openFlightInfo(button) {
     await load();
 }
 
+function initPireps(dialog) {
+    const listing = document.querySelector('[data-pirep-list]');
+    const dashboard = listing.closest('section');
+    const filters = dashboard.querySelector('#pirep-filters');
+    const title = dialog.querySelector('h2');
+    const body = dialog.querySelector('[data-pirep-body]');
+    const close = dialog.querySelector('[data-pirep-close]');
+    const form = dialog.querySelector('[data-pirep-review]');
+    const notice = dialog.querySelector('[data-action-notice]');
+    let detailRequest;
+    let opener;
+    let listingRevision = 0;
+    let loadingPilots = false;
+    const attemptedPilots = new Set();
+    initFilterDisclosure(dashboard.querySelector('[data-message-filter-toggle]'));
+    const urlFor = action => {
+        const url = new URL(window.location.href);
+        url.searchParams.set('action', action);
+        return url;
+    };
+
+    async function loadPilotNames() {
+        if (loadingPilots) return;
+        loadingPilots = true;
+        const placeholders = '[data-pirep-pilot]';
+        try {
+            while (true) {
+                const ids = [...new Set([...listing.querySelectorAll(placeholders), ...body.querySelectorAll(placeholders)]
+                    .map(pilot => pilot.dataset.pirepPilot).filter(id => !attemptedPilots.has(id)))].slice(0, 3);
+                if (!ids.length) break;
+                const results = await Promise.allSettled(ids.map(async id => {
+                    const url = urlFor('pirep-pilot');
+                    url.searchParams.set('pilot_id', id);
+                    const data = await jsonRequest(url);
+                    if (typeof data?.pilot !== 'string') throw new Error('Pilot information is unavailable.');
+                    attemptedPilots.add(id);
+                    const selector = `[data-pirep-pilot="${CSS.escape(id)}"]`;
+                    for (const pilot of [...listing.querySelectorAll(selector), ...body.querySelectorAll(selector)]) {
+                        pilot.innerHTML = data.pilot;
+                        pilot.removeAttribute('data-pirep-pilot');
+                    }
+                }));
+                if (results.some(result => result.status === 'rejected')) break;
+            }
+        } finally {
+            loadingPilots = false;
+        }
+    }
+
+    function listingInUse() {
+        return dialog.open || listing.contains(document.activeElement) || filters?.contains(document.activeElement)
+            || listing.querySelector('button:active, a:active');
+    }
+
+    async function refreshListing(afterReview = false) {
+        const revision = ++listingRevision;
+        const data = await jsonRequest(urlFor('pirep-list'));
+        if (revision !== listingRevision) return;
+        if (typeof data?.listing !== 'string') throw new Error('Missing PIREPs');
+        showUnread(data.unread);
+        showPendingPireps(data.pendingPireps);
+        if (afterReview || !listingInUse()) {
+            listing.innerHTML = data.listing;
+            showDashboardUpdate(dashboard, data.checkedUtc);
+            void loadPilotNames();
+        }
+    }
+
+    function open(button, heading) {
+        if (!dialog.open) {
+            opener = button;
+            body.replaceChildren();
+            notice.replaceChildren();
+            if (form) {
+                form.hidden = true;
+                form.reset();
+            }
+            dialog.showModal();
+        }
+        title.textContent = heading;
+    }
+
+    async function showDetails(button, id) {
+        open(button, `PIREP #${id}`);
+        const controller = new AbortController();
+        detailRequest = controller;
+        const url = urlFor('pirep-detail');
+        url.searchParams.set('id', id);
+        body.setAttribute('aria-busy', 'true');
+        const report = beginActionFeedback(notice, 'Loading PIREP…');
+        try {
+            const data = await jsonRequest(url, { signal: controller.signal });
+            if (detailRequest !== controller || !dialog.open) return;
+            if (typeof data?.detail !== 'string' || !data.detail) throw new Error('PIREP details are unavailable.');
+            body.innerHTML = data.detail;
+            void loadPilotNames();
+            report();
+        } catch (error) {
+            if (controller.signal.aborted) return;
+            report('error', error instanceof TypeError ? 'Could not load the PIREP.' : error.message);
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.textContent = 'Retry';
+            retry.addEventListener('click', () => {
+                retry.remove();
+                void showDetails(button, id);
+            });
+            body.append(retry);
+        } finally {
+            if (detailRequest === controller) body.removeAttribute('aria-busy');
+        }
+    }
+
+    function showReview(button, row) {
+        if (button.disabled || !form || form.getAttribute('aria-busy') === 'true') return;
+        const decision = button.dataset.pirepDecision;
+        const label = button.textContent;
+        open(button, `${label} · PIREP #${row.dataset.pirepId}`);
+        form.elements.id.value = row.dataset.pirepId;
+        form.elements.revision.value = row.dataset.revision;
+        form.elements.decision.value = decision;
+        form.querySelector('[data-pirep-reply-note]').hidden = decision !== 'reply';
+        const submit = form.querySelector('button[type="submit"]');
+        submit.textContent = label;
+        delete submit.dataset.disabledReason;
+        submit.disabled = false;
+        form.hidden = false;
+        form.elements.comment.focus();
+    }
+
+    listing.addEventListener('click', event => {
+        const button = event.target.closest('[data-pirep-detail], [data-pirep-decision]');
+        if (!button) return;
+        const row = button.closest('[data-pirep-id]');
+        if (button.hasAttribute('data-pirep-detail')) void showDetails(button, row.dataset.pirepId);
+        else showReview(button, row);
+    });
+    dialog.addEventListener('click', event => {
+        const button = event.target.closest('[data-pirep-decision]');
+        if (button) showReview(button, button.closest('[data-pirep-id]'));
+    });
+    dialog.addEventListener('cancel', event => {
+        if (form?.getAttribute('aria-busy') === 'true') event.preventDefault();
+    });
+    dialog.addEventListener('close', () => {
+        detailRequest?.abort();
+        detailRequest = undefined;
+        const row = opener?.closest('[data-pirep-id]');
+        const current = row && listing.querySelector(`[data-pirep-id="${CSS.escape(row.dataset.pirepId)}"]`);
+        const target = opener?.isConnected && !opener.disabled
+            ? opener : current?.querySelector('[data-pirep-detail]') ?? dashboard.querySelector('h2');
+        target.focus({ preventScroll: true });
+    });
+    form?.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (form.getAttribute('aria-busy') === 'true') return;
+        if (!form.elements.comment.value.trim()) {
+            beginActionFeedback(notice)('error', 'Enter a comment.');
+            form.elements.comment.focus();
+            return;
+        }
+        const fields = new FormData(form);
+        const submit = form.querySelector('button[type="submit"]');
+        form.setAttribute('aria-busy', 'true');
+        form.elements.comment.readOnly = submit.disabled = close.disabled = true;
+        const report = beginActionFeedback(notice, 'Submitting PIREP review…');
+        let stopped = false;
+        try {
+            const result = await jsonRequest(window.location.pathname, { method: 'POST', body: fields });
+            if (result?.success !== true) throw new TypeError('Unconfirmed review');
+            const pageReport = beginActionFeedback(pageActionNotice);
+            const row = listing.querySelector(`[data-pirep-id="${CSS.escape(fields.get('id'))}"]`);
+            for (const button of row?.querySelectorAll('[data-pirep-decision]') ?? []) button.disabled = true;
+            try {
+                await refreshListing(true);
+                pageReport('success', result.message);
+            } catch {
+                pageReport('success', `${result.message} Reload the page to update the list.`);
+            }
+            report();
+            dialog.close();
+        } catch (error) {
+            stopped = error instanceof TypeError || error.cause?.reviewStopped === true;
+            const message = error instanceof TypeError
+                ? 'OPS could not confirm the review. Check the PIREP in Orwell before trying again.'
+                : error.message;
+            if (stopped) {
+                // Require a fresh view before offering another decision on the same report.
+                const id = CSS.escape(fields.get('id'));
+                const row = listing.querySelector(`[data-pirep-id="${id}"]`);
+                for (const button of [...(row?.querySelectorAll('[data-pirep-decision]') ?? []),
+                    ...body.querySelectorAll('[data-pirep-decision]')]) {
+                    button.dataset.disabledReason = message;
+                    button.disabled = true;
+                }
+                submit.dataset.disabledReason = message;
+            }
+            report('error', message);
+        } finally {
+            form.removeAttribute('aria-busy');
+            form.elements.comment.readOnly = close.disabled = false;
+            submit.disabled = stopped;
+        }
+    });
+    void loadPilotNames();
+    return async () => {
+        if (listingInUse()) return pollNavigation();
+        if (document.hidden || updatePending) return;
+        updatePending = true;
+        try {
+            await refreshListing();
+        } catch {
+            // Keep the last successful list and timestamp during a temporary outage.
+        } finally {
+            updatePending = false;
+        }
+    };
+}
+
 document.addEventListener('click', async event => {
     showTappedTitle(event, pageActionNotice);
     const flightInfoButton = event.target.closest('[data-flight-info]');
@@ -722,6 +967,7 @@ async function pollMessages(refresh = false) {
     try {
         const data = await jsonRequest(url);
         if (revision !== readRevision || view !== viewRevision || pendingReads.size > 0) return;
+        showPendingPireps(data.pendingPireps);
         if (telexWarning && typeof data.telexWarning === 'string' && telexWarning.textContent !== data.telexWarning) {
             telexWarning.textContent = data.telexWarning;
             telexWarning.hidden = !data.telexWarning;
@@ -752,13 +998,31 @@ async function pollMessages(refresh = false) {
     }
 }
 
+async function pollNavigation() {
+    if (document.hidden || updatePending) return;
+    updatePending = true;
+    try {
+        const data = await jsonRequest(new URL('./?action=navigation-updates', window.location.href));
+        showUnread(data.unread);
+        showPendingPireps(data.pendingPireps);
+    } catch {
+        // Keep the last navigation indicators during a temporary outage.
+    } finally {
+        updatePending = false;
+    }
+}
+
+function showDashboardUpdate(dashboard, checkedUtc) {
+    if (!checkedUtc) return;
+    const updated = dashboard.querySelector('[data-updated-time]');
+    if (!updated) return;
+    updated.dateTime = checkedUtc;
+    updated.textContent = checkedUtc + ' UTC';
+}
+
 function showAcarsUpdate(data) {
     if (!data.checkedUtc) return;
-    const updated = board.querySelector('[data-updated-time]');
-    if (updated) {
-        updated.dateTime = data.checkedUtc;
-        updated.textContent = data.checkedUtc + ' UTC';
-    }
+    showDashboardUpdate(board, data.checkedUtc);
     board.dataset.flightUpdate = String(data.flightUpdate ?? 0);
 }
 
@@ -792,6 +1056,16 @@ function updateMessageListing(data, updateSorting = false) {
     refreshPreviews(messages, expandAll);
 }
 
+function initFilterDisclosure(button) {
+    if (!button) return;
+    button.hidden = false;
+    button.addEventListener('click', () => {
+        const expanded = button.getAttribute('aria-expanded') === 'true';
+        button.setAttribute('aria-expanded', String(!expanded));
+        button.textContent = expanded ? 'Show filters' : 'Hide filters';
+    });
+}
+
 function initMessageFilters(form) {
     const clearButtons = form.querySelectorAll('[data-clear-filter]');
     let cancelFeedback;
@@ -805,15 +1079,7 @@ function initMessageFilters(form) {
         unreadToggle.hidden = false;
     }
     syncUnreadToggle(new URL(window.location.href));
-    const filterToggle = board.querySelector('[data-message-filter-toggle]');
-    if (filterToggle) {
-        filterToggle.hidden = false;
-        filterToggle.addEventListener('click', () => {
-            const expanded = filterToggle.getAttribute('aria-expanded') === 'true';
-            filterToggle.setAttribute('aria-expanded', String(!expanded));
-            filterToggle.textContent = expanded ? 'Show filters' : 'Hide filters';
-        });
-    }
+    initFilterDisclosure(board.querySelector('[data-message-filter-toggle]'));
 
     function syncClearButtons() {
         for (const button of clearButtons) {
@@ -850,6 +1116,7 @@ function initMessageFilters(form) {
             form.elements.message_sort.value = destination.searchParams.get('message_sort') === 'callsign' ? 'callsign' : 'time';
             form.elements.order.value = destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc';
             showUnread(data.unread);
+            showPendingPireps(data.pendingPireps);
             if (data.notifications) notifyNewMessage(Number(data.latest), data.notifications);
 
             if (mode === 'push') {
@@ -978,6 +1245,8 @@ if (templateEditor) initTemplateEditor(templateEditor);
 const permissionButton = document.querySelector('[data-notification-permission]');
 if (permissionButton) initNotificationSettings(permissionButton);
 const initialComposer = composerHost?.querySelector('dialog');
+const pirepDialog = document.querySelector('[data-pirep-dialog]');
+const pollPireps = pirepDialog ? initPireps(pirepDialog) : null;
 if (pageActionNotice?.dataset.initialSuccess) {
     showActionToast(pageActionNotice, 'success', pageActionNotice.dataset.initialSuccess);
 }
@@ -986,9 +1255,15 @@ refreshPreviews(document);
 window.addEventListener('resize', () => refreshPreviews(document));
 if (board) initMessageFilters(board.querySelector('[data-message-filters]'));
 if (acarsAlerts) showUnread(Number(acarsAlerts.dataset.unread));
-if (board || activeFlightsPanel) {
-    setInterval(pollMessages, Number(board?.dataset.refreshSeconds ?? activeFlightsPanel?.dataset?.refreshSeconds) * 1000 || 60000);
+if (opsNavigation) {
+    const activeTab = opsNavigation.querySelector('[aria-current="page"]');
+    if (activeTab && opsNavigation.scrollWidth > opsNavigation.clientWidth) {
+        const overflow = activeTab.getBoundingClientRect().right - opsNavigation.getBoundingClientRect().right;
+        if (overflow > 0) opsNavigation.scrollLeft += overflow + 4;
+    }
+    const pollPage = board || activeFlightsPanel ? pollMessages : (pollPireps ?? pollNavigation);
+    setInterval(pollPage, Number(opsNavigation.dataset.refreshSeconds) * 1000 || 60000);
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) pollMessages();
+        if (!document.hidden) pollPage();
     });
 }

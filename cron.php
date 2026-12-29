@@ -65,6 +65,7 @@ runCli(static function (): int {
         $ukcp = $networks['vatsim'] ? new Ukcp($http, $cache, $report) : null;
         $vamsys = configuredVamsys($config, $http, $cache);
         $ops = $config->opsReady() ? $log : null;
+        $pirepsEnabled = $ops !== null && $settings->pirepsEnabled();
         $viff = $networks['vatsim'] ? new Viff($http, $cache, $config->get('VIFF_API_KEY')) : null;
         $flightMapSnapshot = $mapChecked = null;
         $vamsysFlights = $vamsys === null ? null : static function () use ($vamsys, &$flightMapSnapshot, &$mapChecked): array {
@@ -180,7 +181,8 @@ runCli(static function (): int {
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
-                registry: $log->registry());
+                registry: $log->registry(),
+                observations: $pirepsEnabled ? new FlightObservations($cache) : null);
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
             if (!empty($boardSnapshot['sources']['vatsim'])) {
@@ -256,7 +258,14 @@ runCli(static function (): int {
             }
         }
         pruneHistory($worker, $delivery, $log, new DateTimeImmutable('now', new DateTimeZone('UTC')));
-        if ($config->opsReady()) {
+        if ($pirepsEnabled && $vamsys !== null) {
+            try {
+                $vamsys->refreshPirepQueue();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error, 'vAMSYS PIREPs');
+            }
+        }
+        if ($ops !== null) {
             (new ReleaseUpdates($cache))->refresh(new CurlHttp());
         }
         $http->success('Cron worker');

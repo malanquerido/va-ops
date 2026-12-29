@@ -57,6 +57,13 @@ function fleetSettings(
     if (!$actor['admin'] && $method === 'POST') {
         page(403, 'Only OPS admins can change dispatch settings.');
     }
+    if ($method === 'POST' && in_array($option, ['pireps_enabled', 'pireps_admins_only'], true)) {
+        $settings->setPirepOption($option, $enabled);
+        if ($option === 'pireps_enabled') {
+            redirect($url . '?notice=pireps-saved#pirep-settings');
+        }
+        completeSettingsSave($url . '?notice=pireps-saved#pirep-settings');
+    }
     if ($method === 'POST' && in_array($option, ['save_template', 'delete_template'], true)) {
         $id = max(0, (int) field($_POST, 'template_id'));
         try {
@@ -74,6 +81,7 @@ function fleetSettings(
     }
     $notice = match (field($_GET, 'notice')) {
         'preferences-saved' => 'Preferences saved.',
+        'pireps-saved' => 'PIREP settings saved.',
         'template-saved' => 'TELEX template saved.',
         'template-deleted' => 'TELEX template deleted.',
         'next-connected' => 'vAMSYS booking access enabled.',

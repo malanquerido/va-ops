@@ -9,14 +9,19 @@ function renderSettingsHeader(
     ?bool $nextConnected, bool $nextEnabled,
 ): void {
     beginPage(pilotOAuth: $nextConnected !== null && $nextEnabled);
-    navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice);
-    renderPersonalSettings($url, $csrf, $settings->preferences($actor['id']), $nextConnected, $nextEnabled);
+    $preferences = $settings->preferences($actor['id']);
+    navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice, $preferences['refresh_seconds']);
+    renderPersonalSettings($url, $csrf, $preferences, $nextConnected, $nextEnabled);
 }
 
 function renderAdminSettings(
     string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable,
 ): void {
     echo '<div class="admin-heading"><h2>Admin settings</h2></div>';
+    echo '<section id="pirep-settings"><h2>PIREPs</h2>';
+    settingsCheckbox($url, $csrf, 'pireps_enabled', $settings->pirepsEnabled(), 'Enable PIREPs');
+    settingsCheckbox($url, $csrf, 'pireps_admins_only', $settings->pirepsAdminsOnly(), 'Only admins can manage PIREPs');
+    echo '</section>';
     renderTemplateSettings($url, $csrf, $settings->templates());
     echo '<section><h2>Pilot requests</h2><p>Choose which commands receive a reply. ARRINFO and DEPINFO remarks also apply to automatic messages.</p>',
         '<div class="telex-settings">';
@@ -155,7 +160,8 @@ function settingsCheckbox(
         'fleet_filter' => 'fleet-eligibility',
         default => null,
     };
-    echo '<form method="post" class="setting" data-save="', $target === null ? 'inline' : 'fragment', '"',
+    $mode = $target !== null ? 'fragment' : ($option === 'pireps_enabled' ? 'navigate' : 'inline');
+    echo '<form method="post" class="setting" data-save="', $mode, '"',
         $target === null ? '' : ' data-target="' . $target . '"', ' data-pending="', match ($option) {
             'fleet_filter' => 'Updating filter…',
             default => 'Saving…',

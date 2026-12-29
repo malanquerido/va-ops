@@ -57,7 +57,20 @@ nav { justify-content: space-between; }
 .release-notice button:last-child { min-width: var(--control-height); }
 .nav-links, .filter-toggle, .session-controls { display: flex; align-items: center; gap: .75rem; }
 .nav-links { flex-wrap: wrap; }
-.session-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.nav-links .nav-button { gap: .35rem; white-space: nowrap; }
+.nav-badge {
+    min-width: 1.15rem;
+    padding: 0 .28rem;
+    border-radius: 1rem;
+    background: var(--status-pending);
+    color: #261b0c;
+    text-align: center;
+    font-size: .75rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+.nav-badge-dot { min-width: 0; width: .5rem; height: .5rem; padding: 0; }
+.session-controls { margin-inline-start: auto; }
 .session-controls button { white-space: nowrap; }
 .welcome { overflow-wrap: anywhere; }
 .fleet-options { display: grid; gap: .5rem; }
@@ -82,6 +95,7 @@ nav { justify-content: space-between; }
 }
 section { background: #18262e; border: 1px solid #39515c; margin-top: 1rem; padding: 1rem; border-radius: .65rem; }
 .dashboard-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.dashboard-heading h2:focus, .ops-dialog h2[tabindex="-1"]:focus { outline: none; }
 .dashboard-heading time { flex: 0 0 auto; margin-inline-start: auto; font-size: .82rem; font-variant-numeric: tabular-nums; }
 label { display: block; font-weight: 600; }
 textarea { display: block; width: min(100%, 42rem); box-sizing: border-box; margin: .4rem 0 .75rem; }
@@ -230,6 +244,17 @@ button.message-callsign {
 .message-filter-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 .message-filter-controls label { font-size: .85rem; }
 .message-filter-actions { text-align: right; }
+.pirep-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: .5rem .65rem;
+    margin-bottom: .65rem;
+    padding: .5rem;
+    border-radius: .35rem;
+    align-items: end;
+}
+.pirep-filters label { font-size: .85rem; }
+.pirep-filters .button-row { grid-column: 1 / -1; }
 @media (width > 42rem) {
     .message-filter-actions { font-size: .85rem; padding-block-start: calc(.6rem + 1lh); }
 }
@@ -447,7 +472,6 @@ select option { font-weight: 400; }
 .flight-info :is(dd:not(.flight-text), .flight-value, .flight-info-plan p:not(.muted), .flight-weather p) { font-size: 1rem; }
 .flight-info dt { overflow-wrap: anywhere; }
 .flight-info > header { flex-wrap: wrap; }
-#flight-info-title:focus, #composer-title:focus { outline: none; }
 .flight-info > header .flight-actions { margin-inline-start: auto; }
 .flight-info-route {
     display: grid;
@@ -747,7 +771,18 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         border-radius: 0;
     }
     main { padding: 1rem; }
-    nav { flex-direction: column; align-items: stretch; }
+    nav[data-ops-navigation] {
+        flex-wrap: nowrap;
+        justify-content: flex-start;
+        gap: .45rem;
+        overflow-x: auto;
+        scrollbar-width: thin;
+        padding: .25rem;
+        margin-inline: -.25rem;
+    }
+    .nav-links, .session-controls { flex: 0 0 auto; flex-wrap: nowrap; gap: .45rem; }
+    .session-controls { margin-inline-start: 0; }
+    .session-controls .welcome { display: none; }
     :root { --control-height: 2.75rem; }
     .filter-toggle { min-height: 2.75rem; }
     .filter-toggle input { flex-shrink: 0; }
@@ -811,9 +846,10 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
     .message-summary { display: none; }
     .mobile-message-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin-bottom: .65rem; }
     .mobile-message-actions > * { font-size: .875rem; padding-inline: .2rem; }
-    #messages-dashboard:has(.message-filter-toggle[aria-expanded="false"]:not([hidden])) .message-filter-row {
+    [data-filter-panel]:has(.message-filter-toggle[aria-expanded="false"]:not([hidden])) .message-filter-row {
         display: none;
     }
+    .pirep-filters { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
     [data-message-filters] .message-filter-row {
         display: grid;
         grid-template-columns: minmax(0, 1fr);

@@ -93,8 +93,9 @@ The OAuth client in Orwell defines which scopes vAMSYS may grant. `.env` specifi
 
 | API client | Scope | Used by OPS |
 | --- | --- | --- |
-| Operations | `ops:read` | Read the airline pilot record for dispatcher access. Read the flight map, bookings, airports, routes, fleet and events for flight information, automatic TELEX, CONX, NEXT and the widgets. |
-| Operations | `ops:flights:write` | Unused. NEXT creates the booking with the pilot's own grant. |
+| Operations | `ops:read` | Read the airline pilot record for dispatcher access. Read PIREPs, the flight map, bookings, airports, routes, fleet and events for OPS and the widgets. |
+| Operations | `ops:flights:write` | Post PIREP comments and request replies. |
+| Operations | `ops:moderation:write` | Accept and reject PIREPs. |
 | Pilot | `identity:basic` | Authorize the base identity. vAMSYS requires it for Pilot OAuth. |
 | Pilot | `pilot:read` | Read the airline pilot profile to identify the pilot during OPS sign-in and NEXT connection. |
 | Pilot | `flights:read` | Read pilot booking data, including any linked SimBrief OFP for NEXT. |
@@ -102,3 +103,5 @@ The OAuth client in Orwell defines which scopes vAMSYS may grant. `.env` specifi
 | Pilot | `identity:networks` | Unused by OPS. This scope exposes the account's network IDs. NEXT uses the matched active flight and the pilot ID on its vAMSYS booking. |
 
 OPS sign-in requires `ops:read`, `identity:basic` and `pilot:read`. NEXT additionally requires `flights:read` and `flights:write` in both `.env` and Orwell. OPS checks that vAMSYS grants both scopes for each pilot before saving their booking access. [Orwell API setup](https://vamsys.co.uk/docs/orwell/api) · [Pilot API reference](https://vamsys.io/docs/pilot)
+
+To enable PIREP review for OPS dispatchers and admins, allow `ops:flights:write` and `ops:moderation:write` on the Operations client in Orwell and set `VAMSYS_SCOPE="ops:read ops:flights:write ops:moderation:write"` in `.env`. With the default `ops:read` scope, staff can browse PIREPs and their details. [Operations API reference](https://vamsys.io/docs/operations)

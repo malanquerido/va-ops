@@ -4,6 +4,8 @@
 
 **Flights** shows company flights from vAMSYS, Hoppie and the enabled VATSIM, IVAO and SayIntentions feeds. Open **FLT INFO** for the route, timings and telemetry. **ACARS** shows the TELEX log and lets you reply or resend through Hoppie. In **Settings**, **Results per page** and **App refresh rate** apply to both views. Settings also covers alerts, pilot requests, automatic notifications, fleet eligibility and templates.
 
+The **ACARS** tab shows your unread TELEX count. A dot on **PIREPs** means a PIREP or manual claim is awaiting staff review. The indicators refresh with the app, and the worker checks the PIREP queue each run. On mobile, swipe the navigation row to reach **Settings** and **Sign out**.
+
 **FLT INFO** opens immediately. If the briefing fails to load, select **Retry**. Origin and destination METARs load separately once the briefing arrives. OPS and TELEX share a five-minute refresh interval per airport. If a refresh fails, OPS marks the last successful report as cached and shows it for up to 30 minutes from retrieval.
 
 On mobile, use **Sort by** for Flights and ACARS. Flights also has overview cards for scheduled and airborne flights, Flight Watch, tight connections and open delays. The selected sort or view stays highlighted. A thin focus outline identifies the control reached by keyboard.
@@ -23,6 +25,20 @@ OPS keeps recent messages with the confirmed flight, including earlier callsigns
 The TELEX composer shows the delivery route below the editor. Replies stay on the incoming Hoppie subnetwork. When both subnetworks have the same callsign, select the matching flight or reply to a received message. If the recipient or route changes while drafting, reopen the composer to review the new route before sending.
 
 When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notice**. [Flight matching](flight-matching.md)
+
+## Review PIREPs
+
+Open **PIREPs** to browse the airline's reports. Select a pilot's name to open their Orwell profile. Search by callsign, PIREP ID or pilot ID, and narrow results by status or report type. On mobile, select **Show filters** or jump straight to the review queue with **Show pending**. Use the sort controls and previous or next arrows to navigate the filtered list. **Show details** displays flight information, regular and bonus point totals, and comments.
+
+On a report marked **Pending review**, select **Accept** or **Reject** from the row or details, enter a comment to the pilot, and confirm the decision. For clarification or investigation, open details and select **Request pilot reply**. vAMSYS marks the report **Awaiting pilot** and blocks new bookings until the pilot replies.
+
+Only OPS admins may accept a PIREP they filed. OPS checks the signed-in pilot's staff access before processing PIREP decisions and manual TELEX actions.
+
+Under **Settings → Admin settings → PIREPs**, admins can switch off the feature or give dispatchers view-only access. By default, eligible dispatchers can review reports.
+
+Claims appear with a **Manual** badge and are reviewed in Orwell. When OPS observed takeoff and landing for a confirmed VATSIM or IVAO booking match, details show the estimated airborne time and its network. A confirmed reconnect can carry the takeoff time forward. The estimate measures elapsed time and includes any offline gap. It is available for 24 hours after the observed landing. [Data retention](database-upgrades.md#live-data-retention)
+
+The public Operations API provides the current status and point totals. Use Orwell to inspect scoring entries or adjust points. If OPS reports that a comment was posted but the decision could not be completed, check the report in Orwell before trying again. [PIREP review permissions](configuration.md#vamsys-oauth-scopes) · [Orwell PIREP guide](https://vamsys.co.uk/docs/orwell/pireps)
 
 ## Onward flights and OPS overview
 

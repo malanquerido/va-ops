@@ -65,6 +65,10 @@ function runOps(?Http $http = null): never
     $access = new OpsAccess($http, $config, $operations);
     [$actor, $csrf] = authorizeOpsRequest($config, $access, $method, $action);
     $cache = opsCache();
+    $settings = new Settings($directory);
+    if ($method === 'GET' && $action === 'navigation-updates') {
+        respond(opsNavigationStatus($config, $settings->pirepsEnabled(), $actor['id']));
+    }
     if ($method === 'POST' && field($_POST, 'action') === 'snooze-release') {
         if (!$actor['admin']) {
             page(403, 'Only OPS admins can dismiss update notices.');
@@ -73,11 +77,26 @@ function runOps(?Http $http = null): never
         redirect(match (field($_POST, 'return_to')) {
             'Settings' => './settings',
             'ACARS' => './acars',
+            'PIREPs' => './pireps',
             default => './flights',
         });
     }
+    if ($path === 'pireps') {
+        if (!$settings->pirepsEnabled()) {
+            page(404, 'PIREPs are disabled in OPS.');
+        }
+        $restricted = $settings->pirepsAdminsOnly() && !$actor['admin'];
+        if ($method === 'POST') {
+            if ($restricted) {
+                page(403, 'Only OPS admins can manage PIREPs.');
+            }
+            handlePirepReview($operations(), $cache, $actor, $config->pirepReviewEnabled());
+        }
+        showPireps($operations(), $access->redirectUri, $actor, $csrf, $settings->preferences($actor['id']),
+            !$restricted && $config->pirepReviewEnabled(),
+            new FlightObservations($cache));
+    }
     $log = new OpsLog($directory);
-    $settings = new Settings($directory);
     $routes = $config->routes();
     $stations = array_values(array_unique($routes));
     $enabledNetworks = $config->flightNetworks();
@@ -104,7 +123,8 @@ function runOps(?Http $http = null): never
     if ($method === 'GET' && $action === 'message-updates') {
         $snapshot = $snapshotForOps();
         $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie), 'checkedUtc' => gmdate('H:i'),
-            'flightUpdate' => $snapshot['updated'] ?? 0];
+            'flightUpdate' => $snapshot['updated'] ?? 0,
+            'pendingPireps' => $settings->pirepsEnabled() && Vamsys::hasPendingPireps($cache, $config->get('VAMSYS_CLIENT_ID'))];
         $flightsView = field($_GET, 'active_flights') === '1';
         if ($flightsView) {
             $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log);
