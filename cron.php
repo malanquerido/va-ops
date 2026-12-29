@@ -259,10 +259,20 @@ runCli(static function (): int {
         }
         pruneHistory($worker, $delivery, $log, new DateTimeImmutable('now', new DateTimeZone('UTC')));
         if ($pirepsEnabled && $vamsys !== null) {
-            try {
-                $vamsys->refreshPirepQueue();
-            } catch (ApiFailure $error) {
-                $report($error->getMessage(), $error, 'vAMSYS PIREPs');
+            $pirepLists = [
+                'vAMSYS PIREP list' => static fn (): array => $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', []),
+                'vAMSYS PIREP queue' => $vamsys->refreshPirepQueue(...),
+            ];
+            foreach ($pirepLists as $service => $refresh) {
+                try {
+                    if (isset($refresh()['fallback'])) {
+                        $report('Using the last successful PIREP results while waiting for a refresh.', service: $service);
+                    } else {
+                        $http->success($service);
+                    }
+                } catch (ApiFailure $error) {
+                    $report($error->getMessage(), $error, $service);
+                }
             }
             try {
                 $vamsys->refreshPirepPilotDirectory();

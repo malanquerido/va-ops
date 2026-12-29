@@ -2476,16 +2476,38 @@ function exercisePirepQueue(Cache $cache): void
     $vamsys->refreshPirepQueue();
     expect(Vamsys::hasPendingPireps($cache, 'queue-fixture') && !Vamsys::hasPendingPireps($cache, 'other-airline'),
         'A pending claim enables the PIREP indicator for the configured airline.');
-    expect($http->calls[1]['query'] === ['page[size]' => 1, 'sort' => '-id', 'filter[status]' => 'failed', 'filter[need_reply]' => 'false'],
-        'Fetch only enough information to detect a report awaiting staff review.');
-    try {
-        $vamsys->refreshPirepQueue();
-    } catch (ApiFailure) {
-        expect(Vamsys::hasPendingPireps($cache, 'queue-fixture'),
-            'Keep the last known queue state during a brief provider outage.');
-    }
+    $filters = Vamsys::PIREP_REVIEW_FILTER;
+    ksort($filters);
+    expect($http->calls[1]['query'] === ['page[size]' => Settings::DEFAULT_PAGE_SIZE, 'sort' => '-created_at,-id',
+        'filter[need_reply]' => 'false', 'filter[status]' => 'failed'],
+        'The worker warms the same newest-first pending list that dispatchers use.');
+    $key = 'vamsys-pireps:' . hash('sha256', json_encode(['queue-fixture', 'ops:read', '', Settings::DEFAULT_PAGE_SIZE, '', $filters],
+        JSON_THROW_ON_ERROR));
+    $fresh = $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', $filters);
+    expect(count($http->calls) === 2 && !isset($fresh['fallback']), 'Reuse the cached list for five minutes.');
+
+    $fresh['received'] = time() - Vamsys::PIREP_LIST_REFRESH;
+    $cache->store($key, $fresh, Vamsys::PIREP_LIST_MAX_AGE - Vamsys::PIREP_LIST_REFRESH);
+    $cache->expire($key . ':retry');
+    $fallback = $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', $filters);
+    expect(isset($fallback['fallback']) && $fallback['data'] === $fresh['data'] && $fallback['received'] === $fresh['received'],
+        'A provider outage preserves the last success and its original retrieval time.');
     $vamsys->refreshPirepQueue();
-    expect(!Vamsys::hasPendingPireps($cache, 'queue-fixture'), 'An empty review queue clears the indicator.');
+    expect(count($http->calls) === 3 && Vamsys::hasPendingPireps($cache, 'queue-fixture'),
+        'Keep the pending indicator and wait before another provider attempt during an outage.');
+
+    $fresh['received'] = time() - Vamsys::PIREP_LIST_MAX_AGE;
+    $cache->store($key, $fresh, 1);
+    try {
+        $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', $filters);
+        expect(false, 'An outage must not return PIREPs older than 30 minutes.');
+    } catch (ApiFailure $error) {
+        expect($error->status === 503, 'Retry later when the failed refresh has no usable cached results.');
+    }
+    $vamsys->invalidatePirepLists();
+    $vamsys->refreshPirepQueue();
+    expect(count($http->calls) === 4 && !Vamsys::hasPendingPireps($cache, 'queue-fixture'),
+        'A review invalidates the existing list and retry lease immediately, and an empty queue clears the indicator.');
 }
 
 function exerciseFlightObservations(Cache $cache): void

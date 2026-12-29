@@ -4,15 +4,13 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
-const PIREP_SORT_LABELS = ['id' => 'ID', 'pilot_id' => 'Pilot', 'created_at' => 'Filed', 'points' => 'Points', 'bonus_sum' => 'Bonus'];
 const PIREP_PILOT_QUERY_LIMIT = 120;
-const PIREP_PAGE_PARAMETER = 'pirep_page';
 const PIREP_STATUSES = [
     '' => 'All statuses', 'pending' => 'Pending review', 'awaiting' => 'Awaiting pilot',
     'accepted' => 'Accepted', 'rejected' => 'Rejected',
 ];
 
-/** @return array{array<string, string>, array<string, string>, string} List query, provider filters and provider sort. */
+/** @return array{array<string, string>, array<string, string>} List query and provider filters. */
 function pirepListQuery(): array
 {
     $query = [];
@@ -57,40 +55,7 @@ function pirepListQuery(): array
             default => ['status' => $status],
         };
     }
-    $sort = field($_GET, 'sort');
-    $field = str_starts_with($sort, '-') ? substr($sort, 1) : $sort;
-    if (!isset(PIREP_SORT_LABELS[$field])) {
-        $sort = '-id';
-        $field = 'id';
-    }
-    if ($sort !== '-id') {
-        $query['sort'] = $sort;
-    }
-    // Include a unique tie breaker for cursor pagination when other values are equal.
-    $providerSort = $field === 'id' ? $sort : $sort . (str_starts_with($sort, '-') ? ',-id' : ',id');
-    return [$query, $filters, $providerSort];
-}
-
-/** @return array{int|null, string} Display page and the opaque provider cursor. */
-function pirepPageRequest(): array
-{
-    $selection = field($_GET, PIREP_PAGE_PARAMETER);
-    if ($selection === '' || $selection === '1') {
-        $cursor = $selection === '1' ? '' : field($_GET, 'cursor');
-        $number = $cursor === '' ? 1 : null;
-    } else {
-        // Keep the display number with the cursor so either a link or a plain GET form can reopen the page.
-        [$value, $cursor] = array_pad(explode(':', $selection, 2), 2, '');
-        $number = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => intdiv(PHP_INT_MAX, 50)]]);
-        if ($number === false || $number === 1 || $cursor === '') {
-            page(422, 'Invalid PIREP page.');
-        }
-        $number = $number === 0 ? null : $number;
-    }
-    if (strlen($cursor) > 1024) {
-        page(422, 'Invalid PIREP paging cursor.');
-    }
-    return [$number, $cursor];
+    return [$query, $filters];
 }
 
 function pirepReviewable(array $report): bool
@@ -166,6 +131,7 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $ena
     $release = true;
     $commentSaved = false;
     $writeStarted = false;
+    $reportChanged = false;
     $problem = null;
     try {
         $report = $vamsys->pirep($id);
@@ -173,6 +139,7 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $ena
         if ($blocked !== null) {
             $problem = [$blocked, 403];
         } elseif (!pirepReviewable($report) || !hash_equals(pirepRevision($report), $revision)) {
+            $reportChanged = true;
             $problem = ['This PIREP changed. Refresh the list and review it again.', 409];
         } else {
             $writeStarted = true;
@@ -183,6 +150,7 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $ena
             }
         }
     } catch (ApiFailure $error) {
+        $reportChanged = $error->status === 404;
         $unconfirmed = $writeStarted && ($error->status === 0 || $error->status >= 500);
         $release = !$unconfirmed;
         $message = pirepProviderError($error);
@@ -194,6 +162,9 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $ena
             $problem = [$message, in_array($error->status, [403, 404, 409, 422], true) ? $error->status : 502];
         }
     } finally {
+        if ($writeStarted || $reportChanged) {
+            $vamsys->invalidatePirepLists();
+        }
         if ($release) {
             $cache->expire($lock);
         }

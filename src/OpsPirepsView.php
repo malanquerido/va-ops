@@ -40,8 +40,11 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
         renderPirepDetail($report, $actor, $reviewEnabled, $duration, $pilot);
         respond(['detail' => ob_get_clean()]);
     }
-    [$page, $cursor] = pirepPageRequest();
-    [$query, $filters, $sort] = pirepListQuery();
+    $cursor = field($_GET, 'before');
+    if (strlen($cursor) > 1024 || !preg_match('//u', $cursor)) {
+        page(422, 'Invalid PIREP paging cursor.');
+    }
+    [$query, $filters] = pirepListQuery();
     $searchingPilotName = isset($query['pilot']) && !isset($filters['pilot_id']);
     $pilotMatches = $searchingPilotName ? $vamsys->pirepPilotsByName($query['pilot']) : null;
     if ($pilotMatches !== null && count($pilotMatches) === 1) {
@@ -49,7 +52,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
     }
     try {
         $listing = $searchingPilotName && !isset($filters['pilot_id']) ? null
-            : $vamsys->pireps($preferences['page_size'], $cursor, $filters, $sort);
+            : $vamsys->pireps($preferences['page_size'], $cursor, $filters);
     } catch (ApiFailure $error) {
         $message = pirepProviderError($error);
         if ($action === 'pirep-list') {
@@ -63,7 +66,12 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
         echo '<p role="alert">', escape($message), '</p><a class="button" href="', escape(pirepListUrl($query)), '">Reload PIREPs</a>';
         endPage('ops-feedback.js', 'ops.js');
     }
-    $checkedAt = time();
+    $clock = time();
+    $checkedAt = $listing['received'] ?? $clock;
+    $fallback = $listing['fallback'] ?? false;
+    $refreshIn = $listing === null || $fallback ? Settings::DEFAULT_REFRESH_SECONDS
+        : max(0, $checkedAt + Vamsys::PIREP_LIST_REFRESH - $clock);
+    $expiresIn = $listing === null ? null : max(0, $checkedAt + Vamsys::PIREP_LIST_MAX_AGE - $clock);
     $pilots = $pilotMatches ?? [];
     foreach ($listing['data'] ?? [] as $report) {
         $pilotId = $report['pilot_id'] ?? null;
@@ -75,14 +83,13 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
     if ($listing === null) {
         renderPirepPilotMatches($pilotMatches, $query);
     } else {
-        renderPirepList($listing, $query, $actor, $reviewEnabled, $pilots);
-        if ($listing['data'] !== [] || $cursor !== '') {
-            renderPirepPagination($listing['meta'] ?? [], $query, $page, $cursor);
-        }
+        renderPirepList($listing['data'], $actor, $reviewEnabled, $pilots, $listing['next'] !== null);
+        renderMorePireps($listing['next'], $query);
     }
     $results = ob_get_clean();
     if ($action === 'pirep-list') {
-        respond(['listing' => $results, 'checkedUtc' => gmdate('H:i', $checkedAt)]
+        respond(['listing' => $results, 'checkedUtc' => gmdate('H:i', $checkedAt), 'refreshIn' => $refreshIn,
+            'expiresIn' => $expiresIn, 'fallback' => $fallback]
             + opsNavigationStatus(opsConfig(), true, $actor['id']));
     }
 
@@ -91,7 +98,9 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
     echo '<section id="pireps-dashboard" aria-label="Pilot reports" data-filter-panel>';
     renderDashboardHeading('PIREPs', $checkedAt);
     renderPirepFilters($query, true);
-    echo '<div data-pirep-list>', $results, '</div></section>';
+    echo '<p class="muted" data-pirep-fallback', $fallback ? '' : ' hidden',
+        '>Showing cached PIREPs while waiting for an update from vAMSYS.</p>',
+        '<div data-pirep-list data-refresh-in="', $refreshIn, '" data-expires-in="', $expiresIn ?? '', '">', $results, '</div></section>';
     renderPirepDialog($csrf, $reviewEnabled);
     endPage('ops-disabled.js', 'ops-feedback.js', 'ops.js');
 }
@@ -103,19 +112,15 @@ function pirepListUrl(array $query): string
 
 function renderPirepFilters(array $query, bool $mobileToggle = false): void
 {
-    $sort = array_intersect_key($query, ['sort' => true]);
     $pending = ($query['status'] ?? null) === 'pending';
     if ($mobileToggle) {
         echo '<div class="mobile-message-actions">',
             '<button type="button" class="message-filter-toggle" data-message-filter-toggle',
             ' aria-expanded="false" aria-controls="pirep-filters" hidden>Show filters</button>',
-            '<a class="button" href="', escape(pirepListUrl($pending ? $sort : $sort + ['status' => 'pending'])),
+            '<a class="button" href="', escape(pirepListUrl($pending ? [] : ['status' => 'pending'])),
             '">', $pending ? 'Reset filters' : 'Show pending', '</a></div>';
     }
     echo '<form id="pirep-filters" method="get" class="message-filter-row pirep-filters" action="./pireps" role="search" aria-label="Search PIREPs">';
-    if (isset($query['sort'])) {
-        echo '<input type="hidden" name="sort" value="', escape($query['sort']), '">';
-    }
     foreach (['callsign' => 'Callsign', 'id' => 'PIREP ID'] as $name => $label) {
         echo '<label>', escape($label), '<input name="', $name, '" value="', escape($query[$name] ?? ''), '" size="11"',
             $name === 'callsign' ? ' maxlength="16" spellcheck="false"' : ' maxlength="20" inputmode="numeric" pattern="[1-9][0-9]{0,19}"',
@@ -127,7 +132,7 @@ function renderPirepFilters(array $query, bool $mobileToggle = false): void
     echo '</select></label><label>Report type<select name="type">';
     renderOptions(['' => 'All types', 'claim' => 'Manual'], $query['type'] ?? '');
     echo '</select></label><div class="button-row"><button>Search</button><a class="button" href="',
-        escape(pirepListUrl($sort)), '">Clear filters</a></div></form>';
+        escape(pirepListUrl([])), '">Clear filters</a></div></form>';
 }
 
 /** @param array<int|string, array{name: string, username: string}>|null $matches */
@@ -190,43 +195,16 @@ function renderPirepBadges(array $report): void
     }
 }
 
-function renderPirepSort(string $field, string $label, array $query, ?string $shortLabel = null): void
+function renderPirepList(array $reports, array $actor, bool $reviewEnabled, array $pilots, bool $hasMore): void
 {
-    $sort = $query['sort'] ?? '-id';
-    $selected = ltrim($sort, '-') === $field;
-    $order = str_starts_with($sort, '-') ? 'desc' : 'asc';
-    $ascending = $selected ? $order === 'desc' : !in_array($field, ['created_at', 'id'], true);
-    $query['sort'] = $ascending ? $field : '-' . $field;
-    $hint = 'Sort PIREPs by ' . ($field === 'pilot_id' ? 'Pilot ID' : $label) . ', ' . ($ascending ? 'ascending' : 'descending');
-    renderSortControl(pirepListUrl($query), $field, $hint, $selected ? $order : '', $shortLabel);
-}
-
-function renderPirepList(array $listing, array $query, array $actor, bool $reviewEnabled, array $pilots): void
-{
-    $reports = $listing['data'];
-    if ($reports === []) {
-        echo '<p>No PIREPs on this page.</p>';
+    if ($reports === [] && !$hasMore) {
+        echo '<p>No PIREPs match these filters.</p>';
     } else {
         $columns = ['id' => 'PIREP', 'callsign' => 'Callsign', 'pilot_id' => 'Pilot', 'created_at' => 'Filed (UTC)',
             'status' => 'Status', 'points' => 'Points', 'bonus_sum' => 'Bonus points'];
-        echo '<div class="mobile-sort" role="group" aria-label="Sort PIREPs"><strong>Sort by</strong>';
-        foreach (PIREP_SORT_LABELS as $field => $shortLabel) {
-            renderPirepSort($field, $columns[$field], $query, $shortLabel);
-        }
-        echo '</div>';
         echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
-        $sort = $query['sort'] ?? '-id';
         foreach ($columns as $field => $label) {
-            echo '<th scope="col"', ltrim($sort, '-') === $field
-                ? (str_starts_with($sort, '-') ? ' aria-sort="descending"' : ' aria-sort="ascending"') : '', '>';
-            if (isset(PIREP_SORT_LABELS[$field])) {
-                echo '<div class="message-heading-tools">', escape($label);
-                renderPirepSort($field, $label, $query);
-                echo '</div>';
-            } else {
-                echo escape($label);
-            }
-            echo '</th>';
+            echo '<th scope="col"', $field === 'created_at' ? ' aria-sort="descending"' : '', '>', escape($label), '</th>';
         }
         echo '<th scope="col">Actions</th></tr></thead><tbody>';
         foreach ($reports as $report) {
@@ -263,45 +241,16 @@ function renderPirepList(array $listing, array $query, array $actor, bool $revie
     }
 }
 
-function renderPirepPagination(array $meta, array $query, ?int $page, string $cursor): void
+function renderMorePireps(?string $cursor, array $query): void
 {
-    $url = pirepListUrl($query) . '#pireps-dashboard';
-    $previousCursor = field($meta, 'prev_cursor');
-    $nextCursor = field($meta, 'next_cursor');
-    $previous = match (true) {
-        $page === 1 => null,
-        $page === 2 => '1',
-        $previousCursor === '' => null,
-        default => ($page === null ? 0 : $page - 1) . ':' . $previousCursor,
-    };
-    $next = $nextCursor === '' ? null : ($page === null ? 0 : $page + 1) . ':' . $nextCursor;
-    $selected = $cursor === '' ? '1' : ($page ?? 0) . ':' . $cursor;
-    $label = match (true) {
-        $page === null => 'Current page',
-        $page === 1 && $next === null => 'Page 1 of 1',
-        default => 'Page ' . $page,
-    };
-    $options = ['1' => 'Page 1'];
-    if ($previous !== null) {
-        $options[$previous] = $page === null ? 'Previous page' : 'Page ' . ($page - 1);
+    if ($cursor === null) {
+        return;
     }
-    $options[$selected] = $label;
-    if ($next !== null) {
-        $options[$next] = $page === null ? 'Next page' : 'Page ' . ($page + 1);
-    }
-    $singlePage = count($options) === 1;
-
-    echo '<form method="get" action="./pireps#pireps-dashboard" class="message-pages" aria-label="PIREP pages">';
-    foreach ($query as $name => $value) {
+    echo '<form method="get" action="./pireps#pireps-dashboard" data-pirep-more>';
+    foreach ($query + ['before' => $cursor] as $name => $value) {
         echo '<input type="hidden" name="', escape($name), '" value="', escape($value), '">';
     }
-    renderPagePicker(PIREP_PAGE_PARAMETER, $url, 'PIREP page (' . $label . ')', $selected, $options,
-        $previous === null ? null : opsPageUrl($url, PIREP_PAGE_PARAMETER, $previous),
-        $next === null ? null : opsPageUrl($url, PIREP_PAGE_PARAMETER, $next), $singlePage);
-    if (!$singlePage) {
-        echo '<noscript><button type="submit">Go</button></noscript>';
-    }
-    echo '</form>';
+    echo '<button type="submit" class="history-more" data-disabled-reason="OPS is loading older PIREPs.">Load more PIREPs</button></form>';
 }
 
 function renderPirepDecisionButtons(string $id, bool $includeReply, ?string $approvalBlocker): void

@@ -7,12 +7,14 @@ namespace VaAcars;
 final class Vamsys
 {
     public const PIREP_REVIEW_FILTER = ['status' => 'failed', 'need_reply' => 'false'];
+    public const PIREP_LIST_REFRESH = 300;
+    public const PIREP_LIST_MAX_AGE = 1800;
     private const BASE_URL = 'https://vamsys.io';
-    private const PIREP_QUEUE_MAX_AGE = 300;
     private const PILOT_DIRECTORY_MAX_AGE = 86400;
     private const FLEET_MAX_AGE = 86400;
     private const FLEET_COOLDOWN = 60;
     private const FLEET_REFRESH_LEASE = 600;
+    private ?array $pirepPilotDirectory = null;
 
     public function __construct(
         private Http $http,
@@ -139,28 +141,82 @@ final class Vamsys
         return $page;
     }
 
-    public function pireps(int $size, string $cursor, array $filters, string $sort): array
+    /** @param array<string, string> $filters
+     *  @return array{data: list<array>, next: ?string, received: int, fallback?: true} */
+    public function pireps(int $size, string $cursor, array $filters): array
     {
-        $query = ['page[size]' => $size, 'sort' => $sort];
+        ksort($filters);
+        $generation = $this->cache->cached('vamsys-pirep-generation:' . $this->clientId)['value'] ?? '';
+        $key = 'vamsys-pireps:' . hash('sha256', json_encode([$this->clientId, $this->scope, $generation, $size, $cursor, $filters], JSON_THROW_ON_ERROR));
+        $cached = $this->cache->cached($key);
+        if ($cached !== null && $cached['received'] > time() - self::PIREP_LIST_REFRESH) {
+            return $cached;
+        }
+
+        $service = 'vAMSYS PIREPs';
+        try {
+            // Share the refresh attempt across browser requests and the worker, even during an outage.
+            if (!$this->cache->claim($key . ':retry', self::PIREP_LIST_REFRESH)) {
+                throw new ApiFailure('The PIREP list is temporarily unavailable. Try again shortly.', 503, $service);
+            }
+            $page = $this->fetchPirepPage($service, $size, $cursor, $filters);
+            $snapshot = $page + ['received' => time()];
+            $this->cache->store($key, $snapshot, self::PIREP_LIST_MAX_AGE);
+            return $snapshot;
+        } catch (ApiFailure $error) {
+            if ($error->status !== 0 && $error->status !== 429 && $error->status < 500) {
+                $this->cache->expire($key);
+            } elseif ($cached !== null && $cached['received'] > time() - self::PIREP_LIST_MAX_AGE) {
+                return $cached + ['fallback' => true];
+            }
+            throw $error;
+        }
+    }
+
+    /** @param array<string, string> $filters
+     *  @return array{data: list<array>, next: ?string} */
+    private function fetchPirepPage(string $service, int $size, string $cursor, array $filters): array
+    {
+        // Use the report ID to break ties between reports filed at the same time.
+        $query = ['page[size]' => $size, 'sort' => '-created_at,-id'];
         foreach ($filters as $field => $value) {
             $query['filter[' . $field . ']'] = $value;
         }
         if ($cursor !== '') {
             $query['page[cursor]'] = $cursor;
         }
-        $service = 'vAMSYS PIREPs';
         $page = $this->get($service, '/pireps', $query);
         if (!is_array($page['data'] ?? null) || !array_is_list($page['data'])) {
             throw new ApiFailure("{$service}: missing list.", service: $service);
         }
-        return $page;
+        $next = $page['meta']['next_cursor'] ?? null;
+        if ($next !== null && (!is_string($next) || $next === '' || strlen($next) > 1024 || $next === $cursor)) {
+            throw new ApiFailure("{$service}: invalid paging cursor.", service: $service);
+        }
+        $fields = array_flip(['id', 'pilot_id', 'callsign', 'created_at', 'updated_at', 'type', 'status', 'need_reply', 'points', 'bonus_sum']);
+        $reports = [];
+        foreach ($page['data'] as $report) {
+            if (is_array($report) && validBookingId($report['id'] ?? null)) {
+                $reports[] = array_intersect_key($report, $fields);
+            }
+        }
+        return ['data' => $reports, 'next' => $next];
     }
 
-    public function refreshPirepQueue(): void
+    public function invalidatePirepLists(): void
     {
-        $page = $this->pireps(1, '', self::PIREP_REVIEW_FILTER, '-id');
-        $this->cache->store('vamsys-pirep-review:' . $this->clientId,
-            ['pending' => $page['data'] !== []], self::PIREP_QUEUE_MAX_AGE);
+        // An older request can finish after a review, but its cache key belongs to the previous generation.
+        $this->cache->store('vamsys-pirep-generation:' . $this->clientId, ['value' => bin2hex(random_bytes(16))]);
+    }
+
+    public function refreshPirepQueue(): array
+    {
+        $page = $this->pireps(Settings::DEFAULT_PAGE_SIZE, '', self::PIREP_REVIEW_FILTER);
+        $remaining = $page['received'] + self::PIREP_LIST_MAX_AGE - time();
+        if ($remaining > 0) {
+            $this->cache->store('vamsys-pirep-review:' . $this->clientId, ['pending' => $page['data'] !== []], $remaining);
+        }
+        return $page;
     }
 
     public static function hasPendingPireps(Cache $cache, string $clientId): bool
@@ -217,7 +273,7 @@ final class Vamsys
     public function pilotDisplay(string $id, bool $load = false): ?array
     {
         $key = 'vamsys-pilot-display:' . $this->clientId . ':' . $id;
-        $cached = $this->cache->cached($key);
+        $cached = $this->cache->cached($key) ?? ($this->pirepPilotDirectory()['pilots'][$id] ?? null);
         if ($cached !== null || !$load) {
             return $cached;
         }
@@ -260,7 +316,8 @@ final class Vamsys
             }
         }
         if ($next === null) {
-            $this->cache->store($key, ['checked' => time(), 'pilots' => $pending['pilots']], self::PILOT_DIRECTORY_MAX_AGE * 2);
+            $this->pirepPilotDirectory = ['checked' => time(), 'pilots' => $pending['pilots']];
+            $this->cache->store($key, $this->pirepPilotDirectory, self::PILOT_DIRECTORY_MAX_AGE * 2);
             $this->cache->expire($pendingKey);
         } else {
             $pending['cursor'] = $next;
@@ -272,12 +329,17 @@ final class Vamsys
     /** @return array<int|string, array{name: string, username: string}>|null */
     public function pirepPilotsByName(string $name): ?array
     {
-        $directory = $this->cache->cached('vamsys-pirep-pilots:' . $this->clientId);
-        if ($directory === null) {
+        $directory = $this->pirepPilotDirectory();
+        if ($directory === []) {
             return null;
         }
         $pattern = '/' . preg_quote($name, '/') . '/iu';
         return array_filter($directory['pilots'], static fn (array $pilot): bool => preg_match($pattern, $pilot['name']) === 1);
+    }
+
+    private function pirepPilotDirectory(): array
+    {
+        return $this->pirepPilotDirectory ??= $this->cache->cached('vamsys-pirep-pilots:' . $this->clientId) ?? [];
     }
 
     /** @return array{name: string, username: string} */
