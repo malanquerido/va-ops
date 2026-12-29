@@ -180,7 +180,8 @@ runCli(static function (): int {
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
-                registry: $log->registry());
+                registry: $log->registry(),
+                observations: $ops === null ? null : new FlightObservations($cache));
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
             if (!empty($boardSnapshot['sources']['vatsim'])) {

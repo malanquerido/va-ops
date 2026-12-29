@@ -218,27 +218,20 @@ grep -qF 'href="./pireps?cursor=first-page"' "$dir/body"
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 revision=$(grep -oE 'data-pirep-id="105" data-revision="[a-f0-9]{64}"' "$dir/body" | cut -d '"' -f 4)
 [[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&id=105&decision=accept&revision=$revision&comment=Example") == 409 ]]
-printf '\nIVAO_ENABLED=1\n' >> "$dir/.env"
 (cd "$dir" && php <<'PHP'
 <?php
 require 'src/Runtime.php';
 VaAcars\loadRuntime('cli');
 $cache = new VaAcars\Cache(__DIR__ . '/db');
 $now = time();
-$observed = ['takeoff_at' => $now - 7200, 'landing_at' => $now];
-$cache->store('ops-active-flights', [
-    'sources' => ['vamsys' => true, 'vatsim' => true, 'ivao' => true],
-    'checked' => ['vamsys' => $now, 'vatsim' => $now, 'ivao' => $now], 'updated' => $now,
-    'flights' => [
-        'EXV105' => ['vamsys' => ['session' => '9105', 'ops_id' => 1],
-            'vatsim' => ['ops_id' => 1, 'sample' => $observed]],
-        'EXV106' => ['vamsys' => ['session' => '9106', 'ops_id' => 2],
-            'ivao' => ['ops_id' => 2, 'sample' => $observed]],
-        'EXV107' => ['vamsys' => ['session' => '9107', 'ops_id' => 3],
-            'vatsim' => ['ops_id' => 4, 'sample' => $observed]],
-        'EXV108' => ['vatsim' => ['ops_id' => 5, 'sample' => $observed]],
-    ],
-], 600);
+$pilot = ['pilot_id' => '42', 'departure' => 'EDDF', 'arrival' => 'EGLL', 'stamp' => $now,
+    'sample' => ['takeoff_at' => $now - 7200, 'landing_at' => $now]];
+$sources = ['vamsys' => true, 'vatsim' => true, 'ivao' => true];
+$tracks = ['vatsim' => ['EXV105' => ['callsign' => 'EXV105', 'session' => 'first'] + $pilot],
+    'ivao' => ['EXV106:ivao' => ['callsign' => 'EXV106', 'session' => 'second'] + $pilot]];
+$matches = ['vatsim' => [9105 => ['key' => 'EXV105', 'session' => 'first', 'ready' => true]],
+    'ivao' => [9106 => ['key' => 'EXV106:ivao', 'session' => 'second', 'ready' => true]]];
+(new VaAcars\FlightObservations($cache))->record($sources, $tracks, $matches, $matches, [], $now);
 PHP
 )
 for id in 105 106 107 108; do
@@ -255,7 +248,7 @@ mv "$dir/read-only.env" "$dir/.env"
 <?php
 require 'src/Runtime.php';
 VaAcars\loadRuntime('cli');
-(new VaAcars\Cache(__DIR__ . '/db'))->expire('ops-active-flights');
+(new VaAcars\Cache(__DIR__ . '/db'))->expire('ops-flight-observation:9105:vatsim');
 PHP
 )
 [[ $(request "$pirep_fixture&action=pirep-detail&id=105" -b "$cookie" -H 'Accept: application/json') == 200 ]]

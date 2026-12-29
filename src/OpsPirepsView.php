@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
-/** @param \Closure(): ?array $snapshot */
 function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, int $pageSize, bool $reviewEnabled,
-    \Closure $snapshot): never {
+    FlightObservations $observations): never {
     $action = field($_GET, 'action');
     $cursor = field($_GET, 'cursor');
     if ($action === 'pirep-detail') {
@@ -20,8 +19,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, in
             page($error->status === 404 ? 404 : 502, pirepProviderError($error));
         }
         $booking = $report['booking_id'] ?? null;
-        $duration = ($report['type'] ?? null) === 'claim' && validBookingId($booking)
-            ? observedClaimDuration((string) $booking, $snapshot()) : null;
+        $duration = validBookingId($booking) ? $observations->duration((string) $booking) : null;
         ob_start();
         renderPirepDetail($report, $reviewEnabled, $duration);
         respond(['detail' => ob_get_clean()]);
@@ -183,6 +181,8 @@ function renderPirepDialog(string $csrf, bool $reviewEnabled): void
 function renderPirepDetail(array $report, bool $reviewEnabled, ?array $duration): void
 {
     $id = (string) $report['id'];
+    $claim = ($report['type'] ?? null) === 'claim';
+    $observedTime = $duration === null ? null : pirepDuration($duration['seconds']) . ' (' . $duration['network'] . ' estimate)';
     echo '<div data-pirep-id="', escape($id), '" data-revision="', pirepRevision($report), '">
         <div class="flight-info-status">';
     renderPirepBadges($report);
@@ -194,14 +194,14 @@ function renderPirepDetail(array $report, bool $reviewEnabled, ?array $duration)
         'Arrival' => $report['arrival_airport']['icao'] ?? null,
         'Aircraft type' => $report['fleet']['code'] ?? null,
         'Network' => $report['network'] ?? null,
-        'Report type' => ($report['type'] ?? null) === 'claim' ? 'Manual' : ($report['type'] ?? null),
+        'Report type' => $claim ? 'Manual' : ($report['type'] ?? null),
         'Filed (UTC)' => pirepDate($report['created_at'] ?? null),
     ]);
     renderPirepCard('Scoring', [
         'Points' => $report['points'] ?? null, 'Bonus points' => $report['bonus_sum'] ?? null,
         'Landing rate (ft/min)' => $report['landing_rate'] ?? null, 'Landing G' => $report['landing_g'] ?? null,
-        'Flight time' => $duration === null ? pirepDuration($report['flight_length'] ?? null)
-            : pirepDuration($duration['seconds']) . ' (' . $duration['network'] . ' estimate)',
+        'Flight time' => ($claim ? $observedTime : null) ?? pirepDuration($report['flight_length'] ?? null),
+        ...(!$claim && $observedTime !== null ? ['Observed flight time' => $observedTime] : []),
         'Block time' => pirepDuration($report['block_length'] ?? null),
     ]);
     echo '</div>';
