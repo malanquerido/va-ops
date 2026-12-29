@@ -4,11 +4,77 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
+const PIREP_SORT_LABELS = ['id' => 'ID', 'pilot_id' => 'Pilot', 'created_at' => 'Filed', 'points' => 'Points', 'bonus_sum' => 'Bonus'];
+const PIREP_STATUSES = [
+    '' => 'All statuses', 'pending' => 'Pending review', 'awaiting' => 'Awaiting pilot',
+    'accepted' => 'Accepted', 'rejected' => 'Rejected',
+];
+
+/** @return array{array<string, string>, array<string, string>, string} List query, provider filters and provider sort. */
+function pirepListQuery(): array
+{
+    $query = [];
+    foreach (['id', 'pilot_id'] as $name) {
+        $id = trim(field($_GET, $name));
+        if ($id === '') {
+            continue;
+        }
+        if (!validBookingId($id)) {
+            page(422, 'Enter a valid ' . ($name === 'id' ? 'PIREP ID.' : 'pilot ID.'));
+        }
+        $query[$name] = $id;
+    }
+    $callsign = trim(field($_GET, 'callsign'));
+    if ($callsign !== '') {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,16}$/D', $callsign)) {
+            page(422, 'Enter up to 16 callsign characters.');
+        }
+        $query['callsign'] = strtoupper($callsign);
+    }
+    if (field($_GET, 'type') === 'claim') {
+        $query['type'] = 'claim';
+    }
+    $filters = $query;
+    $status = field($_GET, 'status');
+    if ($status !== '' && isset(PIREP_STATUSES[$status])) {
+        $query['status'] = $status;
+        $filters += match ($status) {
+            'pending' => ['status' => 'failed', 'need_reply' => 'false'],
+            'awaiting' => ['need_reply' => 'true'],
+            default => ['status' => $status],
+        };
+    }
+    $sort = field($_GET, 'sort');
+    $field = str_starts_with($sort, '-') ? substr($sort, 1) : $sort;
+    if (!isset(PIREP_SORT_LABELS[$field])) {
+        $sort = '-id';
+        $field = 'id';
+    }
+    if ($sort !== '-id') {
+        $query['sort'] = $sort;
+    }
+    // Include a unique tie breaker for cursor pagination when other values are equal.
+    $providerSort = $field === 'id' ? $sort : $sort . (str_starts_with($sort, '-') ? ',-id' : ',id');
+    return [$query, $filters, $providerSort];
+}
+
 function pirepReviewable(array $report): bool
 {
     // Match the Orwell Pending Review queue.
     return ($report['status'] ?? null) === 'failed' && ($report['need_reply'] ?? null) === false
         && ($report['type'] ?? null) !== 'claim';
+}
+
+function pirepApprovalBlocker(array $report, array $actor): ?string
+{
+    if ($actor['admin']) {
+        return null;
+    }
+    $pilot = $report['pilot_id'] ?? null;
+    if (!validBookingId($pilot)) {
+        return 'OPS could not verify who filed this report. Ask an OPS admin to review it.';
+    }
+    return (string) $pilot === $actor['id'] ? 'Only OPS admins can accept their own PIREPs or claims.' : null;
 }
 
 function pirepRevision(array $report): string
@@ -42,7 +108,7 @@ function stopPirepReview(string $message, int $status): never
     respond(['message' => $message, 'reviewStopped' => true]);
 }
 
-function handlePirepReview(Vamsys $vamsys, Cache $cache, bool $enabled): never
+function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $enabled): never
 {
     if (!$enabled) {
         page(403, 'PIREP review requires the Operations API write scopes.');
@@ -68,7 +134,10 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, bool $enabled): never
     $problem = null;
     try {
         $report = $vamsys->pirep($id);
-        if (!pirepReviewable($report) || !hash_equals(pirepRevision($report), $revision)) {
+        $blocked = $decision === 'accept' ? pirepApprovalBlocker($report, $actor) : null;
+        if ($blocked !== null) {
+            $problem = [$blocked, 403];
+        } elseif (!pirepReviewable($report) || !hash_equals(pirepRevision($report), $revision)) {
             $problem = ['This PIREP changed. Refresh the list and review it again.', 409];
         } else {
             $writeStarted = true;

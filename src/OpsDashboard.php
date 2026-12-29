@@ -136,7 +136,6 @@ function renderSortLink(string $list, string $field, string $label, string $colu
 {
     $selected = $field === $column;
     $next = $selected ? ($order === 'asc' ? 'desc' : 'asc') : ($field === 'time' ? 'desc' : 'asc');
-    $direction = $next === 'asc' ? 'ascending' : 'descending';
     if ($list === 'flights') {
         $query = [...$query, 'flight_sort' => $field, 'flight_order' => $next];
         $anchor = 'active-flights';
@@ -151,11 +150,17 @@ function renderSortLink(string $list, string $field, string $label, string $colu
         $anchor = 'messages-dashboard';
     }
     $url = './' . $list . '?' . http_build_query($query) . '#' . $anchor;
-    $hint = escape('Sort ' . ($list === 'flights' ? 'flights' : 'messages') . ' by ' . $label . ', ' . $direction);
+    $direction = $next === 'asc' ? 'ascending' : 'descending';
+    $hint = 'Sort ' . ($list === 'flights' ? 'flights' : 'messages') . ' by ' . $label . ', ' . $direction;
+    renderSortControl($url, $field, $hint, $selected ? $order : '', $mobile ? mobileSortLabel($field) : null);
+}
+
+function renderSortControl(string $url, string $field, string $hint, string $order, ?string $shortLabel): void
+{
     echo '<a class="message-header-icon sort-link" href="', escape($url), '" data-sort-link="', escape($field),
-        '" data-sort-direction="', $selected ? $order : '', '" aria-label="', $hint, '" title="', $hint, '">';
-    if ($mobile) {
-        echo mobileSortLabel($field);
+        '" data-sort-direction="', escape($order), '" aria-label="', escape($hint), '" title="', escape($hint), '">';
+    if ($shortLabel !== null) {
+        echo escape($shortLabel);
     }
     echo '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
         ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">',

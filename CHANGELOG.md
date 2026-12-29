@@ -11,6 +11,7 @@
 ### New
 
 - **PIREPs** — Browse reports and point totals, accept or reject with a comment, and request a pilot reply. Observed flight times for confirmed network matches are available for 24 hours after landing. [Dispatcher guide](docs/ops-guide.md#review-pireps)
+- **PIREP review controls** — Search and sort reports, and reserve self-approval for OPS admins.
 - **NEXT by TELEX** — Book a follow-on flight with the same aircraft using the existing Pilot API client, then open it in vAMSYS. [Pilot guide](docs/ops-guide.md#book-the-next-flight-by-telex)
 
 ### Changed

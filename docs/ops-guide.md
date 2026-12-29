@@ -26,9 +26,11 @@ When only an uncontested booked callsign is reachable on Hoppie, OPS can use it 
 
 ## Review PIREPs
 
-Open **PIREPs** to browse the airline's reports. Use the previous and next arrows to move between pages. **Show details** displays flight information, regular and bonus point totals, and comments.
+Open **PIREPs** to browse the airline's reports. Search by callsign, PIREP ID or pilot ID, and narrow results by status or report type. Use the sort controls and previous or next arrows to navigate the filtered list. **Show details** displays flight information, regular and bonus point totals, and comments.
 
 On a report marked **Pending review**, select **Accept** or **Reject** from the row or details, enter a comment to the pilot, and confirm the decision. For clarification or investigation, open details and select **Request pilot reply**. vAMSYS marks the report **Awaiting pilot** and blocks new bookings until the pilot replies.
+
+Only OPS admins may accept a PIREP they filed. OPS checks the signed-in pilot's staff access before processing PIREP decisions and manual TELEX actions.
 
 Claims appear with a **Manual** badge and are reviewed in Orwell. When OPS observed takeoff and landing for a confirmed VATSIM or IVAO booking match, details show the estimated airborne time and its network. A confirmed reconnect can carry the takeoff time forward. The estimate measures elapsed time and includes any offline gap. It is available for 24 hours after the observed landing. [Data retention](database-upgrades.md#live-data-retention)
 

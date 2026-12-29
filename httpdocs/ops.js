@@ -618,7 +618,7 @@ function initPireps(dialog) {
     }
 
     function showReview(button, row) {
-        if (!form || form.getAttribute('aria-busy') === 'true') return;
+        if (button.disabled || !form || form.getAttribute('aria-busy') === 'true') return;
         const decision = button.dataset.pirepDecision;
         const label = button.textContent;
         open(button, `${label} · PIREP #${row.dataset.pirepId}`);
@@ -628,6 +628,7 @@ function initPireps(dialog) {
         form.querySelector('[data-pirep-reply-note]').hidden = decision !== 'reply';
         const submit = form.querySelector('button[type="submit"]');
         submit.textContent = label;
+        delete submit.dataset.disabledReason;
         submit.disabled = false;
         form.hidden = false;
         form.elements.comment.focus();
@@ -688,16 +689,21 @@ function initPireps(dialog) {
             dialog.close();
         } catch (error) {
             stopped = error instanceof TypeError || error.cause?.reviewStopped === true;
+            const message = error instanceof TypeError
+                ? 'OPS could not confirm the review. Check the PIREP in Orwell before trying again.'
+                : error.message;
             if (stopped) {
                 // Require a fresh view before offering another decision on the same report.
                 const id = CSS.escape(fields.get('id'));
                 const row = listing.querySelector(`[data-pirep-id="${id}"]`);
                 for (const button of [...(row?.querySelectorAll('[data-pirep-decision]') ?? []),
-                    ...body.querySelectorAll('[data-pirep-decision]')]) button.disabled = true;
+                    ...body.querySelectorAll('[data-pirep-decision]')]) {
+                    button.dataset.disabledReason = message;
+                    button.disabled = true;
+                }
+                submit.dataset.disabledReason = message;
             }
-            report('error', error instanceof TypeError
-                ? 'OPS could not confirm the review. Check the PIREP in Orwell before trying again.'
-                : error.message);
+            report('error', message);
         } finally {
             form.removeAttribute('aria-busy');
             form.elements.comment.readOnly = close.disabled = false;

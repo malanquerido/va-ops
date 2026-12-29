@@ -80,7 +80,7 @@ function runOps(?Http $http = null): never
     if ($path === 'pireps') {
         $reviewEnabled = $config->pirepReviewEnabled();
         if ($method === 'POST') {
-            handlePirepReview($operations(), $cache, $reviewEnabled);
+            handlePirepReview($operations(), $cache, $actor, $reviewEnabled);
         }
         $preferences = (new Settings($directory))->preferences($actor['id']);
         showPireps($operations(), $access->redirectUri, $actor, $csrf, $preferences['page_size'], $reviewEnabled,

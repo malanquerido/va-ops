@@ -136,9 +136,12 @@ final class Vamsys
         return $page;
     }
 
-    public function pireps(int $size, string $cursor = ''): array
+    public function pireps(int $size, string $cursor, array $filters, string $sort): array
     {
-        $query = ['page[size]' => $size];
+        $query = ['page[size]' => $size, 'sort' => $sort];
+        foreach ($filters as $field => $value) {
+            $query['filter[' . $field . ']'] = $value;
+        }
         if ($cursor !== '') {
             $query['page[cursor]'] = $cursor;
         }
