@@ -81,7 +81,7 @@ function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?a
             'status' => 'failed', 'type' => $id >= 105 ? 'claim' : 'scheduled', 'need_reply' => false,
             'booking_id' => $id === 108 ? null : $id + 9000,
             'flight_length' => $id >= 105 ? 1800 : null,
-            'points' => $id - 101, 'bonus_sum' => match ($id) { 102 => 0, 103 => -5, default => 17 },
+            'points' => $id - 101, 'bonus_sum' => match (true) { $id === 102 || $id >= 105 => 0, $id === 103 => -5, default => 17 },
             'created_at' => sprintf('2025-01-27T18:%02d:00Z', 108 - $id),
             'updated_at' => '2025-01-27T18:00:00Z', 'comments' => []];
     }
@@ -108,14 +108,19 @@ function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?a
             'meta' => ['next_cursor' => !$second && count($reports) > 4 ? 'next-page' : null,
                 'prev_cursor' => $second ? 'first-page' : null]];
     }
-    preg_match('~/pireps/(\d+)(?:/(\w+))?$~', $url, $path);
+    preg_match('~/pireps/(\d+)(?:/([\w-]+))?$~', $url, $path);
     [, $id] = $path;
     $action = $path[2] ?? '';
     if (!isset($reports[$id])) {
         throw new VaAcars\ApiFailure('Missing fixture PIREP.', 404);
     }
     if ($action === '') {
-        return ['data' => $reports[$id]];
+        $claim = $reports[$id]['type'] === 'claim' ? ['claim' => [
+            'message' => '<b>Manual flight evidence</b>',
+            'departure_time' => '2025-01-27T15:00:00Z', 'arrival_time' => '2025-01-27T17:00:00Z',
+            'proof' => ['https://example.com/claim-proof', 'storage/other-attachment'],
+        ]] : [];
+        return ['data' => $reports[$id] + $claim];
     }
     if ($action === 'comments' && is_string($json['comment'] ?? null) && is_bool($json['mark_required'] ?? null)) {
         $reports[$id]['comments'][] = ['comment' => $json['comment'], 'commenter_name' => 'Example Dispatcher'];
@@ -124,7 +129,21 @@ function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?a
         file_put_contents($file, json_encode($reports));
         return ['data' => end($reports[$id]['comments'])];
     }
-    if ($form === [] && in_array($action, ['accept', 'reject'], true)) {
+    if ($reports[$id]['type'] === 'claim' && $action === 'accept-claim' && $form === null
+        && is_int($json['hours'] ?? null) && is_int($json['minutes'] ?? null) && is_int($json['points'] ?? null)) {
+        $reports[$id]['status'] = 'complete';
+        $reports[$id]['points'] = $json['points'];
+        $reports[$id]['credited_time'] = $json['hours'] * 3600 + $json['minutes'] * 60;
+        file_put_contents($file, json_encode($reports));
+        return ['data' => ['status' => 'complete', 'message' => 'Claim accepted successfully']];
+    }
+    if ($reports[$id]['type'] === 'claim' && $action === 'reject-claim' && $form === [] && $json === null) {
+        $reports[$id]['status'] = 'rejected';
+        $reports[$id]['points'] = $reports[$id]['bonus_sum'] = $reports[$id]['flight_length'] = $reports[$id]['credited_time'] = 0;
+        file_put_contents($file, json_encode($reports));
+        return null;
+    }
+    if ($reports[$id]['type'] !== 'claim' && $form === [] && in_array($action, ['accept', 'reject'], true)) {
         if ($id === '104') {
             throw new VaAcars\ApiFailure('Fixture landing error.', 422, providerCode: 'landing_selection_required');
         }
@@ -152,6 +171,13 @@ request() {
 }
 csrf_from_body() {
   sed -nE 's/.*name="csrf" value="([^"]+)".*/\1/p' "$dir/body" | head -1
+}
+pirep_revision() {
+  php -r '
+    $detail = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR)["detail"];
+    if (!preg_match("/data-revision=\"([a-f0-9]{64})\"/", $detail, $match)) exit(1);
+    echo $match[1];
+  ' "$dir/body"
 }
 for page in index.php api.php; do
   request "$page?secure" >/dev/null
@@ -305,10 +331,11 @@ if grep -qF 'href="./pireps"' "$dir/body"; then exit 1; fi
 [[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=fixture&setting=pireps_enabled&enabled=1') == 303 ]]
 [[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=pireps_admins_only&enabled=1') == 204 ]]
 [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
-grep -qF 'data-pirep-decision="accept" aria-label="Accept for PIREP 101"' "$dir/body"
-grep -qF 'data-pirep-decision="reject" aria-label="Reject for PIREP 101"' "$dir/body"
-if grep -qF 'data-pirep-decision="reply"' "$dir/body"; then exit 1; fi
+grep -qF 'aria-label="Review for PIREP 101">Review</button>' "$dir/body"
+if grep -qF 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 [[ $(request "$pirep_fixture&action=pirep-detail&id=101" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qF 'Accept for PIREP 101' "$dir/body"
+grep -qF 'Reject for PIREP 101' "$dir/body"
 grep -qF 'Request pilot reply' "$dir/body"
 [[ $(request "$dispatcher_settings" -b "$cookie") == 200 ]]
 [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
@@ -331,8 +358,11 @@ if grep -qF 'EXV101' "$dir/body"; then exit 1; fi
 
 # Non-admins can inspect their own PIREPs, while the review POST checks the provider's pilot ID.
 [[ $(request "$pirep_fixture&id=102" -b "$cookie") == 200 ]]
-grep -qF 'data-pirep-decision="accept" aria-label="Accept for PIREP 102" disabled' "$dir/body"
-revision=$(grep -oE 'data-pirep-id="102" data-revision="[a-f0-9]{64}"' "$dir/body" | cut -d '"' -f 4)
+grep -qF 'aria-label="Review for PIREP 102">Review</button>' "$dir/body"
+if grep -qF 'data-pirep-decision=' "$dir/body"; then exit 1; fi
+[[ $(request "$pirep_fixture&action=pirep-detail&id=102" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qF 'Accept for PIREP 102\" disabled' "$dir/body"
+revision=$(pirep_revision)
 [[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&id=102&decision=accept&revision=$revision&comment=Self-approval") == 403 ]]
 grep -qF 'Only OPS admins can accept their own PIREPs or claims.' "$dir/body"
 [[ $(request "$pirep_fixture&action=pirep-detail&id=102" -b "$cookie" -H 'Accept: application/json') == 200 ]]
@@ -342,8 +372,8 @@ if grep -qF 'Self-approval' "$dir/body"; then exit 1; fi
 for pair in 101:accept 102:reject 103:reply 104:accept; do
   id=${pair%:*}
   decision=${pair#*:}
-  [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
-  revision=$(grep -oE "data-pirep-id=\"$id\" data-revision=\"[a-f0-9]{64}\"" "$dir/body" | cut -d '"' -f 4)
+  [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+  revision=$(pirep_revision)
   [[ -n "$revision" ]]
   review="id=$id&revision=$revision&decision=$decision&comment=%3Cscript%3EPilot%3C%2Fscript%3E"
   [[ $(request "$pirep_fixture" -b "$cookie" -d "$review") == 403 ]]
@@ -357,7 +387,7 @@ for pair in 101:accept 102:reject 103:reply 104:accept; do
   else
     grep -qF '"success":true' "$dir/body"
     [[ $(request "$pirep_fixture&id=$id" -b "$cookie") == 200 ]]
-    if grep -qF 'data-pirep-decision=' "$dir/body"; then exit 1; fi
+    grep -qF "aria-label=\"Details for PIREP $id\">Details</button>" "$dir/body"
   fi
   [[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&$review") == 409 ]]
   [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
@@ -372,10 +402,15 @@ done
 [[ $(request "$pirep_fixture&before=next-page" -b "$cookie") == 200 ]]
 grep -qF 'EXV105' "$dir/body"
 [[ $(grep -oF 'class="message-origin">Manual<' "$dir/body" | wc -l) == 4 ]]
+grep -qF 'aria-label="Review for PIREP 105">Review</button>' "$dir/body"
 if grep -qF 'data-pirep-more' "$dir/body"; then exit 1; fi
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
-revision=$(grep -oE 'data-pirep-id="105" data-revision="[a-f0-9]{64}"' "$dir/body" | cut -d '"' -f 4)
-[[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&id=105&decision=accept&revision=$revision&comment=Example") == 403 ]]
+[[ $(request "$pirep_fixture&action=pirep-detail&id=105" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qF 'Accept for PIREP 105\" disabled' "$dir/body"
+grep -qF 'Reject for PIREP 105' "$dir/body"
+grep -qF 'Request pilot reply for PIREP 105' "$dir/body"
+revision=$(pirep_revision)
+[[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&id=105&decision=accept&revision=$revision&comment=Example&hours=2&minutes=5&points=45") == 403 ]]
 grep -qF 'Only OPS admins can accept their own PIREPs or claims.' "$dir/body"
 (cd "$dir" && php <<'PHP'
 <?php
@@ -397,9 +432,46 @@ for id in 105 106 107 108; do
   [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
   grep -qF '>Manual<' "$dir/body"
   case "$id" in
-    105) grep -qF '2h 00m (VATSIM estimate)' "$dir/body" ;;
+    105) grep -qF '2h 00m (VATSIM estimate)' "$dir/body"
+         grep -qF 'data-claim-hours=\"2\" data-claim-minutes=\"0\"' "$dir/body"
+         grep -qF '&lt;b&gt;Manual flight evidence&lt;\/b&gt;' "$dir/body"
+         grep -qF 'https:\/\/example.com\/claim-proof' "$dir/body"
+         grep -qF 'See Orwell for the remaining proof attachments.' "$dir/body" ;;
     106) grep -qF '2h 00m (IVAO estimate)' "$dir/body" ;;
-    *) grep -qF '>0h 30m<' "$dir/body" ;;
+    *) grep -qF '>0h 30m<' "$dir/body"
+       if grep -qF 'data-claim-hours' "$dir/body"; then exit 1; fi ;;
+  esac
+done
+
+# Claims use their own decision endpoints and the reviewer supplies the full award.
+[[ $(request "$pirep_fixture&action=pirep-detail&id=105" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+revision=$(pirep_revision)
+claim_review="csrf=fixture&id=105&decision=accept&revision=$revision&comment=Verified+flight"
+[[ $(request "$pirep_fixture&dispatcher=1" -b "$cookie" -H 'Accept: application/json' -d "$claim_review") == 422 ]]
+grep -qF 'Enter whole numbers for the claim award.' "$dir/body"
+[[ $(request "$pirep_fixture&dispatcher=1" -b "$cookie" -H 'Accept: application/json' -d "$claim_review&hours=25&minutes=5&points=45") == 422 ]]
+[[ $(request "$pirep_fixture&dispatcher=1" -b "$cookie" -H 'Accept: application/json' -d "$claim_review&hours=2&minutes=61&points=45") == 422 ]]
+[[ $(request "$pirep_fixture&dispatcher=1" -b "$cookie" -H 'Accept: application/json' -d "$claim_review&hours=2&minutes=5&points=-1") == 422 ]]
+[[ $(request "$pirep_fixture&dispatcher=1" -b "$cookie" -H 'Accept: application/json' -d "$claim_review&hours=2&minutes=5&points=45") == 200 ]]
+grep -qF 'Claim accepted.' "$dir/body"
+[[ $(request "$pirep_fixture&status=complete&type=claim" -b "$cookie") == 200 ]]
+grep -qF 'aria-label="Details for PIREP 105">Details</button>' "$dir/body"
+grep -qF 'data-label="Points">45</td>' "$dir/body"
+[[ $(request "$pirep_fixture&action=pirep-detail&id=105" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qF '<dt>Credited time<\/dt><dd>2h 05m<\/dd>' "$dir/body"
+[[ $(grep -oF 'Verified flight' "$dir/body" | wc -l) == 1 ]]
+
+for pair in 106:reject 107:reply; do
+  id=${pair%:*}
+  decision=${pair#*:}
+  [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+  revision=$(pirep_revision)
+  [[ $(request "$pirep_fixture" -b "$cookie" -H 'Accept: application/json' -d "csrf=fixture&id=$id&revision=$revision&decision=$decision&comment=Review+note") == 200 ]]
+  [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+  if grep -qF 'data-pirep-decision=' "$dir/body"; then exit 1; fi
+  case "$decision" in
+    reject) grep -qF '>Rejected<' "$dir/body"; grep -qF '<dt>Credited time<\/dt><dd>0h 00m<\/dd>' "$dir/body" ;;
+    reply) grep -qF '>Awaiting pilot<' "$dir/body" ;;
   esac
 done
 mv "$dir/read-only.env" "$dir/.env"

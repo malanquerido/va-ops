@@ -186,6 +186,7 @@ function renderPirepBadges(array $report): void
         ($report['need_reply'] ?? false) === true => ['Awaiting pilot', 'pending'],
         ($report['status'] ?? '') === 'failed' => ['Pending review', 'pending'],
         ($report['status'] ?? '') === 'accepted' => ['Accepted', 'success'],
+        ($report['status'] ?? '') === 'complete' => ['Complete', 'success'],
         ($report['status'] ?? '') === 'rejected' => ['Rejected', 'error'],
         default => [ucfirst(pirepValue($report['status'] ?? null)), ''],
     };
@@ -213,7 +214,7 @@ function renderPirepList(array $reports, array $actor, bool $reviewEnabled, arra
             }
             $id = (string) $report['id'];
             $pilotId = $report['pilot_id'] ?? null;
-            echo '<tr data-pirep-id="', escape($id), '" data-revision="', pirepRevision($report), '">';
+            echo '<tr data-pirep-id="', escape($id), '">';
             $values = ['id' => '#' . $id, 'callsign' => pirepValue($report['callsign'] ?? null),
                 'created_at' => pirepDate($report['created_at'] ?? null)];
             foreach ($columns as $field => $label) {
@@ -235,12 +236,10 @@ function renderPirepList(array $reports, array $actor, bool $reviewEnabled, arra
                 }
                 echo '</td>';
             }
+            $action = $reviewEnabled && pirepReviewable($report) ? 'Review' : 'Details';
             echo '<td class="flight-action" data-label="Actions"><div class="message-action-buttons">
-                <button type="button" data-pirep-detail aria-label="Details for PIREP ', escape($id), '">Details</button>';
-            if ($reviewEnabled && pirepReviewable($report)) {
-                renderPirepDecisionButtons($id, false, pirepApprovalBlocker($report, $actor));
-            }
-            echo '</div></td></tr>';
+                <button type="button" data-pirep-detail aria-label="', $action, ' for PIREP ', escape($id), '">', $action,
+                '</button></div></td></tr>';
         }
         echo '</tbody></table></div>';
     }
@@ -258,13 +257,9 @@ function renderMorePireps(?string $cursor, array $query): void
     echo '<button type="submit" class="history-more" data-disabled-reason="OPS is loading older PIREPs.">Load more PIREPs</button></form>';
 }
 
-function renderPirepDecisionButtons(string $id, bool $includeReply, ?string $approvalBlocker): void
+function renderPirepDecisionButtons(string $id, ?string $approvalBlocker): void
 {
-    $decisions = ['accept' => 'Accept', 'reject' => 'Reject'];
-    if ($includeReply) {
-        $decisions['reply'] = 'Request pilot reply';
-    }
-    foreach ($decisions as $value => $label) {
+    foreach (['accept' => 'Accept', 'reject' => 'Reject', 'reply' => 'Request pilot reply'] as $value => $label) {
         echo '<button type="button" data-pirep-decision="', $value, '" aria-label="',
             escape($label . ' for PIREP ' . $id), '"',
             $value === 'accept' && $approvalBlocker !== null ? ' disabled data-disabled-reason="' . escape($approvalBlocker) . '"' : '',
@@ -284,6 +279,14 @@ function renderPirepDialog(string $csrf, bool $reviewEnabled): void
             <input type="hidden" name="csrf" value="', escape($csrf), '">
             <input type="hidden" name="id"><input type="hidden" name="revision">
             <input type="hidden" name="decision">
+            <fieldset class="flight-info-card" data-pirep-award hidden disabled>
+                <legend>Claim award</legend>
+                <div class="button-row">
+                    <label>Hours<input type="number" inputmode="numeric" name="hours" min="0" max="', PIREP_CLAIM_MAX_HOURS, '" required></label>
+                    <label>Minutes<input type="number" inputmode="numeric" name="minutes" min="0" max="', PIREP_CLAIM_MAX_MINUTES, '" required></label>
+                    <label>Points<input type="number" inputmode="numeric" name="points" min="0" required></label>
+                </div>
+            </fieldset>
             <p data-pirep-reply-note hidden>vAMSYS will require the pilot to reply before they can book again.</p>
             <label for="pirep-comment">Comment to pilot</label>
             <textarea name="comment" id="pirep-comment" rows="4" required></textarea>
@@ -298,9 +301,19 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
 {
     $id = (string) $report['id'];
     $claim = ($report['type'] ?? null) === 'claim';
+    $claimData = $claim && is_array($report['claim'] ?? null) ? $report['claim'] : [];
     $observedTime = $duration === null ? null : pirepDuration($duration['seconds']) . ' (' . $duration['network'] . ' estimate)';
-    echo '<div data-pirep-id="', escape($id), '" data-revision="', pirepRevision($report), '">
-        <div class="flight-info-status">';
+    echo '<div data-pirep-id="', escape($id), '" data-revision="', pirepRevision($report), '"';
+    if ($claim) {
+        echo ' data-pirep-claim';
+        if ($duration !== null && $duration['seconds'] >= 0) {
+            $hours = intdiv($duration['seconds'], 3600);
+            if ($hours <= PIREP_CLAIM_MAX_HOURS) {
+                echo ' data-claim-hours="', $hours, '" data-claim-minutes="', intdiv($duration['seconds'] % 3600, 60), '"';
+            }
+        }
+    }
+    echo '><div class="flight-info-status">';
     renderPirepBadges($report);
     echo '</div><div class="flight-info-grid">';
     renderPirepCard('Flight', [
@@ -312,18 +325,22 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
         'Network' => $report['network'] ?? null,
         'Report type' => $claim ? 'Manual' : ($report['type'] ?? null),
         'Filed (UTC)' => pirepDate($report['created_at'] ?? null),
+        ...(!empty($claimData['departure_time']) ? ['Claimed departure (UTC)' => pirepDate($claimData['departure_time'])] : []),
+        ...(!empty($claimData['arrival_time']) ? ['Claimed arrival (UTC)' => pirepDate($claimData['arrival_time'])] : []),
     ]);
     renderPirepCard('Scoring', [
         'Points' => $report['points'] ?? null, 'Bonus points' => $report['bonus_sum'] ?? null,
         'Landing rate (ft/min)' => $report['landing_rate'] ?? null, 'Landing G' => $report['landing_g'] ?? null,
-        'Flight time' => ($claim ? $observedTime : null) ?? pirepDuration($report['flight_length'] ?? null),
-        ...(!$claim && $observedTime !== null ? ['Observed flight time' => $observedTime] : []),
+        'Flight time' => pirepDuration($report['flight_length'] ?? null),
+        ...($claim && isset($report['credited_time']) ? ['Credited time' => pirepDuration($report['credited_time'])] : []),
+        ...($observedTime !== null ? ['Observed flight time' => $observedTime] : []),
         'Block time' => pirepDuration($report['block_length'] ?? null),
     ]);
     echo '</div>';
+    renderPirepClaimSubmission($claimData);
     if ($reviewEnabled && pirepReviewable($report)) {
         echo '<div class="message-action-buttons">';
-        renderPirepDecisionButtons($id, true, pirepApprovalBlocker($report, $actor));
+        renderPirepDecisionButtons($id, pirepApprovalBlocker($report, $actor));
         echo '</div>';
     }
     if ($report['comments'] ?? []) {
@@ -341,6 +358,32 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
             escape(implode("\n", $lines)), '</pre></details>';
     }
     echo '</div>';
+}
+
+function renderPirepClaimSubmission(array $claim): void
+{
+    $message = trim(field($claim, 'message'));
+    $proof = is_array($claim['proof'] ?? null) ? $claim['proof'] : [];
+    if ($message === '' && $proof === []) {
+        return;
+    }
+    echo '<section class="flight-info-plan" aria-label="Claim submission"><h3>Claim submission</h3>';
+    if ($message !== '') {
+        echo '<p>', nl2br(escape($message)), '</p>';
+    }
+    $links = array_filter($proof, static fn (mixed $url): bool => is_string($url)
+        && preg_match('~^https?://~i', $url) && filter_var($url, FILTER_VALIDATE_URL) !== false);
+    if ($links !== []) {
+        echo '<ul>';
+        foreach (array_values($links) as $index => $url) {
+            echo '<li><a href="', escape($url), '" target="_blank" rel="noopener noreferrer">Proof ', $index + 1, '</a></li>';
+        }
+        echo '</ul>';
+    }
+    if (count($links) < count($proof)) {
+        echo '<p class="muted">See Orwell for the remaining proof attachments.</p>';
+    }
+    echo '</section>';
 }
 
 function renderPirepCard(string $heading, array $fields): void

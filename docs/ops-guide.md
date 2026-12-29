@@ -32,13 +32,13 @@ Open **PIREPs** to browse the airline's reports, newest first. Select a pilot's 
 
 OPS shares list results for five minutes. During a vAMSYS outage, OPS can show the last successful results for up to 30 minutes and displays when they were last fetched. Submitting a review checks the report live and refreshes the list immediately afterward.
 
-On a report marked **Pending review**, select **Accept** or **Reject** from the row or details, enter a comment to the pilot, and confirm the decision. For clarification or investigation, open details and select **Request pilot reply**. vAMSYS marks the report **Awaiting pilot** and blocks new bookings until the pilot replies.
+On a report marked **Pending review**, select **Review** to open the report and choose **Accept**, **Reject** or **Request pilot reply**. Enter a comment to the pilot and confirm the decision. A request for a reply marks the report **Awaiting pilot** and blocks new bookings until the pilot replies.
 
-Only OPS admins may accept a PIREP they filed. OPS checks the signed-in pilot's staff access before processing PIREP decisions and manual TELEX actions.
+Only OPS admins may accept a PIREP or manual claim they filed. OPS checks the signed-in pilot's staff access before processing PIREP decisions and manual TELEX actions.
 
 Under **Settings → Admin settings → PIREPs**, admins can switch off the feature or give dispatchers view-only access. By default, eligible dispatchers can review reports.
 
-Claims appear with a **Manual** badge and are reviewed in Orwell. When OPS observed takeoff and landing for a confirmed VATSIM or IVAO booking match, details show the estimated airborne time and its network. A confirmed reconnect can carry the takeoff time forward. The estimate measures elapsed time and includes any offline gap. It is available for 24 hours after the observed landing. [Data retention](database-upgrades.md#live-data-retention)
+Claims appear with a **Manual** badge in the combined list. Review the pilot's submission and proof links in the overlay. To accept a claim, confirm the awarded hours, minutes and points. OPS prefills hours and whole minutes when it observed takeoff and landing for a confirmed VATSIM or IVAO booking match. Otherwise, enter the award based on the claim evidence. A confirmed reconnect can carry the takeoff time forward. The estimate measures elapsed time and includes any offline gap. It is available for 24 hours after the observed landing. [Data retention](database-upgrades.md#live-data-retention)
 
 The public Operations API provides the current status and point totals. Use Orwell to inspect scoring entries or adjust points. If OPS reports that a comment was posted but the decision could not be completed, check the report in Orwell before trying again. [PIREP review permissions](configuration.md#vamsys-oauth-scopes) · [Orwell PIREP guide](https://vamsys.co.uk/docs/orwell/pireps)
 

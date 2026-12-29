@@ -7,8 +7,10 @@ namespace VaAcars;
 const PIREP_PILOT_QUERY_LIMIT = 120;
 const PIREP_STATUSES = [
     '' => 'All statuses', 'pending' => 'Pending review', 'awaiting' => 'Awaiting pilot',
-    'accepted' => 'Accepted', 'rejected' => 'Rejected',
+    'accepted' => 'Accepted', 'complete' => 'Complete', 'rejected' => 'Rejected',
 ];
+const PIREP_CLAIM_MAX_HOURS = 24;
+const PIREP_CLAIM_MAX_MINUTES = 60;
 
 /** @return array{array<string, string>, array<string, string>} List query and provider filters. */
 function pirepListQuery(): array
@@ -61,8 +63,7 @@ function pirepListQuery(): array
 function pirepReviewable(array $report): bool
 {
     // Match the Orwell Pending Review queue.
-    return ($report['status'] ?? null) === 'failed' && ($report['need_reply'] ?? null) === false
-        && ($report['type'] ?? null) !== 'claim';
+    return ($report['status'] ?? null) === 'failed' && ($report['need_reply'] ?? null) === false;
 }
 
 function pirepApprovalBlocker(array $report, array $actor): ?string
@@ -108,6 +109,18 @@ function stopPirepReview(string $message, int $status): never
     respond(['message' => $message, 'reviewStopped' => true]);
 }
 
+/** @return array{hours: int, minutes: int, points: int}|null */
+function pirepClaimAward(array $input): ?array
+{
+    $hours = filter_var(field($input, 'hours'), FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 0, 'max_range' => PIREP_CLAIM_MAX_HOURS]]);
+    $minutes = filter_var(field($input, 'minutes'), FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 0, 'max_range' => PIREP_CLAIM_MAX_MINUTES]]);
+    $points = filter_var(field($input, 'points'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+    return $hours === false || $minutes === false || $points === false
+        ? null : ['hours' => $hours, 'minutes' => $minutes, 'points' => $points];
+}
+
 function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $enabled): never
 {
     if (!$enabled) {
@@ -132,21 +145,26 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $ena
     $commentSaved = false;
     $writeStarted = false;
     $reportChanged = false;
+    $claim = $invalidAward = false;
     $problem = null;
     try {
         $report = $vamsys->pirep($id);
+        $claim = ($report['type'] ?? null) === 'claim';
+        $award = $claim && $decision === 'accept' ? pirepClaimAward($_POST) : null;
         $blocked = $decision === 'accept' ? pirepApprovalBlocker($report, $actor) : null;
         if ($blocked !== null) {
             $problem = [$blocked, 403];
         } elseif (!pirepReviewable($report) || !hash_equals(pirepRevision($report), $revision)) {
             $reportChanged = true;
             $problem = ['This PIREP changed. Refresh the list and review it again.', 409];
+        } elseif ($claim && $decision === 'accept' && $award === null) {
+            $invalidAward = true;
         } else {
             $writeStarted = true;
             $vamsys->commentOnPirep($id, $comment, $decision === 'reply');
             $commentSaved = true;
             if ($decision !== 'reply') {
-                $vamsys->decidePirep($id, $decision === 'accept');
+                $vamsys->decidePirep($id, $decision === 'accept', $claim, $award);
             }
         }
     } catch (ApiFailure $error) {
@@ -172,9 +190,13 @@ function handlePirepReview(Vamsys $vamsys, Cache $cache, array $actor, bool $ena
     if ($problem !== null) {
         stopPirepReview(...$problem);
     }
+    if ($invalidAward) {
+        page(422, 'Enter whole numbers for the claim award. Hours can be 0–' . PIREP_CLAIM_MAX_HOURS
+            . ', minutes 0–' . PIREP_CLAIM_MAX_MINUTES . ', and points 0 or more.');
+    }
     respond(['success' => true, 'message' => match ($decision) {
-        'accept' => 'PIREP accepted.',
-        'reject' => 'PIREP rejected.',
+        'accept' => $claim ? 'Claim accepted.' : 'PIREP accepted.',
+        'reject' => $claim ? 'Claim rejected.' : 'PIREP rejected.',
         'reply' => 'Pilot reply requested.',
     }]);
 }

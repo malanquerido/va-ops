@@ -240,10 +240,19 @@ final class Vamsys
             json: ['comment' => $comment, 'mark_required' => $replyRequired]);
     }
 
-    public function decidePirep(string $id, bool $accept): void
+    /** @param array{hours: int, minutes: int, points: int}|null $award */
+    public function decidePirep(string $id, bool $accept, bool $claim, ?array $award): void
     {
         $decision = $accept ? '/accept' : '/reject';
-        $this->authenticatedRequest('vAMSYS PIREP decision', '/pireps/' . rawurlencode($id) . $decision, form: []);
+        $path = '/pireps/' . rawurlencode($id) . $decision . ($claim ? '-claim' : '');
+        if ($claim && $accept) {
+            if ($award === null) {
+                throw new \LogicException('Accepting a claim requires an award.');
+            }
+            $this->authenticatedRequest('vAMSYS PIREP decision', $path, json: $award);
+        } else {
+            $this->authenticatedRequest('vAMSYS PIREP decision', $path, form: []);
+        }
     }
 
     public function activities(): iterable

@@ -613,6 +613,7 @@ function initPireps(dialog) {
     const fallbackNotice = dashboard.querySelector('[data-pirep-fallback]');
     const close = dialog.querySelector('[data-pirep-close]');
     const form = dialog.querySelector('[data-pirep-review]');
+    const award = form?.querySelector('[data-pirep-award]');
     const notice = dialog.querySelector('[data-action-notice]');
     let detailRequest;
     let opener;
@@ -824,12 +825,19 @@ function initPireps(dialog) {
         form.elements.revision.value = row.dataset.revision;
         form.elements.decision.value = decision;
         form.querySelector('[data-pirep-reply-note]').hidden = decision !== 'reply';
+        const acceptClaim = decision === 'accept' && row.hasAttribute('data-pirep-claim');
+        award.hidden = award.disabled = !acceptClaim;
+        if (acceptClaim) {
+            form.elements.hours.value ||= row.dataset.claimHours ?? '';
+            form.elements.minutes.value ||= row.dataset.claimMinutes ?? '';
+        }
         const submit = form.querySelector('button[type="submit"]');
         submit.textContent = label;
         delete submit.dataset.disabledReason;
         submit.disabled = false;
         form.hidden = false;
-        form.elements.comment.focus();
+        const firstAwardField = form.elements.hours.value === '' ? form.elements.hours : form.elements.points;
+        (acceptClaim ? firstAwardField : form.elements.comment).focus();
     }
 
     listing.addEventListener('submit', event => {
@@ -839,11 +847,8 @@ function initPireps(dialog) {
         void updateListing(more);
     });
     listing.addEventListener('click', event => {
-        const button = event.target.closest('[data-pirep-detail], [data-pirep-decision]');
-        if (!button) return;
-        const row = button.closest('[data-pirep-id]');
-        if (button.hasAttribute('data-pirep-detail')) void showDetails(button, row.dataset.pirepId);
-        else showReview(button, row);
+        const button = event.target.closest('[data-pirep-detail]');
+        if (button) void showDetails(button, button.closest('[data-pirep-id]').dataset.pirepId);
     });
     dialog.addEventListener('click', event => {
         const button = event.target.closest('[data-pirep-decision]');
@@ -874,14 +879,13 @@ function initPireps(dialog) {
         const submit = form.querySelector('button[type="submit"]');
         form.setAttribute('aria-busy', 'true');
         form.elements.comment.readOnly = submit.disabled = close.disabled = true;
+        award.disabled = true;
         const report = beginActionFeedback(notice, 'Submitting PIREP review…');
         let stopped = false;
         try {
             const result = await jsonRequest(window.location.pathname, { method: 'POST', body: fields });
             if (result?.success !== true) throw new TypeError('Unconfirmed review');
             const pageReport = beginActionFeedback(pageActionNotice);
-            const row = listing.querySelector(`[data-pirep-id="${CSS.escape(fields.get('id'))}"]`);
-            for (const button of row?.querySelectorAll('[data-pirep-decision]') ?? []) button.disabled = true;
             try {
                 await updateListing(null, true);
                 pageReport('success', result.message);
@@ -897,10 +901,7 @@ function initPireps(dialog) {
                 : error.message;
             if (stopped) {
                 // Require a fresh view before offering another decision on the same report.
-                const id = CSS.escape(fields.get('id'));
-                const row = listing.querySelector(`[data-pirep-id="${id}"]`);
-                for (const button of [...(row?.querySelectorAll('[data-pirep-decision]') ?? []),
-                    ...body.querySelectorAll('[data-pirep-decision]')]) {
+                for (const button of body.querySelectorAll('[data-pirep-decision]')) {
                     button.dataset.disabledReason = message;
                     button.disabled = true;
                 }
@@ -910,6 +911,7 @@ function initPireps(dialog) {
         } finally {
             form.removeAttribute('aria-busy');
             form.elements.comment.readOnly = close.disabled = false;
+            award.disabled = award.hidden;
             submit.disabled = stopped;
         }
     });
