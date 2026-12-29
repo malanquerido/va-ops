@@ -73,8 +73,17 @@ function runOps(?Http $http = null): never
         redirect(match (field($_POST, 'return_to')) {
             'Settings' => './settings',
             'ACARS' => './acars',
+            'PIREPs' => './pireps',
             default => './flights',
         });
+    }
+    if ($path === 'pireps') {
+        $reviewEnabled = $config->pirepReviewEnabled();
+        if ($method === 'POST') {
+            handlePirepReview($operations(), $cache, $reviewEnabled);
+        }
+        $preferences = (new Settings($directory))->preferences($actor['id']);
+        showPireps($operations(), $access->redirectUri, $actor, $csrf, $preferences['page_size'], $reviewEnabled);
     }
     $log = new OpsLog($directory);
     $settings = new Settings($directory);

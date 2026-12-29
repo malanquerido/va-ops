@@ -24,6 +24,14 @@ The TELEX composer shows the delivery route below the editor. Replies stay on th
 
 When only an uncontested booked callsign is reachable on Hoppie, OPS can use it for the confirmed flight. If a former callsign belongs to another flight, OPS blocks normal automatic delivery. Admins can disable the neutral SYSINFO under **Send callsign mismatch notice**. [Flight matching](flight-matching.md)
 
+## Review PIREPs
+
+Open **PIREPs** to browse the airline's reports. Use the previous and next arrows to move between pages. **Show details** displays flight information, regular and bonus point totals, and comments.
+
+On a report marked **Pending review**, select **Accept** or **Reject** from the row or details, enter a comment to the pilot, and confirm the decision. For clarification or investigation, open details and select **Request pilot reply**. vAMSYS marks the report **Awaiting pilot** and blocks new bookings until the pilot replies. Claims are reviewed in Orwell.
+
+The public Operations API provides the current status and point totals. Use Orwell to inspect scoring entries or adjust points. If OPS reports that a comment was posted but the decision could not be completed, check the report in Orwell before trying again. [PIREP review permissions](configuration.md#vamsys-oauth-scopes) · [Orwell PIREP guide](https://vamsys.co.uk/docs/orwell/pireps)
+
 ## Onward flights and OPS overview
 
 Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie network to a vAMSYS flight with an estimated in-block time (EIBT). The reply lists up to five company departures from the destination in the next three hours after EIBT, subject to packet size. For example, `EXV305 EDDM 0015Z 25M!` means 25 minutes between EIBT and the onward TOBT, EOBT or scheduled off-block time. `!` indicates a gap below the company threshold. The threshold is advisory. These are possible itineraries only. Passenger bookings and confirmed connections are unavailable.

@@ -28,7 +28,7 @@ ENV
 cat >"$dir/router.php" <<'PHP'
 <?php
 $_SERVER['HTTPS'] = isset($_GET['secure']) ? 'on' : 'off';
-if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fixture'])) {
+if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fixture']) || isset($_GET['pirep-fixture'])) {
     require __DIR__ . '/src/Runtime.php';
     VaAcars\loadRuntime('ops');
     VaAcars\runOps(new class implements VaAcars\Http {
@@ -46,11 +46,53 @@ if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fi
                 'vAMSYS Pilot profile', 'vAMSYS Operations pilot' => [
                     'data' => ['id' => $pilot, 'airline_id' => 1, 'username' => 'EXV123', 'name' => 'Example Pilot'],
                 ],
+                'vAMSYS PIREPs', 'vAMSYS PIREP', 'vAMSYS PIREP comment', 'vAMSYS PIREP decision' =>
+                    pirepFixture($url, $query, $form, $json),
                 default => throw new RuntimeException('Unexpected provider request in test.'),
             };
-            return json_encode($result, JSON_THROW_ON_ERROR);
+            return $result === null ? '' : json_encode($result, JSON_THROW_ON_ERROR);
         }
     });
+}
+function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?array
+{
+    $file = __DIR__ . '/pirep-reports.json';
+    $reports = is_file($file) ? json_decode(file_get_contents($file), true) : [];
+    foreach ([101, 102, 103, 104, 105] as $id) {
+        $reports[$id] ??= ['id' => $id, 'callsign' => 'EXV' . $id, 'airline_id' => 1, 'pilot_id' => 456,
+            'status' => 'failed', 'type' => $id === 105 ? 'claim' : 'scheduled', 'need_reply' => false,
+            'points' => 0, 'bonus_sum' => 17, 'updated_at' => '2025-01-27T18:00:00Z', 'comments' => []];
+    }
+    if (str_ends_with($url, '/pireps')) {
+        $second = ($query['page[cursor]'] ?? null) === 'next-page';
+        return ['data' => array_slice(array_values($reports), $second ? 4 : 0, $second ? 1 : 4),
+            'meta' => ['next_cursor' => $second ? null : 'next-page', 'prev_cursor' => $second ? 'first-page' : null]];
+    }
+    preg_match('~/pireps/(\d+)(?:/(\w+))?$~', $url, $path);
+    [, $id] = $path;
+    $action = $path[2] ?? '';
+    if (!isset($reports[$id])) {
+        throw new VaAcars\ApiFailure('Missing fixture PIREP.', 404);
+    }
+    if ($action === '') {
+        return ['data' => $reports[$id]];
+    }
+    if ($action === 'comments' && is_string($json['comment'] ?? null) && is_bool($json['mark_required'] ?? null)) {
+        $reports[$id]['comments'][] = ['comment' => $json['comment'], 'commenter_name' => 'Example Dispatcher'];
+        $reports[$id]['need_reply'] = $json['mark_required'];
+        $reports[$id]['updated_at'] = '2025-01-27T18:30:00Z';
+        file_put_contents($file, json_encode($reports));
+        return ['data' => end($reports[$id]['comments'])];
+    }
+    if ($form === [] && in_array($action, ['accept', 'reject'], true)) {
+        if ($id === '104') {
+            throw new VaAcars\ApiFailure('Fixture landing error.', 422, providerCode: 'landing_selection_required');
+        }
+        $reports[$id]['status'] = $action === 'accept' ? 'accepted' : 'rejected';
+        file_put_contents($file, json_encode($reports));
+        return null;
+    }
+    throw new RuntimeException('Unexpected PIREP fixture request.');
 }
 if (strcasecmp(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/vamsys') === 0) {
     require __DIR__ . '/httpdocs/index.php';
@@ -128,6 +170,52 @@ grep -q 'https://github.com/malanquerido' "$dir/body"
 grep -q 'Incoming message limit reached at 01:00 UTC' "$dir/body"
 grep -q 'messages-dashboard' "$dir/body"
 [[ $(request 'index.php?secure&action=flight-info&aircraft=EXV1' -b "$cookie") == 404 ]]
+
+# PIREPs share OPS authorization and allow browsing with read-only credentials.
+pirep_fixture='pireps?secure&pirep-fixture=1'
+[[ $(request "$pirep_fixture") == 401 ]]
+[[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
+grep -qF 'Show details for PIREP 101' "$dir/body"
+grep -qF 'data-label="Points">0</td><td data-label="Bonus points">17</td>' "$dir/body"
+grep -qF 'href="./pireps?cursor=next-page"' "$dir/body"
+if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
+[[ $(request "$pirep_fixture" -b "$cookie" -d 'csrf=fixture') == 403 ]]
+
+cp "$dir/.env" "$dir/read-only.env"
+printf '\nVAMSYS_SCOPE="ops:read ops:flights:write ops:moderation:write"\n' >> "$dir/.env"
+for pair in 101:accept 102:reject 103:reply 104:accept; do
+  id=${pair%:*}
+  decision=${pair#*:}
+  [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
+  revision=$(grep -oE "data-pirep-id=\"$id\" data-revision=\"[a-f0-9]{64}\"" "$dir/body" | cut -d '"' -f 4)
+  [[ -n "$revision" ]]
+  review="id=$id&revision=$revision&decision=$decision&comment=%3Cscript%3EPilot%3C%2Fscript%3E"
+  [[ $(request "$pirep_fixture" -b "$cookie" -d "$review") == 403 ]]
+  expected=200
+  if [[ $id == 104 ]]; then expected=409; fi
+  [[ $(request "$pirep_fixture" -b "$cookie" -H 'Accept: application/json' -d "csrf=fixture&$review") == "$expected" ]]
+  if [[ $id == 104 ]]; then
+    grep -q 'The comment was posted. Select the landing in Orwell' "$dir/body"
+  else
+    grep -qF '"success":true' "$dir/body"
+  fi
+  [[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&$review") == 409 ]]
+  [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+  [[ $(grep -oF '&lt;script&gt;Pilot&lt;' "$dir/body" | wc -l) == 1 ]]
+  case "$decision:$id" in
+    accept:101) grep -qF '>Accepted<' "$dir/body" ;;
+    reject:102) grep -qF '>Rejected<' "$dir/body" ;;
+    reply:103) grep -qF '>Awaiting pilot<' "$dir/body" ;;
+    accept:104) grep -qF '>Pending review<' "$dir/body" ;;
+  esac
+done
+[[ $(request "$pirep_fixture&cursor=next-page" -b "$cookie") == 200 ]]
+grep -qF 'EXV105' "$dir/body"
+grep -qF 'href="./pireps?cursor=first-page"' "$dir/body"
+if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
+revision=$(grep -oE 'data-pirep-id="105" data-revision="[a-f0-9]{64}"' "$dir/body" | cut -d '"' -f 4)
+[[ $(request "$pirep_fixture" -b "$cookie" -d "csrf=fixture&id=105&decision=accept&revision=$revision&comment=Example") == 409 ]]
+mv "$dir/read-only.env" "$dir/.env"
 
 # NEXT defaults to enabled with both requested booking scopes and the Admin preference persists.
 settings_fixture='settings?secure&settings-fixture=1&dispatcher=1'

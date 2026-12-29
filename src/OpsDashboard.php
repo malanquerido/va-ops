@@ -44,15 +44,23 @@ function renderPageSelect(
 
 function renderPageArrow(string $url, string $parameter, int $page, int $lastPage, bool $previous): void
 {
-    $enabled = $page >= 1 && $page <= $lastPage;
-    $label = $previous ? 'Previous page' : 'Next page';
-    $tag = $enabled ? 'a' : 'span';
-    echo '<', $tag, ' class="button page-arrow" aria-label="', $label, '" title="', $label, '"';
-    if ($enabled) {
+    $href = null;
+    if ($page >= 1 && $page <= $lastPage) {
         [$base, $fragment] = array_pad(explode('#', $url, 2), 2, '');
         $base = rtrim($base, '?');
         $href = $base . (str_contains($base, '?') ? '&' : '?') . http_build_query([$parameter => $page]);
-        echo ' href="', escape($fragment === '' ? $href : $href . '#' . $fragment), '" data-page-step="',
+        $href .= $fragment === '' ? '' : '#' . $fragment;
+    }
+    renderPageLink($href, $previous);
+}
+
+function renderPageLink(?string $href, bool $previous): void
+{
+    $label = $previous ? 'Previous page' : 'Next page';
+    $tag = $href === null ? 'span' : 'a';
+    echo '<', $tag, ' class="button page-arrow" aria-label="', $label, '" title="', $label, '"';
+    if ($href !== null) {
+        echo ' href="', escape($href), '" data-page-step="',
             $previous ? 'previous' : 'next', '"';
     } else {
         echo ' role="link" aria-disabled="true"';

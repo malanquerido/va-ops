@@ -161,7 +161,7 @@ async function jsonRequest(url, options = {}) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
         const message = typeof data?.message === 'string' && data.message.trim();
-        throw new Error(message || `OPS could not complete the request (HTTP ${response.status}).`);
+        throw new Error(message || `OPS could not complete the request (HTTP ${response.status}).`, { cause: data });
     }
     return data;
 }
@@ -556,6 +556,154 @@ async function openFlightInfo(button) {
     }
     retry.addEventListener('click', load);
     await load();
+}
+
+function initPireps(dialog) {
+    const listing = document.querySelector('[data-pirep-list]');
+    const title = dialog.querySelector('h2');
+    const body = dialog.querySelector('[data-pirep-body]');
+    const close = dialog.querySelector('[data-pirep-close]');
+    const form = dialog.querySelector('[data-pirep-review]');
+    const notice = dialog.querySelector('[data-action-notice]');
+    let detailRequest;
+    let opener;
+    const urlFor = action => {
+        const url = new URL(window.location.href);
+        url.searchParams.set('action', action);
+        return url;
+    };
+
+    function open(button, heading) {
+        if (!dialog.open) {
+            opener = button;
+            body.replaceChildren();
+            notice.replaceChildren();
+            if (form) {
+                form.hidden = true;
+                form.reset();
+            }
+            dialog.showModal();
+        }
+        title.textContent = heading;
+    }
+
+    async function showDetails(button, id) {
+        open(button, `PIREP #${id}`);
+        const controller = new AbortController();
+        detailRequest = controller;
+        const url = urlFor('pirep-detail');
+        url.searchParams.set('id', id);
+        body.setAttribute('aria-busy', 'true');
+        const report = beginActionFeedback(notice, 'Loading PIREP…');
+        try {
+            const data = await jsonRequest(url, { signal: controller.signal });
+            if (detailRequest !== controller || !dialog.open) return;
+            if (typeof data?.detail !== 'string' || !data.detail) throw new Error('PIREP details are unavailable.');
+            body.innerHTML = data.detail;
+            report();
+        } catch (error) {
+            if (controller.signal.aborted) return;
+            report('error', error instanceof TypeError ? 'Could not load the PIREP.' : error.message);
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.textContent = 'Retry';
+            retry.addEventListener('click', () => {
+                retry.remove();
+                void showDetails(button, id);
+            });
+            body.append(retry);
+        } finally {
+            if (detailRequest === controller) body.removeAttribute('aria-busy');
+        }
+    }
+
+    function showReview(button, row) {
+        if (!form || form.getAttribute('aria-busy') === 'true') return;
+        const decision = button.dataset.pirepDecision;
+        const label = button.textContent;
+        open(button, `${label} · PIREP #${row.dataset.pirepId}`);
+        form.elements.id.value = row.dataset.pirepId;
+        form.elements.revision.value = row.dataset.revision;
+        form.elements.decision.value = decision;
+        form.querySelector('[data-pirep-reply-note]').hidden = decision !== 'reply';
+        const submit = form.querySelector('button[type="submit"]');
+        submit.textContent = label;
+        submit.disabled = false;
+        form.hidden = false;
+        form.elements.comment.focus();
+    }
+
+    listing.addEventListener('click', event => {
+        const button = event.target.closest('[data-pirep-detail], [data-pirep-decision]');
+        if (!button) return;
+        const row = button.closest('[data-pirep-id]');
+        if (button.hasAttribute('data-pirep-detail')) void showDetails(button, row.dataset.pirepId);
+        else showReview(button, row);
+    });
+    dialog.addEventListener('click', event => {
+        const button = event.target.closest('[data-pirep-decision]');
+        if (button) showReview(button, button.closest('[data-pirep-id]'));
+    });
+    dialog.addEventListener('cancel', event => {
+        if (form?.getAttribute('aria-busy') === 'true') event.preventDefault();
+    });
+    dialog.addEventListener('close', () => {
+        detailRequest?.abort();
+        detailRequest = undefined;
+        const row = opener?.closest('[data-pirep-id]');
+        const current = row && listing.querySelector(`[data-pirep-id="${CSS.escape(row.dataset.pirepId)}"]`);
+        const target = opener?.isConnected && !opener.disabled
+            ? opener : current?.querySelector('[data-pirep-detail]') ?? listing.closest('section').querySelector('h2');
+        target.focus({ preventScroll: true });
+    });
+    form?.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (form.getAttribute('aria-busy') === 'true') return;
+        if (!form.elements.comment.value.trim()) {
+            beginActionFeedback(notice)('error', 'Enter a comment.');
+            form.elements.comment.focus();
+            return;
+        }
+        const fields = new FormData(form);
+        const submit = form.querySelector('button[type="submit"]');
+        form.setAttribute('aria-busy', 'true');
+        form.elements.comment.readOnly = submit.disabled = close.disabled = true;
+        const report = beginActionFeedback(notice, 'Submitting PIREP review…');
+        let stopped = false;
+        try {
+            const result = await jsonRequest(window.location.pathname, { method: 'POST', body: fields });
+            if (result?.success !== true) throw new TypeError('Unconfirmed review');
+            const pageReport = beginActionFeedback(pageActionNotice);
+            const row = listing.querySelector(`[data-pirep-id="${CSS.escape(fields.get('id'))}"]`);
+            for (const button of row?.querySelectorAll('[data-pirep-decision]') ?? []) button.disabled = true;
+            try {
+                const data = await jsonRequest(urlFor('pirep-list'));
+                if (typeof data?.listing !== 'string') throw new Error('Missing PIREPs');
+                listing.innerHTML = data.listing;
+                pageReport('success', result.message);
+            } catch {
+                pageReport('success', `${result.message} Reload the page to update the list.`);
+            }
+            report();
+            dialog.close();
+        } catch (error) {
+            stopped = error instanceof TypeError || error.cause?.reviewStopped === true;
+            if (stopped) {
+                // Require a fresh view before offering another decision on the same report.
+                const id = CSS.escape(fields.get('id'));
+                const row = listing.querySelector(`[data-pirep-id="${id}"]`);
+                for (const button of [...(row?.querySelectorAll('[data-pirep-decision]') ?? []),
+                    ...body.querySelectorAll('[data-pirep-decision]')]) button.disabled = true;
+            }
+            report('error', error instanceof TypeError
+                ? 'OPS could not confirm the review. Check the PIREP in Orwell before trying again.'
+                : error.message);
+        } finally {
+            form.removeAttribute('aria-busy');
+            form.elements.comment.readOnly = close.disabled = false;
+            submit.disabled = stopped;
+        }
+    });
 }
 
 document.addEventListener('click', async event => {
@@ -978,6 +1126,8 @@ if (templateEditor) initTemplateEditor(templateEditor);
 const permissionButton = document.querySelector('[data-notification-permission]');
 if (permissionButton) initNotificationSettings(permissionButton);
 const initialComposer = composerHost?.querySelector('dialog');
+const pirepDialog = document.querySelector('[data-pirep-dialog]');
+if (pirepDialog) initPireps(pirepDialog);
 if (pageActionNotice?.dataset.initialSuccess) {
     showActionToast(pageActionNotice, 'success', pageActionNotice.dataset.initialSuccess);
 }

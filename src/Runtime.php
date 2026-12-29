@@ -14,8 +14,8 @@ function loadRuntime(string $entry): void
     $modules = match ($entry) {
         'ops-bootstrap' => $web,
         'ops' => [...$web, ...$core, ...$next, 'NextLegConnect', 'NextLegPreview', 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
-            'OpsAccess', 'OpsAuthorization', 'OpsRequest', 'OpsDispatch', 'OpsSettingsRequest',
-            'OpsDashboard', 'OpsNetworks', 'OpsFlightsView', 'OpsAcarsView', 'OpsComposerView', 'OpsSettingsView',
+            'OpsAccess', 'OpsAuthorization', 'OpsRequest', 'OpsDispatch', 'OpsSettingsRequest', 'OpsPirepsRequest',
+            'OpsDashboard', 'OpsNetworks', 'OpsFlightsView', 'OpsAcarsView', 'OpsComposerView', 'OpsSettingsView', 'OpsPirepsView',
             'FlightInfo', 'ReleaseUpdates'],
         'cli' => [...$core, ...$next, 'DatabaseBackups', 'MigrationRunner', 'AircraftSpeeds', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'Vatsim', 'Ukcp', 'SayIntentions',
             'TelexLimits', 'Requests', 'Airports', 'Arrivals', 'PegasusReminder', 'Departures', 'Viff', 'ViffUpdates', 'OpsLog', 'AutomaticTelex',

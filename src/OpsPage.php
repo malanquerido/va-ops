@@ -135,6 +135,7 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
     if ($networks['vatsim'] || $networks['ivao']) {
         $links['ACARS'] = './acars';
     }
+    $links['PIREPs'] = './pireps';
     $links['Settings'] = './settings';
     foreach ($links as $label => $href) {
         echo '<a class="button nav-button" href="', escape($href), '"',
