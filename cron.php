@@ -257,7 +257,14 @@ runCli(static function (): int {
             }
         }
         pruneHistory($worker, $delivery, $log, new DateTimeImmutable('now', new DateTimeZone('UTC')));
-        if ($config->opsReady()) {
+        if ($ops !== null && $vamsys !== null) {
+            try {
+                $vamsys->refreshPirepQueue();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error, 'vAMSYS PIREPs');
+            }
+        }
+        if ($ops !== null) {
             (new ReleaseUpdates($cache))->refresh(new CurlHttp());
         }
         $http->success('Cron worker');

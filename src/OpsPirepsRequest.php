@@ -39,7 +39,7 @@ function pirepListQuery(): array
     if ($status !== '' && isset(PIREP_STATUSES[$status])) {
         $query['status'] = $status;
         $filters += match ($status) {
-            'pending' => ['status' => 'failed', 'need_reply' => 'false'],
+            'pending' => Vamsys::PIREP_REVIEW_FILTER,
             'awaiting' => ['need_reply' => 'true'],
             default => ['status' => $status],
         };

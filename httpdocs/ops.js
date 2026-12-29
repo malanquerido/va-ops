@@ -5,6 +5,9 @@ const acarsAlerts = board ?? document.querySelector('[data-acars-alerts]');
 const telexWarning = document.querySelector('[data-telex-warning]');
 const dataHealthWarning = document.querySelector('[data-data-health]');
 const pageActionNotice = document.querySelector('[data-action-notice]');
+const opsNavigation = document.querySelector('[data-ops-navigation]');
+const navUnread = opsNavigation?.querySelector('[data-nav-unread]');
+const navPireps = opsNavigation?.querySelector('[data-nav-pireps]');
 const pageTitle = document.title;
 let latestNotification = Number(acarsAlerts?.dataset.latest ?? 0);
 let latestMessage = Number(board?.dataset.latestMessage ?? 0);
@@ -145,7 +148,30 @@ function refreshPreviews(root, expandAll = false) {
     }
 }
 
+function showNavigationBadge(badge, description) {
+    if (!badge) return;
+    badge.hidden = !description;
+    const link = badge.closest('a');
+    if (description) {
+        link.setAttribute('aria-label', description);
+        link.title = description;
+    } else {
+        link.removeAttribute('aria-label');
+        link.removeAttribute('title');
+    }
+}
+
+function showPendingPireps(pending) {
+    if (typeof pending !== 'boolean') return;
+    showNavigationBadge(navPireps, pending ? 'PIREPs, reports awaiting review' : '');
+}
+
 function showUnread(count) {
+    if (!Number.isInteger(count)) return;
+    if (navUnread) {
+        navUnread.textContent = count > 99 ? '99+' : String(count);
+        showNavigationBadge(navUnread, count > 0 ? `ACARS, ${count} unread TELEX ${count === 1 ? 'message' : 'messages'}` : '');
+    }
     if (!acarsAlerts) return;
     const notice = board?.querySelector('[data-message-notice]');
     const label = count === 1 ? '1 unread message' : `${count} unread messages`;
@@ -876,6 +902,7 @@ async function pollMessages(refresh = false) {
     try {
         const data = await jsonRequest(url);
         if (revision !== readRevision || view !== viewRevision || pendingReads.size > 0) return;
+        showPendingPireps(data.pendingPireps);
         if (telexWarning && typeof data.telexWarning === 'string' && telexWarning.textContent !== data.telexWarning) {
             telexWarning.textContent = data.telexWarning;
             telexWarning.hidden = !data.telexWarning;
@@ -901,6 +928,20 @@ async function pollMessages(refresh = false) {
         }
     } catch {
         // Keep the displayed messages during a temporary outage.
+    } finally {
+        updatePending = false;
+    }
+}
+
+async function pollNavigation() {
+    if (document.hidden || updatePending) return;
+    updatePending = true;
+    try {
+        const data = await jsonRequest(new URL('./?action=navigation-updates', window.location.href));
+        showUnread(data.unread);
+        showPendingPireps(data.pendingPireps);
+    } catch {
+        // Keep the last navigation indicators during a temporary outage.
     } finally {
         updatePending = false;
     }
@@ -1004,6 +1045,7 @@ function initMessageFilters(form) {
             form.elements.message_sort.value = destination.searchParams.get('message_sort') === 'callsign' ? 'callsign' : 'time';
             form.elements.order.value = destination.searchParams.get('order') === 'asc' ? 'asc' : 'desc';
             showUnread(data.unread);
+            showPendingPireps(data.pendingPireps);
             if (data.notifications) notifyNewMessage(Number(data.latest), data.notifications);
 
             if (mode === 'push') {
@@ -1142,9 +1184,10 @@ refreshPreviews(document);
 window.addEventListener('resize', () => refreshPreviews(document));
 if (board) initMessageFilters(board.querySelector('[data-message-filters]'));
 if (acarsAlerts) showUnread(Number(acarsAlerts.dataset.unread));
-if (board || activeFlightsPanel) {
-    setInterval(pollMessages, Number(board?.dataset.refreshSeconds ?? activeFlightsPanel?.dataset?.refreshSeconds) * 1000 || 60000);
+if (opsNavigation) {
+    const pollPage = board || activeFlightsPanel ? pollMessages : pollNavigation;
+    setInterval(pollPage, Number(opsNavigation.dataset.refreshSeconds) * 1000 || 60000);
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) pollMessages();
+        if (!document.hidden) pollPage();
     });
 }

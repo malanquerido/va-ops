@@ -6,7 +6,9 @@ namespace VaAcars;
 
 final class Vamsys
 {
+    public const PIREP_REVIEW_FILTER = ['status' => 'failed', 'need_reply' => 'false'];
     private const BASE_URL = 'https://vamsys.io';
+    private const PIREP_QUEUE_MAX_AGE = 300;
     private const FLEET_MAX_AGE = 86400;
     private const FLEET_COOLDOWN = 60;
     private const FLEET_REFRESH_LEASE = 600;
@@ -151,6 +153,18 @@ final class Vamsys
             throw new ApiFailure("{$service}: missing list.", service: $service);
         }
         return $page;
+    }
+
+    public function refreshPirepQueue(): void
+    {
+        $page = $this->pireps(1, '', self::PIREP_REVIEW_FILTER, '-id');
+        $this->cache->store('vamsys-pirep-review:' . $this->clientId,
+            ['pending' => $page['data'] !== []], self::PIREP_QUEUE_MAX_AGE);
+    }
+
+    public static function hasPendingPireps(Cache $cache, string $clientId): bool
+    {
+        return ($cache->cached('vamsys-pirep-review:' . $clientId)['pending'] ?? false) === true;
     }
 
     public function pirep(string $id): array

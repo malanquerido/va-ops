@@ -97,15 +97,16 @@ function renderOpsPage(
     bool $acarsView,
     string $telexWarning = '',
 ): never {
+    $unread = $showTelex ? $log->unread($actor['id']) : ['count' => 0, 'latest' => 0];
     beginPage();
-    navigation($home, $csrf, $actor, $dataOutdated, $acarsView ? 'ACARS' : 'Flights', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '');
+    navigation($home, $csrf, $actor, $dataOutdated, $acarsView ? 'ACARS' : 'Flights', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '',
+        $preferences['refresh_seconds'], (int) $unread['count']);
     if ($showTelex) {
         echo '<p class="data-health-warning" role="alert" data-telex-warning', $telexWarning === '' ? ' hidden' : '',
             '>', escape($telexWarning), '</p>';
     }
-    $unread = $showTelex ? $log->unread($actor['id']) : ['count' => 0, 'latest' => 0];
     if (!$acarsView) {
-        echo '<div id="active-flights" data-active-flights data-refresh-seconds="', (int) $preferences['refresh_seconds'], '"',
+        echo '<div id="active-flights" data-active-flights',
             $showTelex ? ' data-acars-alerts data-alerts="' . (int) $preferences['alerts'] . '" data-latest="' . $unread['latest']
                 . '" data-unread="' . $unread['count'] . '"' : '', '>',
             activeFlightsPanel($flights, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log), '</div>';

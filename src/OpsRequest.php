@@ -65,6 +65,9 @@ function runOps(?Http $http = null): never
     $access = new OpsAccess($http, $config, $operations);
     [$actor, $csrf] = authorizeOpsRequest($config, $access, $method, $action);
     $cache = opsCache();
+    if ($method === 'GET' && $action === 'navigation-updates') {
+        respond(opsNavigationStatus($config, $actor['id']));
+    }
     if ($method === 'POST' && field($_POST, 'action') === 'snooze-release') {
         if (!$actor['admin']) {
             page(403, 'Only OPS admins can dismiss update notices.');
@@ -83,7 +86,7 @@ function runOps(?Http $http = null): never
             handlePirepReview($operations(), $cache, $actor, $reviewEnabled);
         }
         $preferences = (new Settings($directory))->preferences($actor['id']);
-        showPireps($operations(), $access->redirectUri, $actor, $csrf, $preferences['page_size'], $reviewEnabled,
+        showPireps($operations(), $access->redirectUri, $actor, $csrf, $preferences, $reviewEnabled,
             new FlightObservations($cache));
     }
     $log = new OpsLog($directory);
@@ -114,7 +117,8 @@ function runOps(?Http $http = null): never
     if ($method === 'GET' && $action === 'message-updates') {
         $snapshot = $snapshotForOps();
         $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie), 'checkedUtc' => gmdate('H:i'),
-            'flightUpdate' => $snapshot['updated'] ?? 0];
+            'flightUpdate' => $snapshot['updated'] ?? 0,
+            'pendingPireps' => Vamsys::hasPendingPireps($cache, $config->get('VAMSYS_CLIENT_ID'))];
         $flightsView = field($_GET, 'active_flights') === '1';
         if ($flightsView) {
             $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log);

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
-function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, int $pageSize, bool $reviewEnabled,
+function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, array $preferences, bool $reviewEnabled,
     FlightObservations $observations): never {
     $action = field($_GET, 'action');
     $cursor = field($_GET, 'cursor');
@@ -30,7 +30,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, in
 
     [$query, $filters, $sort] = pirepListQuery();
     try {
-        $listing = $vamsys->pireps($pageSize, $cursor, $filters, $sort);
+        $listing = $vamsys->pireps($preferences['page_size'], $cursor, $filters, $sort);
     } catch (ApiFailure $error) {
         $message = pirepProviderError($error);
         if ($action === 'pirep-list') {
@@ -38,7 +38,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, in
         }
         http_response_code(502);
         beginPage();
-        navigation($home, $csrf, $actor, false, 'PIREPs');
+        navigation($home, $csrf, $actor, false, 'PIREPs', refreshSeconds: $preferences['refresh_seconds']);
         renderDashboardHeading('PIREPs', null);
         renderPirepFilters($query);
         echo '<p role="alert">', escape($message), '</p><a class="button" href="', escape(pirepListUrl($query)), '">Reload PIREPs</a>';
@@ -51,7 +51,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, in
     }
 
     beginPage();
-    navigation($home, $csrf, $actor, false, 'PIREPs');
+    navigation($home, $csrf, $actor, false, 'PIREPs', refreshSeconds: $preferences['refresh_seconds']);
     echo '<section aria-label="Pilot reports">';
     renderDashboardHeading('PIREPs', null);
     if (!$reviewEnabled) {

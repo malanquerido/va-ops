@@ -9,8 +9,9 @@ function renderSettingsHeader(
     ?bool $nextConnected, bool $nextEnabled,
 ): void {
     beginPage(pilotOAuth: $nextConnected !== null && $nextEnabled);
-    navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice);
-    renderPersonalSettings($url, $csrf, $settings->preferences($actor['id']), $nextConnected, $nextEnabled);
+    $preferences = $settings->preferences($actor['id']);
+    navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice, $preferences['refresh_seconds']);
+    renderPersonalSettings($url, $csrf, $preferences, $nextConnected, $nextEnabled);
 }
 
 function renderAdminSettings(

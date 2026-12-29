@@ -4,6 +4,8 @@
 
 **Flights** shows company flights from vAMSYS, Hoppie and the enabled VATSIM, IVAO and SayIntentions feeds. Open **FLT INFO** for the route, timings and telemetry. **ACARS** shows the TELEX log and lets you reply or resend through Hoppie. In **Settings**, **Results per page** and **App refresh rate** apply to both views. Settings also covers alerts, pilot requests, automatic notifications, fleet eligibility and templates.
 
+The **ACARS** tab shows your unread TELEX count. A dot on **PIREPs** means a PIREP or manual claim is awaiting staff review. The indicators refresh with the app, and the worker checks the PIREP queue each run. On mobile, use the page tabs to switch directly between views and open **Account** to sign out.
+
 **FLT INFO** opens immediately. If the briefing fails to load, select **Retry**. Origin and destination METARs load separately once the briefing arrives. OPS and TELEX share a five-minute refresh interval per airport. If a refresh fails, OPS marks the last successful report as cached and shows it for up to 30 minutes from retrieval.
 
 On mobile, use **Sort by** for Flights and ACARS. Flights also has overview cards for scheduled and airborne flights, Flight Watch, tight connections and open delays. The selected sort or view stays highlighted. A thin focus outline identifies the control reached by keyboard.

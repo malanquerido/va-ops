@@ -162,7 +162,10 @@ sid=$(cd "$dir" && php <<'PHP'
 require 'src/Runtime.php';
 VaAcars\loadRuntime('cli');
 (new VaAcars\MigrationRunner(__DIR__ . '/db'))->migrate();
-(new VaAcars\Cache(__DIR__ . '/db'))->store('telex-last-drop', ['at' => 3600], 3600);
+$cache = new VaAcars\Cache(__DIR__ . '/db');
+$cache->store('telex-last-drop', ['at' => 3600], 3600);
+$cache->store('vamsys-pirep-review:fixture', ['pending' => true], 300);
+(new VaAcars\OpsLog(__DIR__ . '/db'))->record('EXVOPS', 'EXV101', 'manual_in', 'Example inbound TELEX', 'received');
 session_start(['save_path' => __DIR__ . '/sessions']);
 $_SESSION = [
     'access' => ['token' => 'legacy-ops-access', 'refresh_token' => 'legacy-ops-refresh',
@@ -176,11 +179,23 @@ PHP
 cookie="VAOPS=$sid"
 [[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
 grep -q 'Welcome, Example Pilot' "$dir/body"
+grep -qF 'aria-label="ACARS, 1 unread TELEX message"' "$dir/body"
+grep -qF 'aria-label="PIREPs, reports awaiting review"' "$dir/body"
+grep -qF '<details class="session-menu">' "$dir/body"
 grep -qF 'encrypted_tokens' "$dir/sessions/sess_$sid"
 if grep -Eq 'legacy-ops-(access|refresh)' "$dir/sessions/sess_$sid"; then exit 1; fi
 grep -q 'Incoming message limit reached at 01:00 UTC' "$dir/body"
 [[ $(request 'index.php?secure&action=message-updates' -b "$cookie") == 200 ]]
 grep -q 'telexWarning.*01:00 UTC' "$dir/body"
+grep -qF '"pendingPireps":true' "$dir/body"
+nav_status='index.php?secure&action=navigation-updates'
+[[ $(request "$nav_status" -H 'Accept: application/json') == 401 ]]
+[[ $(request "$nav_status" -b "$cookie") == 200 ]]
+grep -qF '{"unread":1,"pendingPireps":true}' "$dir/body"
+[[ $(request 'acars?secure&settings-fixture=1&dispatcher=1' -b "$cookie" -d 'action=read&message_id=1&csrf=fixture') == 200 ]]
+[[ $(request "$nav_status" -b "$cookie") == 200 ]]
+grep -qF '{"unread":0,"pendingPireps":true}' "$dir/body"
+[[ $(request 'acars?secure&settings-fixture=1&dispatcher=1' -b "$cookie" -d 'action=unread&message_id=1&csrf=fixture') == 200 ]]
 [[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
 grep -q 'id="active-flights"' "$dir/body"
 grep -q 'https://github.com/malanquerido' "$dir/body"
@@ -199,6 +214,8 @@ done
 pirep_fixture='pireps?secure&pirep-fixture=1'
 [[ $(request "$pirep_fixture") == 401 ]]
 [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
+grep -qF 'aria-label="ACARS, 1 unread TELEX message"' "$dir/body"
+grep -qF 'aria-label="PIREPs, reports awaiting review"' "$dir/body"
 grep -qF 'Show details for PIREP 101' "$dir/body"
 grep -qF 'data-label="Points">0</td><td data-label="Bonus points">17</td>' "$dir/body"
 grep -qF 'href="./pireps?cursor=next-page"' "$dir/body"
@@ -302,6 +319,8 @@ grep -qF '>0h 30m<' "$dir/body"
 settings_fixture='settings?secure&settings-fixture=1&dispatcher=1'
 next_toggle='csrf=fixture&setting=telex_toggle&telex_name=NEXT'
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
+grep -qF 'aria-label="ACARS, 1 unread TELEX message"' "$dir/body"
+grep -qF 'aria-label="PIREPs, reports awaiting review"' "$dir/body"
 grep -q 'disabled.*data-disabled-reason="Include flights:read and flights:write in VAMSYS_PILOT_SCOPE' "$dir/body"
 [[ $(request "$settings_fixture" -b "$cookie" -d "$next_toggle&enabled=1") == 409 ]]
 [[ $(request 'vamsys?secure') == 404 ]]

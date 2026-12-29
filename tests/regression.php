@@ -397,6 +397,7 @@ function exercise(string $directory): void
     exerciseUkcp($cache);
     exerciseActiveFlights($cache, $delivery, $report, new OpsLog($directory));
     exerciseFlightObservations($cache);
+    exercisePirepQueue($cache);
     exerciseDepartureInfo($directory, $cache, $report);
     exercisePegasusReminder($directory, $cache, $report);
     exerciseViffUpdates($directory, $cache, $report);
@@ -2461,6 +2462,32 @@ function exerciseOperationalFlights(string $directory): void
     }
 }
 
+function exercisePirepQueue(Cache $cache): void
+{
+    $http = new FakeHttp([
+        'vAMSYS OAuth' => [['access_token' => 'pirep-queue-fixture', 'expires_in' => 600]],
+        'vAMSYS PIREPs' => [
+            ['data' => [['id' => 123, 'type' => 'claim']]],
+            new ApiFailure('PIREPs unavailable', 503),
+            ['data' => []],
+        ],
+    ]);
+    $vamsys = new Vamsys($http, $cache, 'queue-fixture', 'test-secret', 'ops:read');
+    $vamsys->refreshPirepQueue();
+    expect(Vamsys::hasPendingPireps($cache, 'queue-fixture') && !Vamsys::hasPendingPireps($cache, 'other-airline'),
+        'A pending claim enables the PIREP indicator for the configured airline.');
+    expect($http->calls[1]['query'] === ['page[size]' => 1, 'sort' => '-id', 'filter[status]' => 'failed', 'filter[need_reply]' => 'false'],
+        'Fetch only enough information to detect a report awaiting staff review.');
+    try {
+        $vamsys->refreshPirepQueue();
+    } catch (ApiFailure) {
+        expect(Vamsys::hasPendingPireps($cache, 'queue-fixture'),
+            'Keep the last known queue state during a brief provider outage.');
+    }
+    $vamsys->refreshPirepQueue();
+    expect(!Vamsys::hasPendingPireps($cache, 'queue-fixture'), 'An empty review queue clears the indicator.');
+}
+
 function exerciseFlightObservations(Cache $cache): void
 {
     $now = time();
@@ -3814,6 +3841,7 @@ INI;
     $session = $access->exchange('fixture-code', str_repeat('a', 64));
     $nearExpiry = $session['expires'] - 300;
     expect(OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'message-updates', $nearExpiry) === $session['expires']
+        && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'navigation-updates', $nearExpiry) === $session['expires']
         && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry) === $nearExpiry + 43200
         && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry - 43200) === $session['expires']
         && OpsAccess::sessionExpiryAfterRequest($session, 'POST', 'send', $session['expires']) === $session['expires'],
