@@ -28,7 +28,7 @@ When only an uncontested booked callsign is reachable on Hoppie, OPS can use it 
 
 ## Review PIREPs
 
-Open **PIREPs** to browse the airline's reports. Select a pilot's name to open their Orwell profile. Search by callsign, PIREP ID or pilot ID, and narrow results by status or report type. On mobile, select **Show filters** or jump straight to the review queue with **Show pending**. Use the sort controls and previous or next arrows to navigate the filtered list. **Show details** displays flight information, regular and bonus point totals, and comments.
+Open **PIREPs** to browse the airline's reports. Select a pilot's name to open their Orwell profile. Search by callsign, PIREP ID, or enter a name or numeric ID in **Pilot**. If several pilots match a name, select the pilot you want. Name search becomes available after the scheduled worker loads the vAMSYS pilot directory. Narrow results by status or report type. On mobile, select **Show filters** or jump straight to the review queue with **Show pending**. Use the sort controls, page selector and arrows to navigate the filtered list. The selector offers the first page and adjacent pages using vAMSYS's cursors. **Show details** displays flight information, regular and bonus point totals, and comments.
 
 On a report marked **Pending review**, select **Accept** or **Reject** from the row or details, enter a comment to the pilot, and confirm the decision. For clarification or investigation, open details and select **Request pilot reply**. vAMSYS marks the report **Awaiting pilot** and blocks new bookings until the pilot replies.
 

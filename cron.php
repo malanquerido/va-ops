@@ -264,6 +264,11 @@ runCli(static function (): int {
             } catch (ApiFailure $error) {
                 $report($error->getMessage(), $error, 'vAMSYS PIREPs');
             }
+            try {
+                $vamsys->refreshPirepPilotDirectory();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error, 'vAMSYS PIREP pilot directory');
+            }
         }
         if ($ops !== null) {
             (new ReleaseUpdates($cache))->refresh(new CurlHttp());

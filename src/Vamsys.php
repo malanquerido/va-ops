@@ -9,6 +9,7 @@ final class Vamsys
     public const PIREP_REVIEW_FILTER = ['status' => 'failed', 'need_reply' => 'false'];
     private const BASE_URL = 'https://vamsys.io';
     private const PIREP_QUEUE_MAX_AGE = 300;
+    private const PILOT_DIRECTORY_MAX_AGE = 86400;
     private const FLEET_MAX_AGE = 86400;
     private const FLEET_COOLDOWN = 60;
     private const FLEET_REFRESH_LEASE = 600;
@@ -221,12 +222,71 @@ final class Vamsys
             return $cached;
         }
         $pilot = $this->pilot($id);
-        $display = [
+        $display = self::pilotDisplayFields($pilot ?? []);
+        $this->cache->store($key, $display, $pilot === null ? 900 : 86400);
+        return $display;
+    }
+
+    /** Load one page per worker run and keep the last complete directory during refresh. */
+    public function refreshPirepPilotDirectory(): void
+    {
+        $key = 'vamsys-pirep-pilots:' . $this->clientId;
+        $directory = $this->cache->cached($key);
+        if ($directory !== null && time() - $directory['checked'] < self::PILOT_DIRECTORY_MAX_AGE) {
+            return;
+        }
+
+        $pendingKey = $key . ':pending';
+        $pending = $this->cache->cached($pendingKey) ?? ['pilots' => [], 'cursor' => null, 'seen' => []];
+        $query = ['page[size]' => 100];
+        if ($pending['cursor'] !== null) {
+            $query['page[cursor]'] = $pending['cursor'];
+        }
+        $service = 'vAMSYS PIREP pilot directory';
+        $page = $this->get($service, '/pilots', $query);
+        $next = $page['meta']['next_cursor'] ?? null;
+        if (!is_array($page['data'] ?? null) || !array_is_list($page['data'])
+            || !is_array($page['meta'] ?? null) || !array_key_exists('next_cursor', $page['meta'])
+            || ($next !== null && (!is_string($next) || $next === ''))) {
+            throw new ApiFailure("{$service}: invalid page.", service: $service);
+        }
+        if ($next !== null && isset($pending['seen'][$next])) {
+            $this->cache->expire($pendingKey);
+            throw new ApiFailure("{$service}: repeated paging cursor.", service: $service);
+        }
+        foreach ($page['data'] as $pilot) {
+            if (is_array($pilot) && validBookingId($pilot['id'] ?? null)) {
+                $pending['pilots'][$pilot['id']] = self::pilotDisplayFields($pilot);
+            }
+        }
+        if ($next === null) {
+            $this->cache->store($key, ['checked' => time(), 'pilots' => $pending['pilots']], self::PILOT_DIRECTORY_MAX_AGE * 2);
+            $this->cache->expire($pendingKey);
+        } else {
+            $pending['cursor'] = $next;
+            $pending['seen'][$next] = true;
+            $this->cache->store($pendingKey, $pending, self::PILOT_DIRECTORY_MAX_AGE);
+        }
+    }
+
+    /** @return array<int|string, array{name: string, username: string}>|null */
+    public function pirepPilotsByName(string $name): ?array
+    {
+        $directory = $this->cache->cached('vamsys-pirep-pilots:' . $this->clientId);
+        if ($directory === null) {
+            return null;
+        }
+        $pattern = '/' . preg_quote($name, '/') . '/iu';
+        return array_filter($directory['pilots'], static fn (array $pilot): bool => preg_match($pattern, $pilot['name']) === 1);
+    }
+
+    /** @return array{name: string, username: string} */
+    private static function pilotDisplayFields(array $pilot): array
+    {
+        return [
             'name' => is_string($pilot['name'] ?? null) ? trim($pilot['name']) : '',
             'username' => is_string($pilot['username'] ?? null) ? $pilot['username'] : '',
         ];
-        $this->cache->store($key, $display, $pilot === null ? 900 : 86400);
-        return $display;
     }
 
     public function aircraft(bool $refresh = false, ?\Closure $report = null): array

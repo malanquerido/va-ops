@@ -337,6 +337,11 @@ function pageDestination(select) {
     return url;
 }
 
+function focusDashboard(dashboard) {
+    dashboard.querySelector('h2').focus({ preventScroll: true });
+    dashboard.scrollIntoView({ block: 'start' });
+}
+
 function initComposerHistory(dialog) {
     const history = dialog.querySelector('[data-composer-history]');
     if (!history) return () => {};
@@ -512,19 +517,23 @@ function loadFlightWeather(dialog, briefingUrl) {
     }
 }
 
+function detailPlaceholder(label) {
+    return `<div role="status" aria-label="${label}">
+        <div class="flight-placeholder"></div>
+        <div class="flight-info-grid">
+            <div class="flight-info-card flight-placeholder"></div>
+            <div class="flight-info-card flight-placeholder"></div>
+        </div>
+    </div>`;
+}
+
 async function openFlightInfo(button) {
     if (!composerHost || composerRequest || composerHost.querySelector('dialog[open]')) return;
     composerHost.innerHTML = `
         <dialog class="ops-dialog flight-info" aria-labelledby="flight-info-title">
             <header><h2 id="flight-info-title" tabindex="-1" autofocus>FLT INFO</h2>
                 <form method="dialog"><button>Close</button></form></header>
-            <div role="status" aria-label="Loading flight info">
-                <div class="flight-placeholder"></div>
-                <div class="flight-info-grid">
-                    <div class="flight-info-card flight-placeholder"></div>
-                    <div class="flight-info-card flight-placeholder"></div>
-                </div>
-            </div>
+            ${detailPlaceholder('Loading flight info')}
             <p role="alert"></p><button type="button" hidden>Retry</button>
         </dialog>`;
     const dialog = composerHost.querySelector('dialog');
@@ -595,12 +604,14 @@ function initPireps(dialog) {
     const notice = dialog.querySelector('[data-action-notice]');
     let detailRequest;
     let opener;
+    let pageRequest;
+    let displayedUrl = window.location.href;
     let listingRevision = 0;
     let loadingPilots = false;
     const attemptedPilots = new Set();
     initFilterDisclosure(dashboard.querySelector('[data-message-filter-toggle]'));
-    const urlFor = action => {
-        const url = new URL(window.location.href);
+    const urlFor = (action, destination = window.location.href) => {
+        const url = new URL(destination);
         url.searchParams.set('action', action);
         return url;
     };
@@ -634,21 +645,47 @@ function initPireps(dialog) {
     }
 
     function listingInUse() {
-        return dialog.open || listing.contains(document.activeElement) || filters?.contains(document.activeElement)
+        return pageRequest || dialog.open || listing.contains(document.activeElement) || filters?.contains(document.activeElement)
             || listing.querySelector('button:active, a:active');
     }
 
-    async function refreshListing(afterReview = false) {
+    async function refreshListing({ force = false, destination, signal } = {}) {
         const revision = ++listingRevision;
-        const data = await jsonRequest(urlFor('pirep-list'));
-        if (revision !== listingRevision) return;
+        const data = await jsonRequest(urlFor('pirep-list', destination), { signal });
+        if (revision !== listingRevision) return false;
         if (typeof data?.listing !== 'string') throw new Error('Missing PIREPs');
         showUnread(data.unread);
         showPendingPireps(data.pendingPireps);
-        if (afterReview || !listingInUse()) {
+        if (force || !listingInUse()) {
             listing.innerHTML = data.listing;
             showDashboardUpdate(dashboard, data.checkedUtc);
             void loadPilotNames();
+            return true;
+        }
+        return false;
+    }
+
+    async function navigatePage(destination, push = false) {
+        pageRequest?.abort();
+        const request = new AbortController();
+        pageRequest = request;
+        listing.setAttribute('aria-busy', 'true');
+        try {
+            if (!await refreshListing({ force: true, destination, signal: request.signal }) || pageRequest !== request) return;
+            if (push) {
+                window.history.pushState(null, '', destination);
+                focusDashboard(dashboard);
+            }
+            displayedUrl = window.location.href;
+        } catch (error) {
+            if (pageRequest !== request) return;
+            if (!push) window.history.replaceState(null, '', displayedUrl);
+            beginActionFeedback(pageActionNotice)('error', error instanceof TypeError ? 'Could not load PIREPs.' : error.message);
+        } finally {
+            if (pageRequest === request) {
+                pageRequest = undefined;
+                listing.removeAttribute('aria-busy');
+            }
         }
     }
 
@@ -673,25 +710,22 @@ function initPireps(dialog) {
         const url = urlFor('pirep-detail');
         url.searchParams.set('id', id);
         body.setAttribute('aria-busy', 'true');
-        const report = beginActionFeedback(notice, 'Loading PIREP…');
+        body.innerHTML = detailPlaceholder('Loading PIREP details');
+        notice.replaceChildren();
         try {
             const data = await jsonRequest(url, { signal: controller.signal });
             if (detailRequest !== controller || !dialog.open) return;
             if (typeof data?.detail !== 'string' || !data.detail) throw new Error('PIREP details are unavailable.');
             body.innerHTML = data.detail;
             void loadPilotNames();
-            report();
         } catch (error) {
-            if (controller.signal.aborted) return;
-            report('error', error instanceof TypeError ? 'Could not load the PIREP.' : error.message);
+            if (detailRequest !== controller || !dialog.open) return;
+            beginActionFeedback(notice)('error', error instanceof TypeError ? 'Could not load the PIREP.' : error.message);
             const retry = document.createElement('button');
             retry.type = 'button';
             retry.textContent = 'Retry';
-            retry.addEventListener('click', () => {
-                retry.remove();
-                void showDetails(button, id);
-            });
-            body.append(retry);
+            retry.addEventListener('click', () => void showDetails(button, id));
+            body.replaceChildren(retry);
         } finally {
             if (detailRequest === controller) body.removeAttribute('aria-busy');
         }
@@ -714,13 +748,25 @@ function initPireps(dialog) {
         form.elements.comment.focus();
     }
 
+    listing.addEventListener('change', event => {
+        const select = event.target.closest('[data-page-url]');
+        if (select) void navigatePage(pageDestination(select), true);
+    });
     listing.addEventListener('click', event => {
+        const link = event.target.closest('[data-page-step]');
+        if (link) {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            void navigatePage(new URL(link.href), true);
+            return;
+        }
         const button = event.target.closest('[data-pirep-detail], [data-pirep-decision]');
-        if (!button) return;
+        if (!button || pageRequest) return;
         const row = button.closest('[data-pirep-id]');
         if (button.hasAttribute('data-pirep-detail')) void showDetails(button, row.dataset.pirepId);
         else showReview(button, row);
     });
+    window.addEventListener('popstate', () => void navigatePage(new URL(window.location.href)));
     dialog.addEventListener('click', event => {
         const button = event.target.closest('[data-pirep-decision]');
         if (button) showReview(button, button.closest('[data-pirep-id]'));
@@ -731,6 +777,7 @@ function initPireps(dialog) {
     dialog.addEventListener('close', () => {
         detailRequest?.abort();
         detailRequest = undefined;
+        body.removeAttribute('aria-busy');
         const row = opener?.closest('[data-pirep-id]');
         const current = row && listing.querySelector(`[data-pirep-id="${CSS.escape(row.dataset.pirepId)}"]`);
         const target = opener?.isConnected && !opener.disabled
@@ -758,7 +805,7 @@ function initPireps(dialog) {
             const row = listing.querySelector(`[data-pirep-id="${CSS.escape(fields.get('id'))}"]`);
             for (const button of row?.querySelectorAll('[data-pirep-decision]') ?? []) button.disabled = true;
             try {
-                await refreshListing(true);
+                await refreshListing({ force: true });
                 pageReport('success', result.message);
             } catch {
                 pageReport('success', `${result.message} Reload the page to update the list.`);
@@ -1122,10 +1169,7 @@ function initMessageFilters(form) {
             if (mode === 'push') {
                 window.history.pushState(null, '', destination);
             }
-            if (scrollToMessages) {
-                board.querySelector('h2').focus({ preventScroll: true });
-                board.scrollIntoView({ block: 'start' });
-            }
+            if (scrollToMessages) focusDashboard(board);
             if (mode === 'replace') window.history.replaceState(null, '', destination);
             if (focus) board.querySelector(focus)?.focus({ preventScroll: true });
             report('');

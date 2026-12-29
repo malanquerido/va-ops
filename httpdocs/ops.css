@@ -776,10 +776,11 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         justify-content: flex-start;
         gap: .45rem;
         overflow-x: auto;
-        scrollbar-width: thin;
+        scrollbar-width: none;
         padding: .25rem;
         margin-inline: -.25rem;
     }
+    nav[data-ops-navigation]::-webkit-scrollbar { display: none; }
     .nav-links, .session-controls { flex: 0 0 auto; flex-wrap: nowrap; gap: .45rem; }
     .session-controls { margin-inline-start: 0; }
     .session-controls .welcome { display: none; }

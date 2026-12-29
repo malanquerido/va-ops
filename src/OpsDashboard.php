@@ -27,31 +27,42 @@ function renderPageSelect(
     string $url,
     string $label,
 ): void {
-    if ($lastPage > 1) {
-        renderPageArrow($url, $parameter, $page - 1, $lastPage, previous: true);
-    }
-    echo '<select class="page-select" name="', escape($parameter), '" data-page-url="', escape($url),
-        '" data-current-page="', $page, '" aria-label="', escape($label . ' (' . $page . ' of ' . $lastPage . ')'), '"',
-        $lastPage === 1 ? ' disabled' : '', '>';
+    renderPagePicker($parameter, $url, $label . ' (' . $page . ' of ' . $lastPage . ')', (string) $page,
+        numberedPageOptions($lastPage), $page > 1 ? opsPageUrl($url, $parameter, $page - 1) : null,
+        $page < $lastPage ? opsPageUrl($url, $parameter, $page + 1) : null, $lastPage === 1);
+}
+
+/** @return iterable<int, string> */
+function numberedPageOptions(int $lastPage): iterable
+{
     for ($number = 1; $number <= $lastPage; $number++) {
-        echo '<option value="', $number, '"', $number === $page ? ' selected' : '', '>Page ', $number, ' of ', $lastPage, '</option>';
-    }
-    echo '</select>';
-    if ($lastPage > 1) {
-        renderPageArrow($url, $parameter, $page + 1, $lastPage, previous: false);
+        yield $number => 'Page ' . $number . ' of ' . $lastPage;
     }
 }
 
-function renderPageArrow(string $url, string $parameter, int $page, int $lastPage, bool $previous): void
+/** @param iterable<int|string, string> $options */
+function renderPagePicker(string $parameter, string $url, string $label, string $value, iterable $options,
+    ?string $previous, ?string $next, bool $disabled): void
 {
-    $href = null;
-    if ($page >= 1 && $page <= $lastPage) {
-        [$base, $fragment] = array_pad(explode('#', $url, 2), 2, '');
-        $base = rtrim($base, '?');
-        $href = $base . (str_contains($base, '?') ? '&' : '?') . http_build_query([$parameter => $page]);
-        $href .= $fragment === '' ? '' : '#' . $fragment;
+    $hasArrows = $previous !== null || $next !== null;
+    if ($hasArrows) {
+        renderPageLink($previous, previous: true);
     }
-    renderPageLink($href, $previous);
+    echo '<select class="page-select" name="', escape($parameter), '" data-page-url="', escape($url),
+        '" data-current-page="', escape($value), '" aria-label="', escape($label), '"', $disabled ? ' disabled' : '', '>';
+    renderOptions($options, $value);
+    echo '</select>';
+    if ($hasArrows) {
+        renderPageLink($next, previous: false);
+    }
+}
+
+function opsPageUrl(string $url, string $parameter, int|string $value): string
+{
+    [$base, $fragment] = array_pad(explode('#', $url, 2), 2, '');
+    $base = rtrim($base, '?');
+    return $base . (str_contains($base, '?') ? '&' : '?') . http_build_query([$parameter => $value])
+        . ($fragment === '' ? '' : '#' . $fragment);
 }
 
 function renderPageLink(?string $href, bool $previous): void
@@ -183,7 +194,8 @@ function renderMobileSort(string $list, array $columns, string $column, string $
     echo '</div>';
 }
 
-function renderOptions(array $options, string $selected): void
+/** @param iterable<int|string, string> $options */
+function renderOptions(iterable $options, string $selected): void
 {
     foreach ($options as $value => $label) {
         echo '<option value="', escape($value), '"', (string) $value === $selected ? ' selected' : '',
