@@ -36,6 +36,8 @@ if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fi
             array $headers = [], ?array $json = null): string
         {
             $pilot = isset($_GET['dispatcher']) ? 123 : 456;
+            $recordId = $service === 'vAMSYS Operations pilot' ? (int) basename($url) : $pilot;
+            $name = $recordId === 123 ? 'Example Pilot' : 'Example Dispatcher';
             $scopes = isset($_GET['partial-grant']) ? ['scope' => 'identity:basic pilot:read flights:read'] : [];
             $result = match ($service) {
                 'vAMSYS Pilot OAuth' => ($form['client_id'] ?? null) === 'fixture'
@@ -44,7 +46,7 @@ if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fi
                     : throw new RuntimeException('Unexpected client or redirect URI.'),
                 'vAMSYS OAuth' => ['access_token' => 'offline-operations', 'expires_in' => 3600],
                 'vAMSYS Pilot profile', 'vAMSYS Operations pilot' => [
-                    'data' => ['id' => $pilot, 'airline_id' => 1, 'username' => 'EXV123', 'name' => 'Example Pilot']
+                    'data' => ['id' => $recordId, 'airline_id' => 1, 'username' => 'EXV' . $recordId, 'name' => $name]
                         + (isset($_GET['banned']) ? ['airline_ban' => true] : []),
                 ],
                 'vAMSYS PIREPs', 'vAMSYS PIREP', 'vAMSYS PIREP comment', 'vAMSYS PIREP decision' =>
@@ -181,7 +183,8 @@ cookie="VAOPS=$sid"
 grep -q 'Welcome, Example Pilot' "$dir/body"
 grep -qF 'aria-label="ACARS, 1 unread TELEX message"' "$dir/body"
 grep -qF 'aria-label="PIREPs, reports awaiting review"' "$dir/body"
-grep -qF '<details class="session-menu">' "$dir/body"
+grep -qF 'name="action" value="logout">Sign out</button>' "$dir/body"
+if grep -qF 'class="session-menu"' "$dir/body"; then exit 1; fi
 grep -qF 'encrypted_tokens' "$dir/sessions/sess_$sid"
 if grep -Eq 'legacy-ops-(access|refresh)' "$dir/sessions/sess_$sid"; then exit 1; fi
 grep -q 'Incoming message limit reached at 01:00 UTC' "$dir/body"
@@ -217,13 +220,52 @@ pirep_fixture='pireps?secure&pirep-fixture=1'
 grep -qF 'aria-label="ACARS, 1 unread TELEX message"' "$dir/body"
 grep -qF 'aria-label="PIREPs, reports awaiting review"' "$dir/body"
 grep -qF 'Show details for PIREP 101' "$dir/body"
+grep -qF 'data-updated-time' "$dir/body"
+grep -qF '>Show pending</a>' "$dir/body"
+grep -qF 'data-label="Pilot"' "$dir/body"
+if grep -qF 'Review requires PIREP write permissions' "$dir/body"; then exit 1; fi
 grep -qF 'data-label="Points">0</td><td data-label="Bonus points">17</td>' "$dir/body"
 grep -qF 'href="./pireps?cursor=next-page"' "$dir/body"
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 [[ $(request "$pirep_fixture" -b "$cookie" -d 'csrf=fixture') == 403 ]]
+[[ $(request "$pirep_fixture&action=pirep-pilot&pilot_id=456" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qF 'Example Dispatcher' "$dir/body"
+[[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
+grep -qF '<a href="https://vamsys.io/orwell/pilots/pilots/EXV456" target="_blank" rel="noopener noreferrer">Example Dispatcher</a>' "$dir/body"
+[[ $(request "$pirep_fixture&action=pirep-list" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qE '"checkedUtc":"[0-9]{2}:[0-9]{2}"' "$dir/body"
 
 cp "$dir/.env" "$dir/read-only.env"
 printf '\nVAMSYS_SCOPE="ops:read ops:flights:write ops:moderation:write"\n' >> "$dir/.env"
+settings_fixture='settings?secure&settings-fixture=1&dispatcher=1'
+dispatcher_settings='settings?secure&settings-fixture=1'
+[[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
+grep -qF '<section id="pirep-settings"><h2>PIREPs</h2>' "$dir/body"
+grep -qF 'aria-label="Enable PIREPs" checked' "$dir/body"
+grep -qF 'aria-label="Only admins can manage PIREPs">' "$dir/body"
+[[ $(request "$dispatcher_settings" -b "$cookie" -d 'csrf=fixture&setting=pireps_enabled') == 403 ]]
+[[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=wrong&setting=pireps_enabled') == 403 ]]
+[[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=fixture&setting=pireps_enabled') == 303 ]]
+[[ $(request "$pirep_fixture" -b "$cookie") == 404 ]]
+[[ $(request "$pirep_fixture&action=pirep-pilot&pilot_id=456" -b "$cookie") == 404 ]]
+[[ $(request "$nav_status" -b "$cookie") == 200 ]]
+grep -qF '"pendingPireps":false' "$dir/body"
+[[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
+if grep -qF 'href="./pireps"' "$dir/body"; then exit 1; fi
+[[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=fixture&setting=pireps_enabled&enabled=1') == 303 ]]
+[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=pireps_admins_only&enabled=1') == 204 ]]
+[[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
+grep -qF 'data-pirep-decision=' "$dir/body"
+[[ $(request "$dispatcher_settings" -b "$cookie") == 200 ]]
+[[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
+grep -qF 'Show details for PIREP 101' "$dir/body"
+if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
+[[ $(request "$pirep_fixture&action=pirep-detail&id=101" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
+[[ $(request "$pirep_fixture" -b "$cookie" -d 'csrf=fixture&id=101&decision=accept&comment=Read-only') == 403 ]]
+grep -qF 'Only OPS admins can manage PIREPs.' "$dir/body"
+[[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=pireps_admins_only') == 204 ]]
+[[ $(request "$dispatcher_settings" -b "$cookie") == 200 ]]
 [[ $(request "$pirep_fixture&pilot_id=456&callsign=exv10&sort=-points" -b "$cookie") == 200 ]]
 grep -qF 'href="./pireps?pilot_id=456&amp;callsign=EXV10&amp;sort=-points&amp;cursor=next-page"' "$dir/body"
 [[ $(grep -oE 'data-pirep-id="[0-9]+"' "$dir/body" | head -1) == 'data-pirep-id="108"' ]]
@@ -316,7 +358,6 @@ PHP
 grep -qF '>0h 30m<' "$dir/body"
 
 # NEXT defaults to enabled with both requested booking scopes and the Admin preference persists.
-settings_fixture='settings?secure&settings-fixture=1&dispatcher=1'
 next_toggle='csrf=fixture&setting=telex_toggle&telex_name=NEXT'
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
 grep -qF 'aria-label="ACARS, 1 unread TELEX message"' "$dir/body"

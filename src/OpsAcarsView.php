@@ -118,7 +118,7 @@ function renderAcarsTable(
     array $unread,
 ): void {
     $stations = array_values(array_unique($routes));
-    echo '<section id="messages-dashboard" data-csrf="', escape($csrf), '" data-alerts="',
+    echo '<section id="messages-dashboard" data-filter-panel data-csrf="', escape($csrf), '" data-alerts="',
         (int) $preferences['alerts'], '" data-latest="', $unread['latest'], '" data-unread="', $unread['count'],
         '" data-latest-message="', $log->latestMessageId(),
         '" data-flight-update="', (int) ($flights['updated'] ?? 0), '">';

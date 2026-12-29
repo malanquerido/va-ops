@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
+function vamsysPilotProfileUrl(mixed $username): ?string
+{
+    return is_string($username) && preg_match('/^(?![0-9]+$)[A-Z0-9_-]{1,32}$/iD', $username)
+        ? 'https://vamsys.io/orwell/pilots/pilots/' . rawurlencode($username) : null;
+}
+
 /** @return array{string, ?string} Pilot label and optional profile URL */
 function activeFlightPilot(array $flight, array $sources, string $callsign): array
 {
@@ -11,9 +17,7 @@ function activeFlightPilot(array $flight, array $sources, string $callsign): arr
     if (isset($live['vamsys'])) {
         $username = $live['vamsys']['username'] ?? '';
         $label = ($live['vamsys']['name'] ?? '') ?: ($username ?: '—');
-        $url = preg_match('/^(?![0-9]+$)[A-Z0-9_-]{1,32}$/iD', $username)
-            ? 'https://vamsys.io/orwell/pilots/pilots/' . rawurlencode($username) : null;
-        return [$label, $url];
+        return [$label, vamsysPilotProfileUrl($username)];
     }
     if (isset($live['vatsim'])) {
         $cid = (int) ($live['vatsim']['cid'] ?? 0);

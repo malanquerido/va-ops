@@ -212,6 +212,23 @@ final class Vamsys
         return $pilot;
     }
 
+    /** @return array{name: string, username: string}|null */
+    public function pilotDisplay(string $id, bool $load = false): ?array
+    {
+        $key = 'vamsys-pilot-display:' . $this->clientId . ':' . $id;
+        $cached = $this->cache->cached($key);
+        if ($cached !== null || !$load) {
+            return $cached;
+        }
+        $pilot = $this->pilot($id);
+        $display = [
+            'name' => is_string($pilot['name'] ?? null) ? trim($pilot['name']) : '',
+            'username' => is_string($pilot['username'] ?? null) ? $pilot['username'] : '',
+        ];
+        $this->cache->store($key, $display, $pilot === null ? 900 : 86400);
+        return $display;
+    }
+
     public function aircraft(bool $refresh = false, ?\Closure $report = null): array
     {
         $key = 'vamsys-fleet-catalog:' . $this->clientId;

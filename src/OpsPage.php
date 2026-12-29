@@ -127,27 +127,29 @@ function renderActionNotice(string $message = ''): void
 }
 
 /** @return array{unread: int, pendingPireps: bool} */
-function opsNavigationStatus(Config $config, string $actor, ?int $unread = null): array
+function opsNavigationStatus(Config $config, bool $pirepsEnabled, string $actor, ?int $unread = null): array
 {
     $networks = $config->flightNetworks();
     $unread ??= $networks['vatsim'] || $networks['ivao']
         ? (int) (new OpsLog($config->databaseDirectory()))->unread($actor)['count'] : 0;
-    return ['unread' => $unread, 'pendingPireps' => Vamsys::hasPendingPireps(opsCache(), $config->get('VAMSYS_CLIENT_ID'))];
+    return ['unread' => $unread, 'pendingPireps' => $pirepsEnabled && Vamsys::hasPendingPireps(opsCache(), $config->get('VAMSYS_CLIENT_ID'))];
 }
 
 function navigation(string $home, string $csrf, array $actor, bool $dataOutdated, string $current, string $notice = '',
     int $refreshSeconds = Settings::DEFAULT_REFRESH_SECONDS, ?int $unread = null): void
 {
     $config = opsConfig();
-    $status = opsNavigationStatus($config, $actor['id'], $unread);
+    $pirepsEnabled = (new Settings($config->databaseDirectory()))->pirepsEnabled();
+    $status = opsNavigationStatus($config, $pirepsEnabled, $actor['id'], $unread);
     echo '<nav aria-label="Main navigation" data-ops-navigation data-refresh-seconds="', $refreshSeconds, '"><div class="nav-links">';
     $networks = $config->flightNetworks();
     $links = ['Flights' => './flights'];
     if ($networks['vatsim'] || $networks['ivao']) {
         $links['ACARS'] = './acars';
     }
-    $links['PIREPs'] = './pireps';
-    $links['Settings'] = './settings';
+    if ($pirepsEnabled) {
+        $links['PIREPs'] = './pireps';
+    }
     foreach ($links as $label => $href) {
         $description = match ($label) {
             'ACARS' => $status['unread'] > 0
@@ -167,13 +169,13 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
         }
         echo '</a>';
     }
-    echo '</div><details class="session-menu"><summary class="button nav-button">Account <span aria-hidden="true">▾</span></summary>',
-        '<div class="session-controls"><span class="welcome">Welcome',
+    echo '</div><div class="session-controls"><span class="welcome">Welcome',
         $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
         $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '',
-        '</span><form method="post" action="', escape($home),
+        '</span><a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>',
+        '<form method="post" action="', escape($home),
         '"><input type="hidden" name="csrf" value="', escape($csrf),
-        '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></details></nav>',
+        '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></nav>',
         '<div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',
         '>Data shown may be outdated. If this message persists, please contact your system administrator to check if the cron is running.</p></div>';
     if ($actor['admin']) {

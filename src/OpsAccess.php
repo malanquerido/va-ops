@@ -117,7 +117,8 @@ final class OpsAccess
         $now ??= time();
         $absolute = $session['absolute_expiry'] ?? 0;
         $expires = min($session['expires'], $absolute);
-        if ($expires <= $now || ($method === 'GET' && in_array($action, ['message-updates', 'navigation-updates'], true))) {
+        if ($expires <= $now || ($method === 'GET' && in_array($action,
+            ['message-updates', 'navigation-updates', 'pirep-list', 'pirep-pilot'], true))) {
             return $expires;
         }
         return min($absolute, max($expires, $now + self::SESSION_IDLE_SECONDS));

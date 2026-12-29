@@ -73,8 +73,7 @@ final class Settings
         if (!isset(self::TELEX_REPLIES[$name]) && !isset(self::AUTOMATIC_TELEX[$name])) {
             return false;
         }
-        $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
-        return (bool) ($result['enabled'] ?? ($name !== 'stand_updates'));
+        return $this->storedToggle($name, $name !== 'stand_updates');
     }
 
     public function setTelexEnabled(string $name, bool $enabled): void
@@ -86,6 +85,35 @@ final class Settings
             $this->setDepartureInfo($enabled);
             return;
         }
+        $this->saveToggle($name, $enabled);
+    }
+
+    public function pirepsEnabled(): bool
+    {
+        return $this->storedToggle('pireps_enabled', true);
+    }
+
+    public function pirepsAdminsOnly(): bool
+    {
+        return $this->storedToggle('pireps_admins_only', false);
+    }
+
+    public function setPirepOption(string $name, bool $enabled): void
+    {
+        if (!in_array($name, ['pireps_enabled', 'pireps_admins_only'], true)) {
+            throw new InvalidArgumentException('Invalid PIREP setting.');
+        }
+        $this->saveToggle($name, $enabled);
+    }
+
+    private function storedToggle(string $name, bool $default): bool
+    {
+        $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
+        return (bool) ($result['enabled'] ?? $default);
+    }
+
+    private function saveToggle(string $name, bool $enabled): void
+    {
         $this->query('INSERT INTO telex_settings (name, enabled) VALUES (?, ?)
             ON CONFLICT(name) DO UPDATE SET enabled = excluded.enabled', [$name, (int) $enabled]);
     }
