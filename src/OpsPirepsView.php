@@ -201,7 +201,7 @@ function renderPirepList(array $reports, array $actor, bool $reviewEnabled, arra
         echo '<p>No PIREPs match these filters.</p>';
     } else {
         $columns = ['id' => 'PIREP', 'callsign' => 'Callsign', 'pilot_id' => 'Pilot', 'created_at' => 'Filed (UTC)',
-            'status' => 'Status', 'points' => 'Points', 'bonus_sum' => 'Bonus points'];
+            'status' => 'Status', 'points' => 'Points'];
         echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
         foreach ($columns as $field => $label) {
             echo '<th scope="col"', $field === 'created_at' ? ' aria-sort="descending"' : '', '>', escape($label), '</th>';
@@ -215,8 +215,7 @@ function renderPirepList(array $reports, array $actor, bool $reviewEnabled, arra
             $pilotId = $report['pilot_id'] ?? null;
             echo '<tr data-pirep-id="', escape($id), '" data-revision="', pirepRevision($report), '">';
             $values = ['id' => '#' . $id, 'callsign' => pirepValue($report['callsign'] ?? null),
-                'created_at' => pirepDate($report['created_at'] ?? null),
-                'points' => pirepValue($report['points'] ?? null), 'bonus_sum' => pirepValue($report['bonus_sum'] ?? null)];
+                'created_at' => pirepDate($report['created_at'] ?? null)];
             foreach ($columns as $field => $label) {
                 echo '<td data-label="', escape($label), '">';
                 if ($field === 'status') {
@@ -225,13 +224,19 @@ function renderPirepList(array $reports, array $actor, bool $reviewEnabled, arra
                     echo '</div>';
                 } elseif ($field === 'pilot_id') {
                     renderPirepPilot(validBookingId($pilotId) ? ($pilots[$pilotId] ?? null) : null, $pilotId);
+                } elseif ($field === 'points') {
+                    echo escape(pirepValue($report['points'] ?? null));
+                    $bonus = filter_var($report['bonus_sum'] ?? null, FILTER_VALIDATE_INT);
+                    if ($bonus !== false && $bonus !== 0) {
+                        printf(' <small class="%s" title="Bonus points">%+d</small>', $bonus > 0 ? 'watch-early' : 'watch-delay', $bonus);
+                    }
                 } else {
                     echo escape($values[$field]);
                 }
                 echo '</td>';
             }
             echo '<td class="flight-action" data-label="Actions"><div class="message-action-buttons">
-                <button type="button" data-pirep-detail aria-label="Show details for PIREP ', escape($id), '">Show details</button>';
+                <button type="button" data-pirep-detail aria-label="Details for PIREP ', escape($id), '">Details</button>';
             if ($reviewEnabled && pirepReviewable($report)) {
                 renderPirepDecisionButtons($id, false, pirepApprovalBlocker($report, $actor));
             }

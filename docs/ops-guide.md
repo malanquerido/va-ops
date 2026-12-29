@@ -28,7 +28,7 @@ When only an uncontested booked callsign is reachable on Hoppie, OPS can use it 
 
 ## Review PIREPs
 
-Open **PIREPs** to browse the airline's reports, newest first. Select a pilot's name to open their Orwell profile. Search by callsign, PIREP ID, or enter a name or numeric ID in **Pilot**. If several pilots match a name, select the pilot you want. Name search becomes available after the scheduled worker loads the vAMSYS pilot directory. Narrow results by status or report type. On mobile, select **Show filters** or jump straight to the review queue with **Show pending**. Select **Load more PIREPs** to append older reports that match your filters. **Show details** displays flight information, regular and bonus point totals, and comments.
+Open **PIREPs** to browse the airline's reports, newest first. Select a pilot's name to open their Orwell profile. Search by callsign, PIREP ID, or enter a name or numeric ID in **Pilot**. If several pilots match a name, select the pilot you want. Name search becomes available after the scheduled worker loads the vAMSYS pilot directory. Narrow results by status or report type. On mobile, select **Show filters** or jump straight to the review queue with **Show pending**. Select **Load more PIREPs** to append older reports that match your filters. In the **Points** column, `120 +30` means 120 regular points and 30 bonus points. Select **Details** for flight information, the score breakdown and comments.
 
 OPS shares list results for five minutes. During a vAMSYS outage, OPS can show the last successful results for up to 30 minutes and displays when they were last fetched. Submitting a review checks the report live and refreshes the list immediately afterward.
 

@@ -81,7 +81,8 @@ function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?a
             'status' => 'failed', 'type' => $id >= 105 ? 'claim' : 'scheduled', 'need_reply' => false,
             'booking_id' => $id === 108 ? null : $id + 9000,
             'flight_length' => $id >= 105 ? 1800 : null,
-            'points' => $id - 101, 'bonus_sum' => 17, 'created_at' => sprintf('2025-01-27T18:%02d:00Z', 108 - $id),
+            'points' => $id - 101, 'bonus_sum' => match ($id) { 102 => 0, 103 => -5, default => 17 },
+            'created_at' => sprintf('2025-01-27T18:%02d:00Z', 108 - $id),
             'updated_at' => '2025-01-27T18:00:00Z', 'comments' => []];
     }
     if (str_ends_with($url, '/pireps')) {
@@ -238,12 +239,15 @@ pirep_fixture='pireps?secure&pirep-fixture=1'
 [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
 grep -qF 'aria-label="ACARS, 1 unread TELEX message"' "$dir/body"
 grep -qF 'aria-label="PIREPs, reports awaiting review"' "$dir/body"
-grep -qF 'Show details for PIREP 101' "$dir/body"
+grep -qF 'aria-label="Details for PIREP 101">Details</button>' "$dir/body"
 grep -qF 'data-updated-time' "$dir/body"
 grep -qF '>Show pending</a>' "$dir/body"
 grep -qF 'data-label="Pilot"' "$dir/body"
 if grep -qF 'Review requires PIREP write permissions' "$dir/body"; then exit 1; fi
-grep -qF 'data-label="Points">0</td><td data-label="Bonus points">17</td>' "$dir/body"
+grep -qF 'data-label="Points">0 <small class="watch-early" title="Bonus points">+17</small></td>' "$dir/body"
+grep -qF 'data-label="Points">1</td>' "$dir/body"
+grep -qF 'data-label="Points">2 <small class="watch-delay" title="Bonus points">-5</small></td>' "$dir/body"
+if grep -qF 'data-label="Bonus points"' "$dir/body"; then exit 1; fi
 grep -qF '<th scope="col" aria-sort="descending">Filed (UTC)</th>' "$dir/body"
 grep -qF '<input type="hidden" name="before" value="next-page">' "$dir/body"
 grep -qF '>Load more PIREPs</button>' "$dir/body"
@@ -301,10 +305,14 @@ if grep -qF 'href="./pireps"' "$dir/body"; then exit 1; fi
 [[ $(request "$settings_fixture" -b "$cookie" -d 'csrf=fixture&setting=pireps_enabled&enabled=1') == 303 ]]
 [[ $(request "$settings_fixture" -b "$cookie" -H 'Accept: application/json' -d 'csrf=fixture&setting=pireps_admins_only&enabled=1') == 204 ]]
 [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
-grep -qF 'data-pirep-decision=' "$dir/body"
+grep -qF 'data-pirep-decision="accept" aria-label="Accept for PIREP 101"' "$dir/body"
+grep -qF 'data-pirep-decision="reject" aria-label="Reject for PIREP 101"' "$dir/body"
+if grep -qF 'data-pirep-decision="reply"' "$dir/body"; then exit 1; fi
+[[ $(request "$pirep_fixture&action=pirep-detail&id=101" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+grep -qF 'Request pilot reply' "$dir/body"
 [[ $(request "$dispatcher_settings" -b "$cookie") == 200 ]]
 [[ $(request "$pirep_fixture" -b "$cookie") == 200 ]]
-grep -qF 'Show details for PIREP 101' "$dir/body"
+grep -qF 'aria-label="Details for PIREP 101">Details</button>' "$dir/body"
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 [[ $(request "$pirep_fixture&action=pirep-detail&id=101" -b "$cookie" -H 'Accept: application/json') == 200 ]]
 if grep -q 'data-pirep-decision=' "$dir/body"; then exit 1; fi

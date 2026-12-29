@@ -30,6 +30,7 @@
 - **Flights and ACARS layout** — Keep network groups aligned, show Hoppie consistently and place the last update beside each dashboard heading.
 - **Page navigation** — Label page selectors with the current page and total, and show previous and next arrows when there are multiple pages.
 - **PIREP list** — Browse newest first and load older reports in place with the current filters.
+- **PIREP points** — Show regular and bonus points together and shorten the row action to **Details**.
 - **PIREP cache** — Refresh list results every five minutes and use the last successful results for up to 30 minutes during an outage.
 - **PIREP details** — Open the overlay immediately with the same loading animation as FLT INFO.
 - **PIREP pilot search** — Find reports by pilot ID or name in the Pilot filter.
