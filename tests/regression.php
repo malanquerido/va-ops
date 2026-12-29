@@ -1304,7 +1304,7 @@ function exerciseScheduledMatching(Cache $cache): void
         $board = new ActiveFlights($cache);
         $key = $callsign . ':booking-' . $id;
         $publish = static function (array $map, int $stamp, array $route, bool $ground = true,
-            ?array $location = null, int $connection = 0) use ($cache, $now, $callsign, $source, $id, $position, $vamsys, $airports, $board, $report): array {
+            ?array $location = null, int $connection = 0, bool $missingHeight = false) use ($cache, $now, $callsign, $source, $id, $position, $vamsys, $airports, $board, $report): array {
             $location ??= $position;
             $track = array_replace($location, ['altitude' => $ground ? $location['altitude'] : 11000]);
             $http = new FakeHttp([
@@ -1320,7 +1320,8 @@ function exerciseScheduledMatching(Cache $cache): void
             ]);
             $si = $source === 'sayintentions' ? static fn (): array => $connection < 0 ? [] : [['flight_id' => $id + $connection, 'flight_icao' => $callsign,
                 'flight_plan_origin' => $route['departure'], 'flight_plan_destination' => $route['arrival'],
-                'aircraft_icao' => 'A319', 'airspeed' => $ground ? 0 : 210, 'altitude_agl' => $ground ? 0 : 10000,
+                'aircraft_icao' => 'A319', 'airspeed' => $ground ? 0 : 210, 'altitude_agl' => $missingHeight ? null : ($ground ? 0 : 10000),
+                'observed_at' => $stamp,
                 'lat' => $track['latitude'], 'lon' => $track['longitude'], 'altitude' => $track['altitude']]] : null;
             return $board->publish($map, $vamsys, new Vatsim($http, $cache, enabled: $source === 'vatsim', useStoredSnapshot: false),
                 ['EXV'], $report, 10, 8, $si, airports: $airports, now: $stamp,
@@ -1364,6 +1365,8 @@ function exerciseScheduledMatching(Cache $cache): void
             $leg = $preview['flights'][$key]['vamsys'];
             $track = $partial + ['stamp' => $now, 'session' => 'sample', 'aircraft' => 'A319', 'on_ground' => false, 'ground_unknown' => true];
             expect(FlightMatching::canPreviewScheduled($leg, $track, $now, $source)
+                && FlightMatching::canPreviewScheduled($leg, ['arrival' => 'EDDF'] + $track, $now, $source)
+                && !FlightMatching::canPreviewScheduled($leg, ['arrival' => 'EGLL'] + $track, $now, $source)
                 && !FlightMatching::canPreviewScheduled($leg, ['aircraft' => 'A320'] + $track, $now, $source)
                 && !FlightMatching::canPreviewScheduled($leg, ['sample' => ['airborne' => true]] + $track, $now, $source)
                 && !FlightMatching::canPreviewScheduled($leg, ['on_ground' => true] + $track, $now, 'vatsim')
@@ -1373,6 +1376,23 @@ function exerciseScheduledMatching(Cache $cache): void
         $publish([], $now, ['departure' => 'EDDH', 'arrival' => 'EGLL']);
         expect(count(ActiveFlights::forFlightList($board->snapshot(now: $now, includeBookings: true))['flights']) === 2,
             "$source: a filed flight with a different destination stays separate.");
+        if ($source === 'sayintentions') {
+            $stamp = $now + 2;
+            expect($publish([], $stamp, $itinerary, missingHeight: true) === [],
+                'Matching route without height does not produce an operational association.');
+            $preview = $board->snapshot(now: $stamp, includeBookings: true);
+            $row = $preview['flights'][$key];
+            expect(array_keys($preview['flights']) === [$key] && $row[$source]['provisional']
+                && $row['vamsys']['phase'] === 'Scheduled' && !isset($row[$source]['sample']['phase'])
+                && $row['vamsys']['no_live_telex'], 'Keep the scheduled label when a matching SI track has no ground phase.');
+            $tooltip = 'SayIntentions: Online at ' . gmdate('H:i:s', $stamp) . ' UTC – Provisional match. Waiting for Pegasus position';
+            expect(str_contains(activeFlightsPanel($preview, $routes, [], fixtureConfig(), true), $tooltip)
+                && str_contains(renderFlightInfo($key, $row, $preview['sources'], null, null, $stamp, false), $tooltip),
+                'Show the source timestamp and reason for a provisional scheduled match in both views.');
+            $publish([], $now + 3, $itinerary, false, connection: 1, missingHeight: true);
+            expect(count($board->snapshot(now: $now + 3, includeBookings: true)['flights']) === 2,
+                'High airspeed prevents a scheduled preview even without a height report.');
+        }
         // The airborne namesake and subsequent parked pilot have different sessions.
         $publish([], $now + 5, $itinerary, false, connection: 1);
         expect(count($board->snapshot(now: $now + 5, includeBookings: true)['flights']) === 2, "$source: an airborne track stays separate.");
@@ -1391,7 +1411,8 @@ function exerciseScheduledMatching(Cache $cache): void
         $live = ['bookingId' => $id, 'booking' => ['callsign' => $callsign, 'network' => $network],
             'departureAirport' => ['icao' => 'EDDH'], 'arrivalAirport' => ['icao' => 'EDDF'], 'aircraft' => ['code' => 'A319'],
             'progress' => ['currentPhase' => 'Preflight', 'groundSpeed' => 0]];
-        expect($publish([$live], $now + 20, $itinerary) === [], "$source: Pegasus tracking without a position cannot confirm.");
+        expect($publish([$live], $now + 20, $itinerary, missingHeight: $source === 'sayintentions') === [],
+            "$source: Pegasus tracking without a position cannot confirm.");
         $snap = $board->snapshot(now: $now + 20, includeBookings: true);
         expect(count($snap['flights']) === 1 && isset($snap['flights'][$callsign][$source])
             && $snap['flights'][$callsign]['vamsys']['no_live_telex'], "$source: keep a provisional display while awaiting coordinates.");
@@ -2668,14 +2689,15 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     expect(!empty($preview['noPlan']) && str_contains($preview['tooltip'], 'waiting for flight plan'),
         'Distinguish a possible planless match from confirmed connectivity.');
     foreach (['vatsim' => 'VATSIM', 'ivao' => 'IVAO'] as $source => $name) {
-        $track = ['callsign' => 'EXV521', 'has_flight_plan' => false, 'cid' => 123456];
+        $track = ['callsign' => 'EXV521', 'has_flight_plan' => false, 'cid' => 123456, 'observed_at' => $now - 15];
         $row = ['vamsys' => ['callsign' => 'EXV521', 'network' => $name], $source => $track];
         $snapshot = ['updated' => $now, 'sources' => $atcSources, 'flights' => ['EXV521' => $row,
             'EXV522' => [$source => ['callsign' => 'EXV522'] + $track]]];
         $panel = activeFlightsPanel($snapshot, ['EXV' => 'EXV'], [], fixtureConfig(), false);
         $info = renderFlightInfo('EXV521', $row, $atcSources, null, null, $now, false);
         foreach ([$panel, $info] as $html) {
-            expect(str_contains($html, "$name: Online – No flight plan available") && str_contains($html, '<svg class="missing-plan"')
+            expect(str_contains($html, "$name: Online at " . gmdate('H:i:s', $now - 15) . ' UTC – No flight plan available')
+                && str_contains($html, '<svg class="missing-plan"')
                 && !str_contains($html, '>No FPL<')
                 && !str_contains($html, 'EXV522'), 'Show planless connectivity only for the existing flight.');
         }
@@ -2691,7 +2713,7 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     $ivaoOffline = flightNetworks($ivaoBooking, $atcSources, null);
     $ivaoUnavailable = flightNetworks($ivaoBooking, array_replace($atcSources, ['ivao' => false]), null);
     $ivaoDisabled = flightNetworks($ivaoBooking, ['vatsim' => true, 'vamsys' => true], null);
-    expect($ivaoLive['ivao'] === ['label' => 'IVAO', 'status' => 'Online'] && !isset($ivaoLive['vatsim'])
+    expect($ivaoLive['ivao']['status'] === 'Online' && !isset($ivaoLive['vatsim'])
         && $ivaoOffline['ivao']['status'] === 'Offline' && $ivaoOffline['vatsim']['status'] === 'Offline'
         && $ivaoUnavailable['ivao']['status'] === 'Unknown' && $ivaoUnavailable['vatsim']['status'] === 'Offline'
         && !isset($ivaoDisabled['ivao']) && $ivaoDisabled['vatsim']['status'] === 'Offline',
@@ -2711,7 +2733,7 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     expect(str_contains(ob_get_clean(), 'data-state="unknown" type="button" disabled title="VATSIM: Unknown"'),
         'Show an unknown network status without offering an unverified tracking link.');
     $bothLive = flightNetworks(['vatsim' => [], 'ivao' => []], $atcSources, null);
-    expect($bothLive['vatsim'] === ['label' => 'VATSIM', 'status' => 'Online'] && !isset($bothLive['ivao']),
+    expect($bothLive['vatsim']['status'] === 'Online' && !isset($bothLive['ivao']),
         'Keep the flight display’s VATSIM precedence if both tracks are present.');
     $radioBriefing = renderFlightInfo('EXV124', ['vatsim' => $flights['EXV123']['vatsim'],
         'sayintentions' => []], ['vatsim' => true, 'sayintentions' => true], null, null, $now, false);
@@ -2749,6 +2771,10 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     ob_start();
     renderActiveFlights($snapshot, $routes, [Hoppie::VATSIM => $hoppie], fixtureConfig(), true);
     $dashboard = ob_get_clean();
+    $presence = hoppiePresence([Hoppie::VATSIM => $hoppie], 'EXVOPS', 'EXV123');
+    expect($presence['status'] === 'online' && is_int($presence['observed_at'])
+        && str_contains($dashboard, 'Hoppie: Online at ' . gmdate('H:i:s', $presence['observed_at']) . ' UTC'),
+        'Use the cached Hoppie presence check timestamp on the Flights page.');
     expect(str_contains($dashboard, 'data-flight-info="EXV123"')
         && str_contains($dashboard, 'data-flight-info="EXV124:ivao"')
         && str_contains($dashboard, 'aircraft=EXV123">TELEX</a>'),

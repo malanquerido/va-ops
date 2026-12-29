@@ -29,18 +29,26 @@ function hoppieOptions(array $clients, string $station, string $callsign, ?strin
     return $options;
 }
 
-function hoppiePresence(array $clients, string $station, string $callsign, ?string $only = null): ?string
+/** @return array{status: string, observed_at: ?int}|null */
+function hoppiePresence(array $clients, string $station, string $callsign, ?string $only = null): ?array
 {
     $statuses = [];
+    $observedAt = null;
     foreach (Hoppie::forRoute($clients, $only) as $client) {
-        $statuses[] = $client->cachedPresence($station, $callsign);
+        $observation = $client->cachedPresenceObservation($station, $callsign);
+        $status = $observation['status'] ?? null;
+        $statuses[] = $status;
+        if ($status === 'online' && isset($observation['checked_at'])) {
+            $observedAt = max($observedAt, $observation['checked_at']);
+        }
     }
-    return match (true) {
+    $status = match (true) {
         in_array('online', $statuses, true) => 'online',
         $statuses === [] || in_array(null, $statuses, true) => null,
         in_array('offline', $statuses, true) => 'offline',
         default => 'station_offline',
     };
+    return $status === null ? null : ['status' => $status, 'observed_at' => $observedAt];
 }
 
 function opsSayRecipient(Config $config, array $flight): ?array
@@ -67,12 +75,13 @@ function canOpenFlightTelex(Config $config, array $flight, array $sources, ?stri
         || (!empty($sources['sayintentions']) && opsSayRecipient($config, $flight) !== null);
 }
 
-function flightNetworks(array $flight, array $sources, ?string $presence): array
+function flightNetworks(array $flight, array $sources, ?string $presence, ?int $hoppieObservedAt = null): array
 {
     foreach ($flight as $data) {
         foreach ($data['preview_sources'] ?? [] as $source => $preview) {
             $flight[$source] ??= ['provisional' => empty($preview['confirmed']), 'position_pending' => true,
-                'waiting' => !empty($preview['waiting']), 'listed' => !empty($preview['live'])];
+                'waiting' => !empty($preview['waiting']), 'listed' => !empty($preview['live']),
+                'observed_at' => $preview['observed_at'] ?? null];
         }
     }
     $atcNetwork = match (true) {
@@ -105,14 +114,21 @@ function flightNetworks(array $flight, array $sources, ?string $presence): array
             continue;
         }
         $networks[$key] = ['label' => $label, 'status' => $status];
+        $observedAt = $key === 'hoppie' ? $hoppieObservedAt : ($flight[$key]['observed_at'] ?? null);
+        $online = $label . ': Online' . (is_int($observedAt) ? ' at ' . gmdate('H:i:s', $observedAt) . ' UTC' : '');
+        if ($status === 'Online') {
+            $networks[$key]['tooltip'] = $online;
+        }
         if (!empty($flight[$key]['waiting'])) {
-            $networks[$key] = ['label' => $label, 'status' => $flight[$key]['listed'] && $status === 'Online' ? 'Online' : 'Unknown', 'provisional' => true,
-                'tooltip' => $label . ': Waiting for a fresh position update. Flight match remains confirmed.'];
+            $listed = $flight[$key]['listed'] && $status === 'Online';
+            $networks[$key] = ['label' => $label, 'status' => $listed ? 'Online' : 'Unknown', 'provisional' => true,
+                'tooltip' => ($listed ? $online . ' – ' : $label . ': ')
+                    . 'Waiting for a fresh position update. Flight match remains confirmed.'];
             continue;
         }
         if ($key === $atcNetwork && $status === 'Online' && ($flight[$key]['has_flight_plan'] ?? null) === false) {
             $networks[$key]['noPlan'] = true;
-            $networks[$key]['tooltip'] = $label . ': Online – No flight plan available';
+            $networks[$key]['tooltip'] .= ' – No flight plan available';
             if (!empty($flight[$key]['provisional'])) {
                 $networks[$key]['tooltip'] .= ' – Possible match – waiting for flight plan.';
                 continue;
@@ -120,18 +136,18 @@ function flightNetworks(array $flight, array $sources, ?string $presence): array
         }
         if ($status === 'Online' && !empty($flight[$key]['position_warning'])) {
             $networks[$key]['provisional'] = true;
-            $networks[$key]['tooltip'] = ($networks[$key]['tooltip'] ?? $label . ': Online')
-                . ' – Positions differ by more than 10 NM. Flight match remains confirmed.';
+            $networks[$key]['tooltip'] .= ' – Positions differ by more than 10 NM. Flight match remains confirmed.';
         } elseif ($status === 'Online' && !empty($flight[$key]['provisional'])) {
-            $reason = $key === 'sayintentions' && !isset($flight[$key]['arrival'])
-                ? 'SayIntentions has not reported a destination. Showing the booked destination.'
-                : 'Waiting for flight confirmation.';
-            if (!empty($flight[$key]['position_pending'])) {
-                $reason = 'Waiting for another position update.';
-            }
+            $reason = match (true) {
+                !empty($flight[$key]['position_pending']) => 'Waiting for another position update.',
+                $key === 'sayintentions' && !isset($flight[$key]['arrival']) =>
+                    'SayIntentions has not reported a destination. Showing the booked destination.',
+                $key === 'sayintentions' && (!isset($flight[$key]['sample']['phase']) || !empty($flight['vamsys']['booking_only'])) =>
+                    'Waiting for Pegasus position and flight confirmation.',
+                default => 'Waiting for flight confirmation.',
+            };
             $networks[$key]['provisional'] = true;
-            $networks[$key]['tooltip'] = ($networks[$key]['tooltip'] ?? $label . ': Online')
-                . ' – Provisional match. ' . $reason;
+            $networks[$key]['tooltip'] .= ' – Provisional match. ' . $reason;
         }
     }
     return $networks;

@@ -15,6 +15,7 @@ final class FlightFeeds
     public array $sources = [];
     public array $prior = [];
     public ?int $vatsimUpdatedAt = null;
+    private ?int $vatsimObservedAt = null;
 
     public function __construct(
         array $previous, private array $prefixes, private Closure $report, private int $now,
@@ -121,7 +122,7 @@ final class FlightFeeds
             ?? (($events['off_source'] ?? 'vAMSYS') === 'vAMSYS' ? ($events['off_blocks_at'] ?? null) : null)
             ?? (FlightPhase::taxiOut($phase) && $atd === null ? $this->now : null);
         $row = [
-            'stamp' => $this->now, 'cruise_count' => $cruise,
+            'stamp' => $this->now, 'observed_at' => $flight['observed_at'] ?? null, 'cruise_count' => $cruise,
             'sta_at' => FlightPhase::timestamp($progress['sta'] ?? null),
             ...compact('callsign', 'departure', 'arrival', 'name', 'username'),
             'registration' => strtoupper((string) ($flight['aircraft']['registration'] ?? '')),
@@ -162,6 +163,7 @@ final class FlightFeeds
             'vatsim' => $vatsim->enabled() ? function () use ($vatsim): array {
                 $data = $vatsim->data();
                 $this->vatsimUpdatedAt = $data['updated_at'] ?? null;
+                $this->vatsimObservedAt = $this->vatsimUpdatedAt ?? $data['received_at'] ?? null;
                 if ($this->vatsimUpdatedAt !== null && ($this->now - $this->vatsimUpdatedAt > FlightMatching::MAX_TRACK_AGE
                     || $this->vatsimUpdatedAt > $this->now + 15)) {
                     throw new ApiFailure('VATSIM feed: snapshot timestamp is not current.', service: 'VATSIM feed');
@@ -182,6 +184,8 @@ final class FlightFeeds
                     $sample = FlightPhase::vatsim($pilot, $previousSample, null, $this->now);
                 }
                 $row = $this->networkRow($pilot, $callsign, $sample);
+                $stamp = FlightPhase::timestamp($pilot['last_updated'] ?? null);
+                $row['observed_at'] = $stamp ?? ($source === 'vatsim' ? $this->vatsimObservedAt : ($pilot['observed_at'] ?? null));
                 // A new flight plan can reset the phase sample within the same connection.
                 $prior = $this->prior[$source][$callsign] ?? [];
                 if (($row['groundspeed'] ?? 0) > 0 || ($pilot['on_ground'] ?? true) === false
@@ -218,7 +222,7 @@ final class FlightFeeds
                         : $ground && (empty($sample['ground_at_destination']) || !empty($sample['ground_at_origin'])),
                     'on_ground' => $taxiSpeed, 'parked' => $taxiSpeed && (float) $speed === 0.0,
                     'position' => $position,
-                    'stamp' => FlightPhase::validPosition($position) ? FlightPhase::timestamp($pilot['last_updated'] ?? null) : null,
+                    'stamp' => FlightPhase::validPosition($position) ? $stamp : null,
                 ];
             });
         }
@@ -261,6 +265,7 @@ final class FlightFeeds
             [$departure, $arrival] = SayIntentions::trackerAirports($flight);
             $row = [
                 ...compact('callsign', 'departure', 'arrival'),
+                'observed_at' => $flight['observed_at'] ?? null,
                 'name' => $flight['displayname'] ?? '',
                 'aircraft' => $flight['aircraft_icao'] ?? null,
                 'registration' => $flight['tail_number'] ?? null,

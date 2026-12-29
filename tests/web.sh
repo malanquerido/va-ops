@@ -274,7 +274,8 @@ grep -qF 'data-label="Points">0 <small class="watch-early" title="Bonus points">
 grep -qF 'data-label="Points">1</td>' "$dir/body"
 grep -qF 'data-label="Points">2 <small class="watch-delay" title="Bonus points">-5</small></td>' "$dir/body"
 if grep -qF 'data-label="Bonus points"' "$dir/body"; then exit 1; fi
-grep -qF '<th scope="col" aria-sort="descending">Filed (UTC)</th>' "$dir/body"
+grep -qF '<th scope="col" aria-sort="descending">Filed</th>' "$dir/body"
+grep -qF 'data-label="Filed">2025-01-27 1807Z</td>' "$dir/body"
 grep -qF '<input type="hidden" name="before" value="next-page">' "$dir/body"
 grep -qF '>Load more PIREPs</button>' "$dir/body"
 if grep -qE 'class="message-pages"|data-sort-link' "$dir/body"; then exit 1; fi
@@ -334,6 +335,8 @@ if grep -qF 'href="./pireps"' "$dir/body"; then exit 1; fi
 grep -qF 'aria-label="Review for PIREP 101">Review</button>' "$dir/body"
 if grep -qF 'data-pirep-decision=' "$dir/body"; then exit 1; fi
 [[ $(request "$pirep_fixture&action=pirep-detail&id=101" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+php -r 'echo json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR)["detail"];' "$dir/body" |
+  grep -qF '<dt>Filed</dt><dd>2025-01-27 1807Z</dd>'
 grep -qF 'Accept for PIREP 101' "$dir/body"
 grep -qF 'Reject for PIREP 101' "$dir/body"
 grep -qF 'Request pilot reply' "$dir/body"

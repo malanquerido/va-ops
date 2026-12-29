@@ -331,10 +331,10 @@ function handleFlightInfoRequest(
             ?? 'This callsign is not reachable on Hoppie.',
         default => null,
     };
-    respond(['flightInfo' => renderFlightInfo($callsign, $flight, $sources, $station, $presence,
+    respond(['flightInfo' => renderFlightInfo($callsign, $flight, $sources, $station, $presence['status'] ?? null,
         $snapshot['updated'] ?? time(), $blockedReason === null && $station !== null && $hoppie !== [] && (!$ambiguous || $only !== null)
             && ($liveRoutes !== [] || canOpenFlightTelex($config, $flight, $sources, null)), $key, $linkRoute,
-        $showTelex ? $disabledReason : null)]);
+        $showTelex ? $disabledReason : null, $presence['observed_at'] ?? null)]);
 }
 
 function handleMessageAction(OpsLog $log, array $actor): void

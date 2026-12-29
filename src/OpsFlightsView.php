@@ -256,8 +256,9 @@ function renderActiveFlights(
         $station = Config::stationForCallsign($recipient, $routes);
         $only = ActiveFlights::hoppieRoute($flight);
         $blockedReason = flightTelexBlockedReason($flight);
-        $presence = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
+        $presenceInfo = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
             ? null : hoppiePresence($hoppie, $station, $recipient, $only);
+        $presence = $presenceInfo['status'] ?? null;
         $bookedCallsign = $flight['vamsys']['callsign'] ?? $callsign;
         echo '<tr><th scope="row">';
         if ($bookedCallsign !== $callsign) {
@@ -303,7 +304,7 @@ function renderActiveFlights(
         echo '</td>';
         echo '<td data-label="Networks" class="flight-networks-cell">';
         $networkRow = isset($flight['vamsys']) ? ($snapshot['networkRows'][$flightKey] ?? $flight) : $flight;
-        renderFlightNetworks(flightNetworks($networkRow, $snapshot['sources'], $presence));
+        renderFlightNetworks(flightNetworks($networkRow, $snapshot['sources'], $presence, $presenceInfo['observed_at'] ?? null));
         $flightId = FlightRegistry::briefingId($snapshot['networkRows'][$flightKey] ?? $flight, $snapshot['sources']);
         echo '</td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
             '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '"',

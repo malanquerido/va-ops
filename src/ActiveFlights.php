@@ -109,7 +109,7 @@ final class ActiveFlights
                 }
                 $online = $booking['vatsim'] ?? $booking['ivao'] ?? $booking['sayintentions'] ?? null;
                 if (isset($booking['sayintentions']) && !isset($booking['vatsim']) && !isset($booking['ivao'])
-                    && !isset($booking['sayintentions']['arrival'])) {
+                    && (!isset($online['arrival']) || !isset($online['sample']['phase']))) {
                     continue;
                 }
                 if ($online !== null) {
@@ -147,6 +147,7 @@ final class ActiveFlights
                         }
                         $snapshot['flights'][$target][$owner]['preview_sources'][$source] = [
                             'key' => $track === null ? null : $child, 'cid' => $track['cid'] ?? null,
+                            'observed_at' => $track['observed_at'] ?? null,
                             'live' => $track !== null && !empty($reportedSources[$source]),
                             'confirmed' => $confirmed, 'waiting' => $confirmed && ($preview['waiting'] || $track === null),
                         ];
@@ -384,9 +385,11 @@ final class ActiveFlights
     private static function pendingLinks(array $bookings, array $tracks, array $matches, array &$scheduledChecks, int $now): array
     {
         $pendingLinks = [];
+        $callsignCounts = array_count_values(array_column($bookings, 'callsign'));
         foreach ($bookings as $id => $booking) {
             $callsign = $booking['callsign'];
             $positioned = is_numeric($booking['position'][0]) && is_numeric($booking['position'][1]);
+            $continuing = $callsignCounts[$callsign] === 1 && empty($booking['airborne']) && empty($booking['landed']);
             foreach ($booking['scheduled_checks'] as $source => $session) {
                 $networkKey = $source === 'ivao' ? $callsign . ':ivao' : $callsign;
                 $track = $tracks[$source][$networkKey] ?? null;
@@ -394,7 +397,8 @@ final class ActiveFlights
                     if ($track !== null && empty($matches[$source][$id]['ready'])) {
                         $scheduledChecks[$id][$source] = '';
                     }
-                } elseif (($track['session'] ?? null) === $session && FlightMatching::canPreviewScheduled($booking, $track, $now, $source)) {
+                } elseif (($track['session'] ?? null) === $session
+                    && FlightMatching::canPreviewScheduled($booking, $track, $now, $source, continuing: $continuing)) {
                     $pendingLinks[$callsign][$source] = $callsign . ':' . $source;
                 }
             }

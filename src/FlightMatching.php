@@ -476,7 +476,8 @@ final class FlightMatching
         return $result;
     }
 
-    public static function canPreviewScheduled(array $booking, ?array $track, int $now, string $source): bool
+    public static function canPreviewScheduled(array $booking, ?array $track, int $now, string $source,
+        bool $continuing = false): bool
     {
         if (!$track || !self::fresh($track, $now) || !isset($booking['departure'], $booking['arrival'])
             || $track['departure'] !== $booking['departure']) {
@@ -491,10 +492,10 @@ final class FlightMatching
             || !empty($track['sample']['airborne']) || isset($track['sample']['landing_at'])) {
             return false;
         }
-        if ($track['arrival'] !== null) {
-            return $track['on_ground'] && $track['arrival'] === $booking['arrival'];
+        if ($track['arrival'] !== null && $track['arrival'] !== $booking['arrival']) {
+            return false;
         }
-        return $track['on_ground'] || (!empty($booking['booking_only']) && !empty($track['ground_unknown']));
+        return $track['on_ground'] || ((!empty($booking['booking_only']) || $continuing) && !empty($track['ground_unknown']));
     }
 
     public static function retainUnverified(array $matches, int $now): array

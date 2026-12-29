@@ -79,6 +79,7 @@ final class Ivao
         $service = 'IVAO feed';
         try {
             $data = jsonResponse($this->http->request($service, 'https://api.ivao.aero/v2/tracker/whazzup'), $service);
+            $observedAt = time();
             $pilots = $data['clients']['pilots'] ?? null;
             if (!is_array($pilots) || !array_is_list($pilots)) {
                 throw new ApiFailure('IVAO feed: missing pilot list.', service: $service);
@@ -120,6 +121,7 @@ final class Ivao
                     'longitude' => $track['longitude'] ?? null,
                     'logon_time' => is_int($pilot['id'] ?? null) || is_string($pilot['id'] ?? null) ? (string) $pilot['id'] : '',
                     'last_updated' => $track['timestamp'] ?? null,
+                    'observed_at' => $observedAt,
                     'eobt' => is_int($eobt) && $eobt >= 0 && $eobt < 86400 ? gmdate('Hi', $eobt) : null,
                     'enroute_time' => is_int($enroute) && $enroute > 0 && $enroute < 86400 ? gmdate('Hi', $enroute) : null,
                 ];

@@ -331,6 +331,11 @@ final class Hoppie
 
     public function cachedPresence(string $station, string $recipient, ?int $maxAge = null): ?string
     {
+        return $this->cachedPresenceObservation($station, $recipient, $maxAge)['status'] ?? null;
+    }
+
+    public function cachedPresenceObservation(string $station, string $recipient, ?int $maxAge = null): ?array
+    {
         $key = $this->presenceKey($station, $recipient);
         $local = $this->presence[$key] ?? null;
         $now = time();
@@ -338,7 +343,7 @@ final class Hoppie
         if ($maxAge !== null && ($presence['checked_at'] ?? 0) <= $now - $maxAge) {
             return null;
         }
-        return $presence['status'] ?? null;
+        return $presence;
     }
 
     public function unavailableReason(string $station, string $recipient, bool $receivedFromRecipient = false): ?string

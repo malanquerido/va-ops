@@ -17,7 +17,7 @@ A yellow question mark identifies a possible match while OPS waits for more data
 
 - At the stand, either callsign or type may differ after two observations over at least 60 seconds. A planless ATC connection with the same callsign within 11.2 m is provisional. Filing a plan starts a fresh check.
 - SI airspeed can reflect wind. With nonzero airspeed OPS checks for positions within 3 m of the first fix over at least 60 seconds. A gap over 180 seconds restarts the check. Movement beyond 3 m counts even at zero airspeed.
-- An SI track can appear with a callsign and route while its status is blank. Missing or unusable height above ground can prevent both a phase estimate and a new ground match. OPS keeps the track separate while it lacks the evidence to confirm a match.
+- An SI track can appear with a callsign and route while its status is blank. If the callsign, origin and type agree and the destination is compatible, a unique scheduled booking can preview this track when there is no evidence it is airborne. The same SI session can stay provisional while Pegasus starts and has yet to report a position. Confirmation still requires live position evidence.
 - Once either aircraft moves, both need the same callsign, origin and compatible type. OPS accepts A319/A19N, A320/A20N, A321/A21N, B738/B38M and B739/B39M. SI registration is optional. Ground destinations must agree when reported. SI may omit its destination.
 - In flight, altitude and destination may differ. A third source can match either confirmed source, but must stay within range of the same one throughout confirmation.
 

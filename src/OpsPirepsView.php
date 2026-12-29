@@ -177,7 +177,7 @@ function pirepValue(mixed $value): string
 function pirepDate(mixed $value): string
 {
     $time = is_string($value) ? strtotime($value) : false;
-    return $time === false ? '—' : gmdate('Y-m-d H:i', $time);
+    return $time === false ? '—' : gmdate('Y-m-d Hi\Z', $time);
 }
 
 function renderPirepBadges(array $report): void
@@ -201,7 +201,7 @@ function renderPirepList(array $reports, array $actor, bool $reviewEnabled, arra
     if ($reports === [] && !$hasMore) {
         echo '<p>No PIREPs match these filters.</p>';
     } else {
-        $columns = ['id' => 'PIREP', 'callsign' => 'Callsign', 'pilot_id' => 'Pilot', 'created_at' => 'Filed (UTC)',
+        $columns = ['id' => 'PIREP', 'callsign' => 'Callsign', 'pilot_id' => 'Pilot', 'created_at' => 'Filed',
             'status' => 'Status', 'points' => 'Points'];
         echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
         foreach ($columns as $field => $label) {
@@ -324,9 +324,9 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
         'Aircraft type' => $report['fleet']['code'] ?? null,
         'Network' => $report['network'] ?? null,
         'Report type' => $claim ? 'Manual' : ($report['type'] ?? null),
-        'Filed (UTC)' => pirepDate($report['created_at'] ?? null),
-        ...(!empty($claimData['departure_time']) ? ['Claimed departure (UTC)' => pirepDate($claimData['departure_time'])] : []),
-        ...(!empty($claimData['arrival_time']) ? ['Claimed arrival (UTC)' => pirepDate($claimData['arrival_time'])] : []),
+        'Filed' => pirepDate($report['created_at'] ?? null),
+        ...(!empty($claimData['departure_time']) ? ['Claimed departure' => pirepDate($claimData['departure_time'])] : []),
+        ...(!empty($claimData['arrival_time']) ? ['Claimed arrival' => pirepDate($claimData['arrival_time'])] : []),
     ]);
     renderPirepCard('Scoring', [
         'Points' => $report['points'] ?? null, 'Bonus points' => $report['bonus_sum'] ?? null,
@@ -347,7 +347,7 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
         echo '<section class="flight-info-plan" aria-label="Comments"><h3>Comments</h3>';
         foreach ($report['comments'] as $comment) {
             echo '<p class="muted">', escape(pirepValue($comment['commenter_name'] ?? null)), ' · ',
-                escape(pirepDate($comment['created_at'] ?? null)), ' UTC</p><p>',
+                escape(pirepDate($comment['created_at'] ?? null)), '</p><p>',
                 nl2br(escape(pirepValue($comment['comment'] ?? null))), '</p>';
         }
         echo '</section>';

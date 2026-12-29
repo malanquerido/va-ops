@@ -48,6 +48,8 @@ Send `CONX` by TELEX while airborne. OPS matches the current callsign and Hoppie
 
 On the Flights dashboard, select a count to filter the list. **Open delays** goes to ACARS. A yellow question mark flags a provisional match, a missing ATC flight plan, or missing or conflicting position reports for a confirmed match. A grey question mark indicates unknown network status. Hover for details or tap an unlinked indicator on a touchscreen. When VATSIM or IVAO is active, only that ATC network is shown. Standalone connections without a flight plan stay hidden. [Flight matching and feed outages](flight-matching.md#continuity-and-diversions)
 
+Online network tooltips in Flights and FLT INFO show the UTC time of the latest observation. VATSIM and IVAO use the network report time when available. vAMSYS and SayIntentions use the feed receipt time. Hoppie uses the last successful online presence check for the flight.
+
 **Gate times** on Flights and the public widget follow the flight. Flights and FLT INFO show deviations of at least five minutes early or late. Scheduled flights show STD and STA. Before pushback the list shows ETD and STA. From off-block through taxi-in it shows ATD and ETA, then ATD and ATA on blocks. Missing actual times stay blank. Hover or tap an OPS time for its meaning, source and calculation.
 
 **FLT INFO** shows minutes to take-off (active CTOT, otherwise ETOT) or landing (ELDT) when opened. Early and late minutes compare estimated gate arrival with STA. The time panel keeps STD and STA and replaces estimates as events occur. The last assigned CTOT remains visible after take-off. A cancelled slot is removed.

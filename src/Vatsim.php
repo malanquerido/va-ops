@@ -48,6 +48,7 @@ final class Vatsim
                 }
                 $data = [
                     'updated_at' => FlightPhase::timestamp($raw['general']['update_timestamp'] ?? null),
+                    'received_at' => time(),
                     'pilots' => array_map(static fn (array $pilot): array => [
                         'callsign' => $pilot['callsign'] ?? '',
                         'cid' => (int) ($pilot['cid'] ?? 0),

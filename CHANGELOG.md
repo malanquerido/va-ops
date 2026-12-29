@@ -31,6 +31,7 @@
 - **Page navigation** — Label page selectors with the current page and total, and show previous and next arrows when there are multiple pages.
 - **PIREP list** — Browse newest first and load older reports in place with the current filters.
 - **PIREP points** — Show regular and bonus points together in the list.
+- **PIREP timestamps** — Show the Filed date and Zulu time in the list and details.
 - **PIREP and claim review** — Open pending reports with **Review** and make decisions in the overlay. Award time and points when accepting a manual claim.
 - **PIREP cache** — Refresh list results every five minutes and use the last successful results for up to 30 minutes during an outage.
 - **PIREP details** — Open the overlay immediately with the same loading animation as FLT INFO.
@@ -39,6 +40,8 @@
 - **Gate departure** — Keep planned times during Pegasus preflight despite early network movement and prefer the Pegasus departure report when available.
 - **TELEX history** — Load earlier messages into the open conversation.
 - **FLT INFO tracker links** — Keep VATSIM and IVAO tracker links available while a flight match awaits another position update.
+- **Network status** — Show when each online source was last observed in Flights and FLT INFO.
+- **SayIntentions previews** — Group a compatible scheduled booking with its SayIntentions track while waiting for Pegasus position data, even when the tracker has no flight phase.
 - **Flight continuity** — Keep confirmed flights grouped during feed outages and wait for repeated reports of absence before showing an ATC connection as offline.
 - **ACARS callsigns** — Open current flight details from messages even when they have no saved association with the active flight.
 - **ACARS status** — Show the message type beside the delivery status when its callsign links to FLT INFO.

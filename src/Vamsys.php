@@ -31,7 +31,9 @@ final class Vamsys
         if (!is_array($response['data'] ?? null) || !array_is_list($response['data'])) {
             throw new ApiFailure('vAMSYS flight map: missing flight list.', service: 'vAMSYS flight map');
         }
-        return $response['data'];
+        $observedAt = time();
+        return array_map(static fn (array $flight): array => ['observed_at' => $observedAt] + $flight,
+            array_filter($response['data'], 'is_array'));
     }
 
     /** @return array{checked: int, bookings: array}|null */
