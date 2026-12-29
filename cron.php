@@ -180,7 +180,8 @@ runCli(static function (): int {
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
-                registry: $log->registry());
+                registry: $log->registry(),
+                observations: $ops === null ? null : new FlightObservations($cache));
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
             if (!empty($boardSnapshot['sources']['vatsim'])) {
@@ -256,7 +257,14 @@ runCli(static function (): int {
             }
         }
         pruneHistory($worker, $delivery, $log, new DateTimeImmutable('now', new DateTimeZone('UTC')));
-        if ($config->opsReady()) {
+        if ($ops !== null && $vamsys !== null) {
+            try {
+                $vamsys->refreshPirepQueue();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error, 'vAMSYS PIREPs');
+            }
+        }
+        if ($ops !== null) {
             (new ReleaseUpdates($cache))->refresh(new CurlHttp());
         }
         $http->success('Cron worker');

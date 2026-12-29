@@ -126,26 +126,54 @@ function renderActionNotice(string $message = ''): void
         $message === '' ? '' : ' data-initial-success="' . escape($message) . '"', '></div>';
 }
 
-function navigation(string $home, string $csrf, array $actor, bool $dataOutdated, string $current, string $notice = ''): void
+/** @return array{unread: int, pendingPireps: bool} */
+function opsNavigationStatus(Config $config, string $actor, ?int $unread = null): array
+{
+    $networks = $config->flightNetworks();
+    $unread ??= $networks['vatsim'] || $networks['ivao']
+        ? (int) (new OpsLog($config->databaseDirectory()))->unread($actor)['count'] : 0;
+    return ['unread' => $unread, 'pendingPireps' => Vamsys::hasPendingPireps(opsCache(), $config->get('VAMSYS_CLIENT_ID'))];
+}
+
+function navigation(string $home, string $csrf, array $actor, bool $dataOutdated, string $current, string $notice = '',
+    int $refreshSeconds = Settings::DEFAULT_REFRESH_SECONDS, ?int $unread = null): void
 {
     $config = opsConfig();
-    echo '<nav aria-label="Main navigation"><div class="nav-links">';
+    $status = opsNavigationStatus($config, $actor['id'], $unread);
+    echo '<nav aria-label="Main navigation" data-ops-navigation data-refresh-seconds="', $refreshSeconds, '"><div class="nav-links">';
     $networks = $config->flightNetworks();
     $links = ['Flights' => './flights'];
     if ($networks['vatsim'] || $networks['ivao']) {
         $links['ACARS'] = './acars';
     }
+    $links['PIREPs'] = './pireps';
     $links['Settings'] = './settings';
     foreach ($links as $label => $href) {
+        $description = match ($label) {
+            'ACARS' => $status['unread'] > 0
+                ? 'ACARS, ' . $status['unread'] . ' unread TELEX ' . ($status['unread'] === 1 ? 'message' : 'messages') : '',
+            'PIREPs' => $status['pendingPireps'] ? 'PIREPs, reports awaiting review' : '',
+            default => '',
+        };
         echo '<a class="button nav-button" href="', escape($href), '"',
-            $current === $label ? ' aria-current="page"' : '', '>', $label, '</a>';
+            $current === $label ? ' aria-current="page"' : '',
+            $description !== '' ? ' aria-label="' . escape($description) . '" title="' . escape($description) . '"' : '',
+            '>', $label;
+        if ($label === 'ACARS') {
+            echo '<span class="nav-badge" data-nav-unread aria-hidden="true"', $description === '' ? ' hidden' : '',
+                '>', $status['unread'] > 99 ? '99+' : $status['unread'], '</span>';
+        } elseif ($label === 'PIREPs') {
+            echo '<span class="nav-badge nav-badge-dot" data-nav-pireps aria-hidden="true"', $description === '' ? ' hidden' : '', '></span>';
+        }
+        echo '</a>';
     }
-    echo '</div><div class="session-controls"><span class="welcome">Welcome',
+    echo '</div><details class="session-menu"><summary class="button nav-button">Account <span aria-hidden="true">▾</span></summary>',
+        '<div class="session-controls"><span class="welcome">Welcome',
         $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
         $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '',
         '</span><form method="post" action="', escape($home),
         '"><input type="hidden" name="csrf" value="', escape($csrf),
-        '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></nav>',
+        '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></details></nav>',
         '<div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',
         '>Data shown may be outdated. If this message persists, please contact your system administrator to check if the cron is running.</p></div>';
     if ($actor['admin']) {

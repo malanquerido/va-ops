@@ -228,6 +228,7 @@ final class ActiveFlights
         ?Ukcp $ukcp = null,
         ?Connections $connections = null,
         ?FlightRegistry $registry = null,
+        ?FlightObservations $observations = null,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);
@@ -244,6 +245,7 @@ final class ActiveFlights
         $tracks = $feeds->tracks;
         [$matches, $si, $crews, $history, $previousLegs] = self::matchBookings($feeds, $matchState, $now);
         $bookings = $feeds->bookings;
+        $observations?->record($sources, $tracks, $matches, $history, $bookings, $now);
         $checked = $this->restoreUnavailable($feeds, $previousSnapshot, $now);
         $previews = [];
         $rows = self::project($feeds, $matches, $si, $previews, $airports, $now);
