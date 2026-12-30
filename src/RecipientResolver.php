@@ -37,7 +37,8 @@ final class RecipientResolver
                 return false;
             }
             $fresh = array_intersect_key($row, array_filter($board['sources'] ?? []));
-            if (!$fresh || (isset($row['vamsys']['hoppie_callsign']) && !isset($fresh[$source], $fresh['vamsys']))) {
+            if (!$fresh || (isset($row['vamsys']['hoppie_callsign'])
+                && (!isset($fresh['vamsys']) || (!isset($fresh[$source]) && empty($fresh['vamsys']['hoppie_continuing']))))) {
                 return false;
             }
             $result = ['live' => $live, 'flight' => new Flight($fresh)];
@@ -67,10 +68,10 @@ final class RecipientResolver
     }
 
     /** Decide from the worker's batch ping. Never probe a second network for an alias. */
-    public static function resolve(array $matches, array $rows, Hoppie $client, array $routes): array
+    public static function resolve(array $matches, array $rows, Hoppie $client, array $routes, array $previous = [], array $presence = []): array
     {
         $source = $client->network() === Hoppie::IVAO ? 'ivao' : 'vatsim';
-        $owners = $legs = $display = $conflicts = [];
+        $owners = $legs = $held = $display = $conflicts = [];
         foreach ($rows as $row) {
             $leg = $row['vamsys'] ?? [];
             $id = $leg['session'] ?? '';
@@ -84,38 +85,59 @@ final class RecipientResolver
                 $owners[$row[$source]['callsign']][$id] = true;
             }
         }
-        // Two formerly independent tracks can claim the same disconnected alias.
+        // A held address must still belong to this booking and this ATC session.
         foreach ($matches as $id => $match) {
             if ($match['ready'] && isset($match['former'])) {
                 $owners[$match['former']][$id] = true;
             }
+            $prior = $previous[$id] ?? [];
+            $contact = $prior['contact'] ?? null;
+            if (isset($legs[$id]['hoppie_hold'], $contact['recipient']) && $legs[$id]['hoppie_hold'] === $contact['session']
+                && ($legs[$id]['flight_id'] ?? null) === ($contact['flight_id'] ?? null)
+                && ($prior['live'] ?? null) === ActiveFlights::callsign($match['key'])) {
+                $held[$id] = $contact;
+                $owners[$contact['recipient']][$id] = true;
+            }
         }
         foreach ($matches as $id => $match) {
-            if (!$match['ready']) {
-                continue;
-            }
             $live = ActiveFlights::callsign($match['key']);
             $old = $match['former'] ?? $match['booked'];
-            if ($live === $old || !empty($legs[$id]['crew'])) {
+            if (!$match['ready']) {
+                $contact = $held[$id] ?? null;
+                $recipient = $contact['recipient'] ?? null;
+                if ($recipient !== null && ($presence[$recipient] ?? null) === 'online'
+                    && !array_diff_key($owners[$recipient] ?? [], [$id => true])) {
+                    $matches[$id]['recipient'] = $recipient;
+                    $matches[$id]['hoppie_continuing'] = true;
+                    $display[$id] = ['live' => $live, 'contact' => $contact, 'hoppie_callsign' => $recipient,
+                        'hoppie_continuing' => true, 'no_live_telex' => false, 'stamp' => $legs[$id]['stamp']];
+                }
                 continue;
             }
-            $station = Config::stationForCallsign($live, $routes);
-            $previous = Config::stationForCallsign($old, $routes);
-            $liveStatus = $station ? $client->cachedPresence($station, $live, 60) : null;
-            $oldStatus = $previous ? $client->cachedPresence($previous, $old, 60) : null;
-            if ($liveStatus === 'online') {
-                continue;
-            }
-            if ($liveStatus === 'offline' && $oldStatus === 'online') {
-                if (!array_diff_key($owners[$old] ?? [], [$id => true])) {
+            if ($live !== $old && empty($legs[$id]['crew'])) {
+                $station = Config::stationForCallsign($live, $routes);
+                $oldStation = Config::stationForCallsign($old, $routes);
+                $liveStatus = $station ? $client->cachedPresence($station, $live, 60) : null;
+                $oldStatus = $oldStation ? $client->cachedPresence($oldStation, $old, 60) : null;
+                if ($liveStatus === 'offline' && $oldStatus === 'online' && !array_diff_key($owners[$old] ?? [], [$id => true])) {
                     $matches[$id]['recipient'] = $old;
                     $display[$id] = ['live' => $live, 'hoppie_callsign' => $old];
+                } elseif ($liveStatus !== 'online') {
+                    if ($liveStatus === 'offline' && $oldStatus === 'online') {
+                        $conflicts[$id] = ['old' => $old, 'live' => $live, 'station' => $oldStation, 'leg' => $legs[$id] ?? []];
+                    }
+                    $matches[$id]['ready'] = false;
+                    $display[$id] = ['live' => $live, 'callsign_conflict' => isset($conflicts[$id]), 'no_live_telex' => true];
                     continue;
                 }
-                $conflicts[$id] = ['old' => $old, 'live' => $live, 'station' => $previous, 'leg' => $legs[$id] ?? []];
             }
-            $matches[$id]['ready'] = false;
-            $display[$id] = ['live' => $live, 'callsign_conflict' => isset($conflicts[$id]), 'no_live_telex' => true];
+            $recipient = $matches[$id]['recipient'] ?? $live;
+            if (!empty($match['confirmed']) && isset($legs[$id]) && empty($legs[$id]['crew']) && empty($legs[$id]['landed'])
+                && ($presence[$recipient] ?? null) === 'online' && !array_diff_key($owners[$recipient] ?? [], [$id => true])) {
+                $display[$id] ??= ['live' => $live];
+                $display[$id]['contact'] = ['recipient' => $recipient, 'session' => $match['session'],
+                    'flight_id' => $legs[$id]['flight_id'] ?? null];
+            }
         }
         return [$matches, $display, $conflicts];
     }
@@ -123,10 +145,20 @@ final class RecipientResolver
     public static function apply(array &$row, array $decisions): void
     {
         $decision = $decisions[$row['vamsys']['session'] ?? ''] ?? null;
-        if ($decision && $decision['live'] === ($row['vatsim']['callsign'] ?? $row['ivao']['callsign'] ?? null)) {
-            unset($decision['live']);
-            $row['vamsys'] = $decision + $row['vamsys'];
+        if ($decision === null) {
+            return;
         }
+        if (!empty($decision['hoppie_continuing'])) {
+            if (($row['vamsys']['hoppie_hold'] ?? null) !== $decision['contact']['session']
+                || ($row['vamsys']['flight_id'] ?? null) !== ($decision['contact']['flight_id'] ?? null)
+                || ($row['vamsys']['stamp'] ?? null) !== $decision['stamp']) {
+                return;
+            }
+        } elseif ($decision['live'] !== ($row['vatsim']['callsign'] ?? $row['ivao']['callsign'] ?? null)) {
+            return;
+        }
+        unset($decision['live'], $decision['contact'], $decision['stamp']);
+        $row['vamsys'] = $decision + $row['vamsys'];
     }
 
     public static function requestBoard(?array $board, string $source, array $decisions): ?array

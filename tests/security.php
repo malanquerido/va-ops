@@ -146,15 +146,15 @@ function exerciseCommandCooldowns(string $directory): void
         'Suppress duplicates across networks and stations before storage, presence checks and weather lookups.');
 
     $http = new FakeHttp([
-        'Hoppie poll' => ['ok {EXV82 telex {DLY 20 WX}} {EXV82 telex {dly   20 wx}} {EXV82 telex {DLY 20 ATC}}'
+        'Hoppie poll' => ['ok {EXV82 telex {DLY 20 WX}} {EXV82 telex {dly 20 wx}} {EXV82 telex {dly   20 wx}} {EXV82 telex {DLY 20 ATC}}'
             . ' {EXV82 telex {DLY 25 ATC}} {EXV82 telex {HELLO}} {EXV82 telex {HELLO}}'],
         'Hoppie ping' => ['ok {EXV EXV82}'],
-        'Hoppie telex' => ['ok', 'ok', 'ok'],
+        'Hoppie telex' => ['ok', 'ok', 'ok', 'ok'],
     ]);
     $requests = new Requests(new Hoppie($http, 'fixture', ['EXV']), new Vatsim($http, $cache),
         ['EXV'], $report, $settings, $cache, $log, limits: $limits);
-    expect($requests->poll('EXV') && count($log->history('EXV82', ['EXV'])) === 8 && count($http->calls) === 5,
-        'Allow changed delay reasons, changed minutes and repeated manual messages.');
+    expect($requests->poll('EXV') && count($log->history('EXV82', ['EXV'])) === 10 && count($http->calls) === 6,
+        'Allow changed delay reasons and minutes, report invalid spacing and preserve repeated manual messages.');
     expect($limits->summary() === 'Hoppie limits: 0 incoming dropped, 6 repeated commands suppressed, 0 replies limited.',
         'Summarize all stations without callsigns or message bodies.');
 

@@ -10,10 +10,10 @@ cleanup() {
   rm -rf "$dir"
 }
 trap cleanup EXIT
-mkdir -p "$dir"/{db/backups,sessions,src,tests/nested,httpdocs}
+mkdir -p "$dir"/{data/backups,sessions,src,tests/nested,httpdocs}
 cp .htaccess "$dir/"
 cp httpdocs/.htaccess "$dir/httpdocs/"
-for path in .env db/data db/backups/data sessions/data src/data tests/regression.php tests/nested/data httpdocs/index.php httpdocs/ops.css; do
+for path in .env data/state data/backups/state sessions/data src/data tests/regression.php tests/nested/data httpdocs/index.php httpdocs/ops.css; do
   echo fixture > "$dir/$path"
 done
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 \
@@ -58,8 +58,8 @@ check() {
   if grep -qi "^Strict-Transport-Security:" "$dir/headers"; then exit 1; fi
   [[ "$status" == "$2" ]] || { echo "$1 got $status, expected $2"; exit 1; }
 }
-for path in .env db/data db/backups/data sessions/data src/data tests/regression.php tests/nested/data; do check "18481/$path" 403; done
+for path in .env data/state data/backups/state sessions/data src/data tests/regression.php tests/nested/data; do check "18481/$path" 403; done
 check "18481/tests/" 403
-for path in flights acars settings ops.css index.php; do check "18482/$path" 200; done
+for path in flights acars pireps settings vamsys VAMSYS ops.css index.php; do check "18482/$path" 200; done
 curl --noproxy '*' -fsS --cacert "$dir/cert.pem" -D "$dir/headers" -o /dev/null https://127.0.0.1:18483/ops.css
 grep -qx 'Strict-Transport-Security: max-age=31536000' <(tr -d '\r' <"$dir/headers")

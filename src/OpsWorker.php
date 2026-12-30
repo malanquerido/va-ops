@@ -124,11 +124,13 @@ final class OpsWorker
     }
 
     /** Resolve once per worker run, using the same batch presence data as OPS. */
-    public function recipients(array $matches, array $rows, Cache $cache, Settings $settings, int $now): array
+    public function recipients(array $matches, array $rows, Cache $cache, Settings $settings, int $now, array $presence = []): array
     {
         $network = $this->hoppie->network();
         $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
-        [$matches, $display, $conflicts] = RecipientResolver::resolve($matches, $rows, $this->hoppie, $this->routes);
+        $recipientsKey = 'ops-recipients:' . $source;
+        [$matches, $display, $conflicts] = RecipientResolver::resolve($matches, $rows, $this->hoppie, $this->routes,
+            $cache->cached($recipientsKey) ?? [], $presence);
         foreach ($matches as $id => $match) {
             $live = ActiveFlights::callsign($match['key']);
             $old = $match['former'] ?? $match['booked'];
@@ -156,7 +158,7 @@ final class OpsWorker
                 || !$cache->claim($key . ':notified', FlightMatching::RECONNECT_SECONDS)) {
                 continue;
             }
-            $text = frameTelex($previous, "POSSIBLE CALLSIGN\nMISMATCH DETECTED\n\nPLEASE VERIFY YOUR\nACARS CALLSIGN MATCHES\nYOUR ATC CALLSIGN\n\nIF CORRECT DISREGARD", 'SYSINFO');
+            $text = frameTelex($previous, "POSSIBLE CALLSIGN\nMISMATCH DETECTED.\n\nPLEASE VERIFY YOUR\nACARS CALLSIGN MATCHES\nYOUR ATC CALLSIGN.\n\nIF CORRECT DISREGARD.", 'SYSINFO');
             try {
                 $sent = $this->hoppie->send($previous, $old, $text, automatic: true);
                 $this->log->record($previous, $old, 'automatic_out', $text, $sent ? 'sent' : 'rejected',
@@ -166,14 +168,14 @@ final class OpsWorker
                 ($this->report)($error->getMessage(), $error);
             }
         }
-        $cache->store('ops-recipients:' . $source, $display, 100);
+        $cache->store($recipientsKey, $display, 100);
         return [$matches, $display];
     }
 
-    public function refreshOnline(array $availableStations, array $activeCallsigns): void
+    public function refreshOnline(array $availableStations, array $activeCallsigns): array
     {
         if ($availableStations === []) {
-            return;
+            return [];
         }
         $candidates = $this->log->recentAircraft($this->hoppie->network());
         try {
@@ -194,7 +196,7 @@ final class OpsWorker
             $presence = $this->hoppie->refreshPresence(reset($availableStations), $routes);
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
-            return;
+            return [];
         }
         $online = [];
         $unavailable = [];
@@ -211,5 +213,6 @@ final class OpsWorker
                 $this->hoppie->recordPresenceRefresh($station, $online[$station] ?? []);
             }
         }
+        return $presence;
     }
 }

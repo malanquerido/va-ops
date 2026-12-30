@@ -16,27 +16,41 @@ function dispatchResponse(array $result, bool $acarsView): never
     redirect(($acarsView ? './acars?' : './flights?') . http_build_query([...$view, 'sent' => 1]));
 }
 
-function runOps(): never
+function runOps(?Http $http = null): never
 {
     $config = opsConfig();
-    if ($config->get('OPS_ENABLED') !== '1') {
+    $config->validate();
+    if (!$config->enabled('OPS_ENABLED')) {
         page(503, 'The OPS center is disabled.');
     }
-    if (!$config->opsReady() || !extension_loaded('curl') || !extension_loaded('sqlite3')) {
-        page(503, 'OPS requires a configured vAMSYS login, an approved pilot list, and company callsign prefixes.');
+    if (!$config->opsReady()) {
+        page(503, 'OPS configuration is incomplete. Set ' . implode(', ', $config->opsMissingSettings()) . ' in .env.');
+    }
+    if (!extension_loaded('curl') || !extension_loaded('sqlite3') || !extension_loaded('sodium')) {
+        page(503, 'OPS requires the PHP cURL, SQLite3 and Sodium extensions.');
     }
     if (!WebSecurity::isHttps()) {
         page(403, 'OPS requires HTTPS.');
     }
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-    $path = basename((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH));
+    $requestPath = (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+    $path = basename($requestPath);
     $action = $path === 'settings' ? 'settings' : field($_GET, 'action');
     if (!in_array($method, ['GET', 'POST'], true)) {
         header('Allow: GET, POST');
         page(405, 'This request method is not supported.');
     }
 
-    $directory = $config->databaseDirectory();
+    $http ??= new CurlHttp();
+    $callbackPath = parse_url($config->opsRedirectUri(), PHP_URL_PATH) ?: '/';
+    $state = field($_GET, 'state');
+    $vamsysConsentCallback = $method === 'GET' && $requestPath === $callbackPath
+        && str_starts_with($state, VAMSYS_CONSENT_STATE_PREFIX);
+    if ($vamsysConsentCallback || strcasecmp($requestPath, Config::VAMSYS_CONNECTION_PATH) === 0) {
+        connectVamsys($config, $http, $method, $vamsysConsentCallback);
+    }
+
+    $directory = $config->dataDirectory();
     if ($method === 'GET' && $action === 'login') {
         $retry = WebSecurity::retryAfter($directory, 'login', $_SERVER['REMOTE_ADDR'] ?? '');
         if ($retry) {
@@ -44,15 +58,18 @@ function runOps(): never
             page(429, 'Too many sign-in requests. Try again in a minute.');
         }
     }
-    $http = new CurlHttp();
     $operations = static function () use ($http, $config): Vamsys {
         static $operations;
         return $operations ??= new Vamsys($http, opsCache(), $config->get('VAMSYS_CLIENT_ID'),
-            $config->get('VAMSYS_CLIENT_SECRET'), $config->get('VAMSYS_SCOPE'));
+            $config->get('VAMSYS_CLIENT_SECRET'), $config->operationsScope());
     };
     $access = new OpsAccess($http, $config, $operations);
     [$actor, $csrf] = authorizeOpsRequest($config, $access, $method, $action);
     $cache = opsCache();
+    $settings = new Settings($directory);
+    if ($method === 'GET' && $action === 'navigation-updates') {
+        respond(opsNavigationStatus($config, $settings->pirepsEnabled(), $actor['id']));
+    }
     if ($method === 'POST' && field($_POST, 'action') === 'snooze-release') {
         if (!$actor['admin']) {
             page(403, 'Only OPS admins can dismiss update notices.');
@@ -61,11 +78,26 @@ function runOps(): never
         redirect(match (field($_POST, 'return_to')) {
             'Settings' => './settings',
             'ACARS' => './acars',
+            'PIREPs' => './pireps',
             default => './flights',
         });
     }
+    if ($path === 'pireps') {
+        if (!$settings->pirepsEnabled()) {
+            page(404, 'PIREPs are disabled in OPS.');
+        }
+        $restricted = $settings->pirepsAdminsOnly() && !$actor['admin'];
+        if ($method === 'POST') {
+            if ($restricted) {
+                page(403, 'Only OPS admins can manage PIREPs.');
+            }
+            handlePirepReview($operations(), $cache, $actor, $config->pirepReviewEnabled());
+        }
+        showPireps($operations(), $access->redirectUri, $actor, $csrf, $settings->preferences($actor['id']),
+            !$restricted && $config->pirepReviewEnabled(),
+            new FlightObservations($cache));
+    }
     $log = new OpsLog($directory);
-    $settings = new Settings($directory);
     $routes = $config->routes();
     $stations = array_values(array_unique($routes));
     $enabledNetworks = $config->flightNetworks();
@@ -83,7 +115,7 @@ function runOps(): never
     }
     if ($action === 'settings') {
         fleetSettings($method, $settings, $operations(), $csrf, $access->redirectUri, $actor,
-            opsDataOutdated($snapshotForOps(), $hoppie), $enabledNetworks);
+            opsDataOutdated($snapshotForOps(), $hoppie), $config, $http);
     }
 
     $preferences = $settings->preferences($actor['id']);
@@ -92,7 +124,8 @@ function runOps(): never
     if ($method === 'GET' && $action === 'message-updates') {
         $snapshot = $snapshotForOps();
         $data = ['dataOutdated' => opsDataOutdated($snapshot, $hoppie), 'checkedUtc' => gmdate('H:i'),
-            'flightUpdate' => $snapshot['updated'] ?? 0];
+            'flightUpdate' => $snapshot['updated'] ?? 0,
+            'pendingPireps' => $settings->pirepsEnabled() && Vamsys::hasPendingPireps($cache, $config->get('VAMSYS_CLIENT_ID'))];
         $flightsView = field($_GET, 'active_flights') === '1';
         if ($flightsView) {
             $data['activeFlights'] = activeFlightsPanel($snapshot, $routes, $hoppie, $config, $showTelex, $preferences['page_size'], $log);
@@ -111,7 +144,7 @@ function runOps(): never
         $messagePage = opsPageNumber('message_page');
         if (!$flightsView && (field($_GET, 'refresh') === '1' || $data['flightUpdate'] !== (int) field($_GET, 'flight_update')
             || ($messagePage === 1 && $latestMessage !== (int) field($_GET, 'after')))) {
-            $data['listing'] = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], $messagePage, $snapshot, array_keys($hoppie));
+            $data['listing'] = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], $messagePage, $snapshot, $hoppie);
         }
         respond($data);
     }
@@ -165,12 +198,20 @@ function runOps(): never
         if ($historyAircraft === null) {
             page(404, 'No conversation is available for this selection.');
         }
-        $page = (int) (filter_var(field($_GET, 'history_page'), FILTER_VALIDATE_INT, ['options' => [
-            'min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, $preferences['page_size']),
-        ]]) ?: 1);
-        $through = filter_var(field($_GET, 'history_through'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        respond(['history' => composerHistory($log, $historyAircraft, $stations, $conversationUrl . '&action=composer-history&ops_flight=' . $historyFlight,
-            $preferences['page_size'], $page, $through === false ? null : $through, $only, $historyFlight)]);
+        $through = $before = null;
+        if (isset($_GET['history_through'], $_GET['history_before_time'], $_GET['history_before_id'])) {
+            $positive = ['options' => ['min_range' => 1]];
+            $ceiling = filter_var(field($_GET, 'history_through'), FILTER_VALIDATE_INT, $positive);
+            $stamp = filter_var(field($_GET, 'history_before_time'), FILTER_VALIDATE_INT, $positive);
+            $id = filter_var(field($_GET, 'history_before_id'), FILTER_VALIDATE_INT, $positive);
+            if ($ceiling === false || $stamp === false || $id === false || $id > $ceiling) {
+                page(422, 'Invalid conversation history position.');
+            }
+            $through = $ceiling;
+            $before = ['stamp' => $stamp, 'id' => $id];
+        }
+        respond(composerHistory($log, $historyAircraft, $stations, $conversationUrl . '&action=composer-history&ops_flight=' . $historyFlight,
+            $preferences['page_size'], $through, $only, $historyFlight, $before));
     }
     $options = $target === null ? [] : hoppieOptions($hoppie, $target['station'], $target['aircraft'], $only);
     $networks = $target === null ? [] : composerRoutes($options, $target, $sayRecipient, $ambiguous && $only === null);
@@ -236,9 +277,13 @@ function handleFlightInfoRequest(
     Config $config, Http $http, Cache $cache, bool $vatsimEnabled, bool $showTelex,
 ): never {
     $key = ActiveFlights::lookupKey(field($_GET, 'aircraft'));
+    $messageNetwork = null;
     if (isset($_GET['flight_message'])) {
         $message = $showTelex ? $log->flightMessage((int) field($_GET, 'flight_message')) : null;
-        $key = $message ? (messageFlight($message, $snapshot)['key'] ?? null) : null;
+        $messageNetwork = $message['network'] ?? null;
+        $client = $hoppie[$messageNetwork] ?? null;
+        $online = $client === null ? [] : [$client->network() => $client->recentOnline()];
+        $key = $message ? (messageFlight($message, $snapshot, $online)['key'] ?? null) : null;
         if ($key === null) {
             page(404, 'This message no longer matches an active flight.');
         }
@@ -274,7 +319,7 @@ function handleFlightInfoRequest(
     $ambiguous = isset($snapshot['flights'][$callsign], $snapshot['flights'][$callsign . ':ivao']);
     $recipient = RecipientResolver::address($key, $flight);
     $station = Config::stationForCallsign($recipient, $routes);
-    $only = ActiveFlights::hoppieRoute($flight);
+    $only = ActiveFlights::hoppieRoute($flight) ?? ($flight === [] ? $messageNetwork : null);
     $blockedReason = flightTelexBlockedReason($flight);
     $options = $station === null || $blockedReason !== null ? [] : hoppieOptions($hoppie, $station, $recipient, $only);
     $liveRoutes = array_keys($options, null, true);
@@ -287,10 +332,10 @@ function handleFlightInfoRequest(
             ?? 'This callsign is not reachable on Hoppie.',
         default => null,
     };
-    respond(['flightInfo' => renderFlightInfo($callsign, $flight, $sources, $station, $presence,
+    respond(['flightInfo' => renderFlightInfo($callsign, $flight, $sources, $station, $presence['status'] ?? null,
         $snapshot['updated'] ?? time(), $blockedReason === null && $station !== null && $hoppie !== [] && (!$ambiguous || $only !== null)
             && ($liveRoutes !== [] || canOpenFlightTelex($config, $flight, $sources, null)), $key, $linkRoute,
-        $showTelex ? $disabledReason : null, $showTelex && $blockedReason === null)]);
+        $showTelex ? $disabledReason : null, $presence['observed_at'] ?? null)]);
 }
 
 function handleMessageAction(OpsLog $log, array $actor): void

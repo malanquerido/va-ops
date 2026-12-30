@@ -8,23 +8,25 @@ use RuntimeException;
 
 require_once __DIR__ . '/../src/Config.php';
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
-    expect(!class_exists(Hoppie::class, false) && !Config::load(__DIR__, useEnvironment: false)->manualMaintenance(),
+    expect(!class_exists(Hoppie::class, false) && !fixtureConfig()->manualMaintenance(),
         'Read the web bootstrap configuration before loading the Hoppie module.');
 }
 
 require_once __DIR__ . '/../src/Runtime.php';
+require_once __DIR__ . '/../src/CliRuntime.php';
 loadRuntime('ops-bootstrap');
 expect(!class_exists(Hoppie::class, false) || realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__,
     'Maintenance and manifest responses do not need providers.');
 expect(opsAsset('ops.css?theme=dark&v=old#example') === 'ops.css?theme=dark&v='
     . filemtime(__DIR__ . '/../httpdocs/ops.css') . '#example', 'Resolve assets from the public document root.');
 loadRuntime('ops');
-expect(flightInfoSchedule(['std' => '1200Z', 'atd' => '1220Z'], null)['label'] === '20 min late',
+expect(flightInfoSchedule(['std' => '1200Z'], ['label' => 'AOBT', 'value' => '1220Z'])['label'] === '20 min late',
     'The OPS entry point loads the dependencies for the flight briefing.');
 loadRuntime('cli');
 loadRuntime('public-flights');
 require_once __DIR__ . '/migrations.php';
 require_once __DIR__ . '/security.php';
+require_once __DIR__ . '/next-leg.php';
 
 final class FakeHttp implements Http
 {
@@ -39,9 +41,10 @@ final class FakeHttp implements Http
         string $url,
         array $query = [],
         ?array $form = null,
-        array $headers = []
+        array $headers = [],
+        ?array $json = null,
     ): string {
-        $this->calls[] = compact('service', 'url', 'query', 'form', 'headers');
+        $this->calls[] = compact('service', 'url', 'query', 'form', 'headers') + ($json === null ? [] : ['json' => $json]);
         if (empty($this->responses[$service])) {
             throw new RuntimeException("Unexpected call to {$service}");
         }
@@ -60,37 +63,42 @@ function expect(bool $condition, string $message): void
     }
 }
 
+function exampleEnv(): string
+{
+    $contents = file_get_contents(dirname(__DIR__) . '/.env.example');
+    if ($contents === false) {
+        throw new RuntimeException('Could not read the example configuration.');
+    }
+    return $contents;
+}
+
+function fixtureConfig(): Config
+{
+    static $config;
+    if ($config === null) {
+        $root = sys_get_temp_dir() . '/va-acars-config-' . bin2hex(random_bytes(6));
+        mkdir($root, 0700);
+        file_put_contents($root . '/.env', exampleEnv());
+        try {
+            $config = Config::load($root, useEnvironment: false);
+        } finally {
+            unlink($root . '/.env');
+            rmdir($root);
+        }
+    }
+    return $config;
+}
+
 function exercise(string $directory): void
 {
     $root = dirname(__DIR__);
     $example = parse_ini_file($root . '/.env.example', false, INI_SCANNER_RAW);
-    preg_match_all('/^\| `([A-Z][A-Z0-9_]*)` \|/m', file_get_contents($root . '/README.md'), $rows);
+    preg_match_all('/^\| `([A-Z][A-Z0-9_]*)` \|/m', file_get_contents($root . '/docs/configuration.md'), $rows);
     expect(is_array($example) && array_keys($example) === $rows[1],
-        'The README must document every environment setting in template order.');
+        'The configuration guide must document every environment setting in template order.');
 
     $lock = openWorkerLock($directory);
     expect(is_resource($lock) && openWorkerLock($directory) === null, 'Overlapping workers must be skipped.');
-    foreach ([0, 30] as $minutes) {
-        file_put_contents($directory . '/.env', "TAXI_OUT_MIN=$minutes\nTAXI_IN_MIN=$minutes");
-        $config = Config::load($directory, useEnvironment: false);
-        expect($config->taxiOutMinutes() === $minutes && $config->taxiInMinutes() === $minutes,
-            'Allow both taxi time limits.');
-    }
-    foreach (['TAXI_OUT_MIN', 'TAXI_IN_MIN'] as $key) {
-        $other = $key === 'TAXI_OUT_MIN' ? 'TAXI_IN_MIN' : 'TAXI_OUT_MIN';
-        foreach ([null, '', '"   "', '-1', '31', '1.5', 'invalid'] as $value) {
-            file_put_contents($directory . '/.env', "$other=12\n" . ($value === null ? '' : "$key=$value"));
-            $config = Config::load($directory, useEnvironment: false);
-            try {
-                $config->taxiOutMinutes();
-                $config->taxiInMinutes();
-                throw new \LogicException('A missing or invalid taxi setting must fail validation.');
-            } catch (RuntimeException $error) {
-                expect(str_contains($error->getMessage(), $key), 'Identify the invalid taxi setting.');
-            }
-        }
-    }
-    unlink($directory . '/.env');
     $previousSettings = openDatabase($directory, 'settings.sqlite3', migrating: true);
     $previousSettings->exec('CREATE TABLE message_view_preferences (
         actor TEXT PRIMARY KEY, page_size INTEGER NOT NULL CHECK (page_size IN (20, 50)), refresh_seconds INTEGER NOT NULL
@@ -108,15 +116,17 @@ function exercise(string $directory): void
         && $settings->preferences('previous-dispatcher')['refresh_seconds'] === 180,
         'Preserve stored page size and refresh interval when expanding selectable sizes.');
     foreach ([10, 20, 30, 40, 50] as $size) {
-        $settings->savePreferences('page-size-fixture', true, false, '', '', $size);
+        $settings->savePreferences('page-size-fixture', '', '', $size);
         expect($settings->preferences('page-size-fixture')['page_size'] === $size, 'Save each supported page size.');
     }
-    expect($settings->telexText('dep_remark') === 'PLS TRACK FLT',
-        'Use the new Departure Info remark when no custom remark has been saved.');
+    expect($settings->telexText('dep_remark') === 'PLS TRACK FLT.'
+        && $settings->telexText('arr_remark') === 'THX FOR YOUR FLT.',
+        'Use the punctuated departure and arrival defaults when no custom remarks have been saved.');
     $delivery = new DeliveryState($directory);
     $workerState = new WorkerState($directory);
     $cache = new Cache($directory);
     fclose($lock);
+    exerciseConfigurationValidation($directory, $cache);
     ob_start();
     renderPersonalSettings('./settings', 'fixture', $settings->preferences('sample'));
     $personal = ob_get_clean();
@@ -129,17 +139,23 @@ function exercise(string $directory): void
     expect(str_contains($admin, 'telex-templates') && str_contains($admin, 'VATSIM disabled')
         && str_contains($admin, 'name="csrf" value="fixture"') && str_contains($admin, 'Enable automatic TELEX'),
         'Admin settings render templates, network restrictions and protected controls without loading a disabled fleet.');
-    $last = strpos($admin, 'Pilot requests');
-    foreach (Settings::TELEX_REPLIES as $label) {
-        $position = strpos($admin, $label, $last);
-        expect($position !== false, "Show $label in pilot request order, including disabled commands.");
-        $last = $position;
+    $adminText = strip_tags($admin);
+    $last = strpos($adminText, 'Pilot requests');
+    foreach (Settings::TELEX_REPLIES as $command => $label) {
+        $position = strpos($adminText, $label, $last);
+        expect($position !== false, "Show $command in pilot request order, including disabled commands.");
+        $last = $position + strlen($label);
     }
-    expect(!str_contains($admin, 'id="telex-START"') && !str_contains(strip_tags($admin), 'Always available'),
+    expect(str_contains($admin, '<code class="telex-text">NEXT <var>ICAO</var></code> Book next flight')
+        && str_contains($admin, '<code class="telex-text">METAR <var>ICAO</var></code> Airport weather')
+        && str_contains($admin, '<code class="telex-text">DLY <var>m REASON</var></code> Send delay report')
+        && str_contains($admin, '<code class="telex-text">LOGON</code> / <code class="telex-text">START</code> ACARS sign-in'),
+        'Use TELEX boxes and italic arguments for editable and disabled pilot requests.');
+    expect(!str_contains($admin, 'id="telex-START"') && !str_contains($adminText, 'Always available'),
         'Show a single sign-in control and omit the extra METAR note.');
     exerciseBriefingWeather($cache);
     exerciseRouting($directory);
-    file_put_contents($directory . '/.env', "TAXI_OUT_MIN=10\nTAXI_IN_MIN=8\n");
+    file_put_contents($directory . '/.env', exampleEnv());
     exerciseCronHealth($directory, $workerState);
     exerciseDeploymentMaintenance($directory);
     exercisePublicEvents($directory, $cache);
@@ -202,7 +218,7 @@ function exercise(string $directory): void
     exerciseFlightPhases($cache);
     expect(flightInfoSchedule(['sta' => '2355Z'], ['label' => 'ETA', 'value' => '0009Z'])['label'] === '14 min late'
         && flightInfoSchedule(['sta' => '2355Z'], ['label' => 'ATA', 'value' => '0012Z'])['label'] === '17 min late'
-        && flightInfoSchedule(['std' => '0910Z', 'atd' => '0853Z'], null)['label'] === '17 min early'
+        && flightInfoSchedule(['std' => '0910Z'], ['label' => 'AOBT', 'value' => '0853Z'])['label'] === '17 min early'
         && flightInfoSchedule([], ['label' => 'ETA', 'value' => '1030Z']) === null
         && flightInfoSquawk('7700') === '7700' && flightInfoSquawk('8800') === null,
         'Use the schedule to classify punctuality across midnight, and validate squawk codes.');
@@ -221,7 +237,7 @@ function exercise(string $directory): void
     expect(messageFlight(['operational_flight_id' => 1] + $message, $snapshot)['tooltip']
         === "PIC: Example Pilot\nDEP: EDDH\nARR: EGLL\nA/C: A321\nSTS: Climbing"
         && messageFlight($message, $snapshot) === null,
-        'Only stored flight associations link to live details, even with matching timestamps.');
+        'Use the saved flight identity and require a network for a callsign lookup.');
     $snapshot['sources']['ivao'] = true;
     $snapshot['flights']['EXV123:ivao']['ivao'] = ['callsign' => 'EXV123', 'ops_id' => 2, 'departure' => 'EDDM'];
     expect(FlightRegistry::resolve($snapshot, 'EXV123', null) === null
@@ -229,6 +245,13 @@ function exercise(string $directory): void
         && FlightRegistry::resolve($snapshot, 'EXV123', Hoppie::VATSIM) === 1
         && messageFlight(['operational_flight_id' => 2] + $message, $snapshot)['key'] === 'EXV123:ivao',
         'Only associate a unique recipient on the correct network and preserve the network suffix.');
+    expect(messageFlight(['network' => Hoppie::VATSIM] + $message, $snapshot)['key'] === 'EXV123'
+        && messageFlight(['network' => Hoppie::IVAO] + $message, $snapshot)['key'] === 'EXV123:ivao',
+        'Unassigned ACARS messages can open the current flight on their own network.');
+    $stale = array_replace($snapshot, ['sources' => array_replace($snapshot['sources'], ['ivao' => false])]);
+    expect(messageFlight(['network' => Hoppie::IVAO] + $message, $stale) === null
+        && messageFlight(['network' => Hoppie::IVAO, 'aircraft' => 'EXV999'], $snapshot, [Hoppie::IVAO => ['EXV999' => 'EXVOPS']])['key'] === 'EXV999',
+        'Never choose a flight on the other network, and allow a fresh Hoppie-only callsign.');
     $snapshot['flights']['EXV456'] = $snapshot['flights']['EXV123'];
     expect(FlightRegistry::activeKey($snapshot, 1) === null, 'Never choose between duplicate flight identities.');
     unset($snapshot['flights']['EXV123']);
@@ -302,6 +325,17 @@ function exercise(string $directory): void
     expect(count($delivery->pendingArrivals()) === 1, 'An already sent or unresolved booking is never resent automatically.');
     expect(atisRunways('DEPARTURE RWY 27R. LANDING RUNWAYS 09L/09R', 'arr') === '09L, 09R', 'Prefer arrival runways.');
     foreach ([
+        "LDG RWY 15\nTRL 70" => 'FL070',
+        'Transition Level is FL 080' => 'FL080',
+        'TL: 65. TRANS LVL FL065.' => 'FL065',
+        'TA 5000 FT. QNH 1022.' => null,
+        'TRL 5000 FT' => null,
+        'TRL 70/80' => null,
+        'TRL FL070. TRANSITION LEVEL FL080.' => null,
+    ] as $atis => $level) {
+        expect(atisTransitionLevel($atis) === $level, "Read an unambiguous transition level from {$atis}.");
+    }
+    foreach ([
         "EXPECT ILS APCH\nLDG 15 TKOF 23\nTRL 70" => '15',
         "ILS APCH RWY 25R OR ILS APCH RWY 25L\nRWY 25R 25L\nDO NOT MISTAKE TWY M FOR RWY 25C" => '25R, 25L',
         "RWY 09R 09L\nDEPENDENT PARALLEL APPROACHES IN PROGRESS" => '09R, 09L',
@@ -362,7 +396,9 @@ function exercise(string $directory): void
     exerciseRetention($directory, $delivery, $workerState);
     exerciseFleet($directory, $settings, $delivery, $cache, $report);
     exerciseUkcp($cache);
-    exerciseActiveFlights($cache, $delivery, $report, new OpsLog($directory));
+    exerciseActiveFlights($cache, $delivery, $report, new OpsLog($directory), $settings);
+    exerciseFlightObservations($cache);
+    exercisePirepQueue($cache);
     exerciseDepartureInfo($directory, $cache, $report);
     exercisePegasusReminder($directory, $cache, $report);
     exerciseViffUpdates($directory, $cache, $report);
@@ -386,6 +422,63 @@ function exercise(string $directory): void
     exerciseConnections($directory, $settings, $cache);
     exerciseTurnaround($directory, $settings, $cache);
     exerciseFlightIdentity($directory, $settings, $cache, $delivery);
+}
+
+function exerciseConfigurationValidation(string $directory, Cache $cache): void
+{
+    $env = $directory . '/.env';
+    $example = exampleEnv();
+    try {
+        fixtureConfig()->validate();
+        $withoutCredentials = preg_replace('/^(?:VAMSYS_CLIENT_ID|VAMSYS_PILOT_CLIENT_ID|HOPPIE_LOGON_VATSIM|OPS_TERMS_URL)=.*\R/m', '', $example);
+        file_put_contents($env, $withoutCredentials . "\nSAYINTENTIONS_ENABLED=1\n");
+        $config = Config::load($directory, useEnvironment: false);
+        $config->validate();
+        $http = new FakeHttp([]);
+        expect(configuredVamsys($config, $http, $cache) === null
+            && $config->hoppieNetworks() === [] && !$config->flightNetworks()['sayintentions']
+            && !$config->opsReady() && !isset($config->opsLegalLinks()['Terms']),
+            'Allow omitted or empty credentials and links without enabling their features.');
+
+        foreach ([0, 30] as $minutes) {
+            file_put_contents($env, $example . "\nTAXI_OUT_MIN=$minutes\nTAXI_IN_MIN=$minutes\n");
+            $config = Config::load($directory, useEnvironment: false);
+            $config->validate();
+            expect($config->taxiOutMinutes() === $minutes && $config->taxiInMinutes() === $minutes,
+                'Allow both taxi time limits.');
+        }
+        $invalidTaxiMinutes = ['', '-1', '31', '1.5', 'invalid'];
+        foreach ([
+            'MAINTENANCE' => '2', 'OPS_ENABLED' => '2', 'OPS_PUBLIC_EVENTS' => '2', 'OPS_PUBLIC_FLIGHTS' => '2',
+            'VATSIM_ENABLED' => '2', 'IVAO_ENABLED' => '2', 'SAYINTENTIONS_ENABLED' => '2',
+            'CALLSIGN_PREFIXES' => '123', 'LIVE_DATA_MAX_AGE_SECONDS' => '149', 'CONX_MIN_TRANSFER_MIN' => '181',
+            'ARRIVAL_MIN_ALTITUDE_FT' => '60001', 'ARRIVAL_MAX_DISTANCE_NM' => '0',
+            'TAXI_OUT_MIN' => $invalidTaxiMinutes, 'TAXI_IN_MIN' => $invalidTaxiMinutes,
+            'VAMSYS_SCOPE' => '"é"', 'VAMSYS_PILOT_SCOPE' => '"é"',
+            'OPS_NAME' => null,
+        ] as $key => $invalid) {
+            $withoutKey = preg_replace('/^' . $key . '=.*\R/m', '', $example);
+            foreach ([null, '"  "', ...(array) $invalid] as $value) {
+                file_put_contents($env, $withoutKey . ($value === null ? '' : "{$key}={$value}\n"));
+                try {
+                    Config::load($directory, useEnvironment: false)->validate();
+                    throw new \LogicException("A missing or invalid {$key} must fail validation.");
+                } catch (RuntimeException $error) {
+                    expect(str_contains($error->getMessage(), $key), "Identify the invalid {$key} setting.");
+                }
+            }
+        }
+
+        file_put_contents($env, $example . "\nCONX_MIN_TRANSFER_MIN=38\nVATSIM_ENABLED=0\n"
+            . "VAMSYS_SCOPE=\"ops:read ops:flights:write\"\nVAMSYS_PILOT_SCOPE=\"identity:basic pilot:read flights:read flights:write identity:networks\"\n");
+        $config = Config::load($directory, useEnvironment: false);
+        $config->validate();
+        expect($config->minimumTransferMinutes() === 38 && !$config->flightNetworks()['vatsim']
+            && $config->operationsScope() === 'ops:read ops:flights:write' && Config::hasNextPilotScopes($config->pilotScope()),
+            'Use the configured values for transfer time, switches and OAuth scopes.');
+    } finally {
+        unlink($env);
+    }
 }
 
 function exerciseFlightMatching(): void
@@ -416,11 +509,12 @@ function exerciseFlightMatching(): void
         foreach ([
             ['pilot_id' => '7654321'],
             ['departure' => 'EDDM'],
-            ['position' => [46, -30]],
         ] as $conflict) {
             $result = FlightMatching::correlate([1401 => $airborne],
                 [$source => [$key => array_replace($planless, $conflict)]], $confirmed, $returnAt);
-            expect(!$result[$source][1401]['ready'], 'A wrong pilot, origin or planless position cannot resume.');
+            $match = $result[$source][1401];
+            expect(!$match['ready'] && !$match['provisional'] && $match['session'] === $track['session'],
+                'A different pilot or origin cannot replace the confirmed match, even provisionally.');
         }
         $divert = FlightMatching::correlate([1401 => $airborne],
             [$source => [$key => array_replace($planless, ['departure' => 'EDLW', 'arrival' => 'EDDK'])]],
@@ -934,10 +1028,10 @@ function exerciseActiveFlightSorting(): void
         expect(activeFlightSort() === ['status', 'asc'] && flightListQuery() === [],
             'Legacy time links return to default status ordering.');
         $_GET = ['flight_sort' => 'pilot', 'flight_order' => 'desc', 'flight_page' => '2', 'message_page' => '3'];
-        $html = activeFlightsPanel($snapshot, $routes, [], Config::load(__DIR__, useEnvironment: false), false, 2);
+        $html = activeFlightsPanel($snapshot, $routes, [], fixtureConfig(), false, 2);
         expect(str_contains($html, '>Company flights</h2>') && str_contains($html, 'aria-sort="descending"')
-            && str_contains($html, 'class="flight-sort-mobile"') && str_contains($html, 'flight_sort=pilot&amp;flight_order=asc')
-            && !str_contains($html, 'data-flight-sort-link="time"') && str_contains($html, 'data-flight-sort-link="destination"')
+            && str_contains($html, 'class="mobile-sort"') && str_contains($html, 'flight_sort=pilot&amp;flight_order=asc')
+            && !str_contains($html, 'data-sort-link="time"') && str_contains($html, 'data-sort-link="destination"')
             && str_contains($html, '>ARR<svg') && !str_contains($html, '>UTC<svg') && str_contains($html, '<th scope="col">Time</th>')
             && !str_contains($html, 'message_page='),
             'Render the selected sort in Company flights independently of ACARS query parameters.');
@@ -945,9 +1039,13 @@ function exerciseActiveFlightSorting(): void
             && str_contains($html, 'data-flight-info="EXV20"') && str_contains($html, 'data-flight-info="EXV10"')
             && !str_contains($html, 'data-flight-info="EXV4"'),
             'Paginate the fully sorted flight list using the requested size and keep the selected page.');
-        $html = activeFlightsPanel($snapshot, $routes, [], Config::load(__DIR__, useEnvironment: false), false, 20);
-        expect(str_contains($html, '<select name="flight_page"')
-            && str_contains($html, 'aria-label="Flight page (1 of 1)" disabled><option value="1" selected>1</option>'),
+        expect(str_contains($html, 'flight_sort=pilot&amp;flight_order=desc&amp;flight_page=1#active-flights" data-page-step="previous"')
+            && str_contains($html, 'flight_sort=pilot&amp;flight_order=desc&amp;flight_page=3#active-flights" data-page-step="next"'),
+            'Both flight page arrows keep the current sort and the flight section anchor.');
+        $html = activeFlightsPanel($snapshot, $routes, [], fixtureConfig(), false, 20);
+        expect(str_contains($html, 'name="flight_page"')
+            && !str_contains($html, 'class="button page-arrow"')
+            && str_contains($html, 'aria-label="Flight page (1 of 1)" disabled><option value="1" selected>Page 1 of 1</option>'),
             'Keep the flight page selector visible and disabled when all results fit on one page.');
     } finally {
         $_GET = $previous;
@@ -1044,7 +1142,7 @@ function exerciseBookingBoard(Cache $cache): void
     $board->publish([], $vamsys, $vatsim, ['EXV'], $report, 10, 8, now: $now, includeBookings: true);
     $snapshot = $board->snapshot(now: $now, includeBookings: true);
     $scheduled = $snapshot['flights'][$key]['vamsys'];
-    $config = Config::load(__DIR__, useEnvironment: false);
+    $config = fixtureConfig();
     $routes = ['EXV' => 'EXVOPS'];
     $hoppie = new Hoppie(new FakeHttp(['Hoppie ping' => ['ok {EXVOPS EXV8701}', 'ok {EXVOPS}', 'ok {EXVOPS EXV8701}']]),
         'booking-board-fixture', ['EXVOPS'], $cache);
@@ -1207,7 +1305,7 @@ function exerciseScheduledMatching(Cache $cache): void
         $board = new ActiveFlights($cache);
         $key = $callsign . ':booking-' . $id;
         $publish = static function (array $map, int $stamp, array $route, bool $ground = true,
-            ?array $location = null, int $connection = 0) use ($cache, $now, $callsign, $source, $id, $position, $vamsys, $airports, $board, $report): array {
+            ?array $location = null, int $connection = 0, bool $missingHeight = false) use ($cache, $now, $callsign, $source, $id, $position, $vamsys, $airports, $board, $report): array {
             $location ??= $position;
             $track = array_replace($location, ['altitude' => $ground ? $location['altitude'] : 11000]);
             $http = new FakeHttp([
@@ -1223,7 +1321,8 @@ function exerciseScheduledMatching(Cache $cache): void
             ]);
             $si = $source === 'sayintentions' ? static fn (): array => $connection < 0 ? [] : [['flight_id' => $id + $connection, 'flight_icao' => $callsign,
                 'flight_plan_origin' => $route['departure'], 'flight_plan_destination' => $route['arrival'],
-                'aircraft_icao' => 'A319', 'airspeed' => $ground ? 0 : 210, 'altitude_agl' => $ground ? 0 : 10000,
+                'aircraft_icao' => 'A319', 'airspeed' => $ground ? 0 : 210, 'altitude_agl' => $missingHeight ? null : ($ground ? 0 : 10000),
+                'observed_at' => $stamp,
                 'lat' => $track['latitude'], 'lon' => $track['longitude'], 'altitude' => $track['altitude']]] : null;
             return $board->publish($map, $vamsys, new Vatsim($http, $cache, enabled: $source === 'vatsim', useStoredSnapshot: false),
                 ['EXV'], $report, 10, 8, $si, airports: $airports, now: $stamp,
@@ -1243,7 +1342,7 @@ function exerciseScheduledMatching(Cache $cache): void
                 'planless-fixture-' . $source, ['EXVOPS'], $cache);
             $hoppie->refreshPresence('EXVOPS', [$callsign => 'EXVOPS']);
             $hoppieRoute = $source === 'ivao' ? Hoppie::IVAO : Hoppie::VATSIM;
-            $panel = activeFlightsPanel($full, $routes, [$hoppieRoute => $hoppie], Config::load(__DIR__, useEnvironment: false), true);
+            $panel = activeFlightsPanel($full, $routes, [$hoppieRoute => $hoppie], fixtureConfig(), true);
             expect(substr_count($panel, '<tr') === 2 && str_contains($panel, '>Scheduled</td>'),
                 "$source: a Hoppie login does not relist a planless flight next to its scheduled booking.");
         }
@@ -1257,16 +1356,18 @@ function exerciseScheduledMatching(Cache $cache): void
                 && $preview['flights'][$key]['vamsys']['no_live_telex']
                 && !isset($board->snapshot(now: $now - 3)['flights'][$callsign]['vamsys']),
                 'Show one scheduled row with the booked destination while SI has none.');
-            $panel = activeFlightsPanel($preview, $routes, [], Config::load(__DIR__, useEnvironment: false), true);
+            $panel = activeFlightsPanel($preview, $routes, [], fixtureConfig(), true);
             $info = renderFlightInfo($key, $preview['flights'][$key], $preview['sources'], null, null, $now, false);
             foreach ([$panel, $info] as $html) {
                 expect(str_contains($html, 'class="provisional-match"')
-                    && str_contains($html, 'Provisional match. SI has not reported a destination.'),
+                    && str_contains($html, 'Provisional match. SayIntentions has not reported a destination.'),
                     'Explain provisional SI links in the list and flight info.');
             }
             $leg = $preview['flights'][$key]['vamsys'];
             $track = $partial + ['stamp' => $now, 'session' => 'sample', 'aircraft' => 'A319', 'on_ground' => false, 'ground_unknown' => true];
             expect(FlightMatching::canPreviewScheduled($leg, $track, $now, $source)
+                && FlightMatching::canPreviewScheduled($leg, ['arrival' => 'EDDF'] + $track, $now, $source)
+                && !FlightMatching::canPreviewScheduled($leg, ['arrival' => 'EGLL'] + $track, $now, $source)
                 && !FlightMatching::canPreviewScheduled($leg, ['aircraft' => 'A320'] + $track, $now, $source)
                 && !FlightMatching::canPreviewScheduled($leg, ['sample' => ['airborne' => true]] + $track, $now, $source)
                 && !FlightMatching::canPreviewScheduled($leg, ['on_ground' => true] + $track, $now, 'vatsim')
@@ -1276,6 +1377,23 @@ function exerciseScheduledMatching(Cache $cache): void
         $publish([], $now, ['departure' => 'EDDH', 'arrival' => 'EGLL']);
         expect(count(ActiveFlights::forFlightList($board->snapshot(now: $now, includeBookings: true))['flights']) === 2,
             "$source: a filed flight with a different destination stays separate.");
+        if ($source === 'sayintentions') {
+            $stamp = $now + 2;
+            expect($publish([], $stamp, $itinerary, missingHeight: true) === [],
+                'Matching route without height does not produce an operational association.');
+            $preview = $board->snapshot(now: $stamp, includeBookings: true);
+            $row = $preview['flights'][$key];
+            expect(array_keys($preview['flights']) === [$key] && $row[$source]['provisional']
+                && $row['vamsys']['phase'] === 'Scheduled' && !isset($row[$source]['sample']['phase'])
+                && $row['vamsys']['no_live_telex'], 'Keep the scheduled label when a matching SI track has no ground phase.');
+            $tooltip = 'SayIntentions: Online at ' . gmdate('H:i:s', $stamp) . ' UTC – Provisional match. Waiting for Pegasus position';
+            expect(str_contains(activeFlightsPanel($preview, $routes, [], fixtureConfig(), true), $tooltip)
+                && str_contains(renderFlightInfo($key, $row, $preview['sources'], null, null, $stamp, false), $tooltip),
+                'Show the source timestamp and reason for a provisional scheduled match in both views.');
+            $publish([], $now + 3, $itinerary, false, connection: 1, missingHeight: true);
+            expect(count($board->snapshot(now: $now + 3, includeBookings: true)['flights']) === 2,
+                'High airspeed prevents a scheduled preview even without a height report.');
+        }
         // The airborne namesake and subsequent parked pilot have different sessions.
         $publish([], $now + 5, $itinerary, false, connection: 1);
         expect(count($board->snapshot(now: $now + 5, includeBookings: true)['flights']) === 2, "$source: an airborne track stays separate.");
@@ -1294,7 +1412,8 @@ function exerciseScheduledMatching(Cache $cache): void
         $live = ['bookingId' => $id, 'booking' => ['callsign' => $callsign, 'network' => $network],
             'departureAirport' => ['icao' => 'EDDH'], 'arrivalAirport' => ['icao' => 'EDDF'], 'aircraft' => ['code' => 'A319'],
             'progress' => ['currentPhase' => 'Preflight', 'groundSpeed' => 0]];
-        expect($publish([$live], $now + 20, $itinerary) === [], "$source: Pegasus tracking without a position cannot confirm.");
+        expect($publish([$live], $now + 20, $itinerary, missingHeight: $source === 'sayintentions') === [],
+            "$source: Pegasus tracking without a position cannot confirm.");
         $snap = $board->snapshot(now: $now + 20, includeBookings: true);
         expect(count($snap['flights']) === 1 && isset($snap['flights'][$callsign][$source])
             && $snap['flights'][$callsign]['vamsys']['no_live_telex'], "$source: keep a provisional display while awaiting coordinates.");
@@ -1371,7 +1490,7 @@ function exerciseScheduledMatching(Cache $cache): void
         $hoppie = new Hoppie(new FakeHttp([$ping => ['ok {EXVOPS ' . $callsign . '}']]),
             'arrived-fixture-' . $source, ['EXVOPS'], $cache, network: $hoppieRoute);
         $hoppie->refreshPresence('EXVOPS', [$callsign => 'EXVOPS']);
-        $panel = activeFlightsPanel($snap, $routes, [$hoppieRoute => $hoppie], Config::load(__DIR__, useEnvironment: false), true);
+        $panel = activeFlightsPanel($snap, $routes, [$hoppieRoute => $hoppie], fixtureConfig(), true);
         expect(substr_count($panel, '<tr') === 2, "$source: Hoppie presence does not duplicate the merged Arrived row.");
 
         $publish([], $now + 140, $itinerary, true, $destination);
@@ -1418,6 +1537,16 @@ function exerciseScheduledMatching(Cache $cache): void
             expect(count($list['flights']) === 1 && !empty($badges[$source]['provisional'])
                 && str_contains($badges[$source]['tooltip'], 'position update')
                 && !isset($list['flights'][$callsign][$source]), "$source: preview only, without attaching telemetry.");
+            $info = renderFlightInfo($callsign, $list['flights'][$callsign], $list['sources'], null, null, $now + 180, false);
+            $tracker = $source === 'vatsim' ? 'https://vatsim-radar.com/?pilot=' . $id : Ivao::trackingUrl($callsign);
+            expect(str_contains($info, 'data-state="online" href="' . $tracker . '"')
+                && str_contains($info, 'class="provisional-match"')
+                && str_contains($info, 'Provisional match. Waiting for another position update.'),
+                "$source: keep the provisional tracker link and yellow question mark while awaiting a position update.");
+            ob_start();
+            renderFlightNetworks([$source => $badges[$source]], []);
+            expect(str_contains(ob_get_clean(), 'Waiting for another position update. Tracking link unavailable.'),
+                "$source: use a single period in the tooltip if the tracker link is unavailable.");
             $live['progress']['groundSpeed'] = 0;
             $second = $publish([$live], $now + 240, $itinerary, true, $position, 70);
             $joined = $board->snapshot(now: $now + 240)['flights'];
@@ -1496,8 +1625,8 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
     $arrivalHttp = new FakeHttp([
         'Hoppie ping' => ["ok {{$station} {$callsign}}"], 'Hoppie telex' => ['ok'],
         'VATSIM feed' => [['pilots' => [], 'atis' => [
-            ['callsign' => 'EGLL_D_ATIS', 'text_atis' => ['DEP RWY 27L']],
-            ['callsign' => 'EGLL_A_ATIS', 'text_atis' => ['EXPECT ILS APCH RWY 27R']],
+            ['callsign' => 'EGLL_D_ATIS', 'text_atis' => ['DEP RWY 27L. TRL 80']],
+            ['callsign' => 'EGLL_A_ATIS', 'text_atis' => ['EXPECT ILS APCH RWY 27R', 'TRL FL070']],
         ]]],
         'VATSIM METAR' => ['METAR EGLL 242150Z 26009KT CAVOK 09/06 Q1022'],
     ]);
@@ -1518,7 +1647,7 @@ function exercisePendingAutomatic(string $directory, Settings $settings, Cache $
     $arrivals->run([$station], [$flight(9301, 'Arriving'), $flight(9302, 'Taxiing to gate'), $flight(9303, 'Arriving')]);
     $arrinfo = $arrivalHttp->calls[3]['form']['packet'] ?? '';
     expect(count($arrivalHttp->calls) === 4 && str_contains($arrinfo, 'RWY   27R') && !str_contains($arrinfo, '09L')
-        && str_contains($arrinfo, 'ETA   1417Z')
+        && str_contains($arrinfo, 'ETA   1417Z') && str_contains($arrinfo, "Q1022\nTRL   FL070")
         && $log->deferredAutomatic('arrival:9301')['body'] === $arrinfo
         && $log->deferredAutomatic('arrival:9301')['status'] === 'sent'
         && $log->deferredAutomatic('arrival:9302')['status'] === 'expired'
@@ -1534,12 +1663,12 @@ function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \
     $controller = static fn (string $callsign, string $text): array => ['callsign' => $callsign, 'atis' => ['lines' => [$text]]];
     $http = new FakeHttp([
         'IVAO feed' => [['clients' => ['pilots' => [], 'atcs' => [
-            $controller('EDDF_D_ATIS', 'RWY 25C 18'),
-            $controller('EDDF_A_ATIS', 'RNP X APCH RWY 25L'),
+            $controller('EDDF_D_ATIS', 'RWY 25C 18. TL 70'),
+            $controller('EDDF_A_ATIS', 'RNP X APCH RWY 25L. TRANSITION LEVEL FL080'),
             $controller('EDDF_TWR', 'ARR RWY 25R DEP RWY 25C'),
-            $controller('EDDH_D_ATIS', 'RWY 23'),
-            $controller('EGLL_N_TWR', 'ARR RWY 27 DEP RWY 09'),
-            $controller('EGLL_S_TWR', 'ARR RWY 27 DEP RWY 27'),
+            $controller('EDDH_D_ATIS', 'RWY 23. TRL 60'),
+            $controller('EGLL_N_TWR', 'ARR RWY 27 DEP RWY 09. TL 70'),
+            $controller('EGLL_S_TWR', 'ARR RWY 27 DEP RWY 27. TL 80'),
         ]]]],
         'VATSIM METAR' => [
             'METAR EDDF 242150Z 26009KT CAVOK 09/06 Q1022',
@@ -1554,11 +1683,15 @@ function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \
     $arrivals = new Arrivals(null, $vatsim, $hoppie, $settings, $delivery, Config::load($directory, useEnvironment: false),
         $routes, null, $report, ivao: $ivao);
     $departures = new Departures($vatsim, new Airports($http, $cache), $hoppie, $settings, $delivery, $routes, $report, ivao: $ivao);
-    expect(str_contains($arrivals->message('EXV', 'EXV103', 'EDDF', []), 'RWY   25L')
-        && str_contains($departures->message('EXV', 'EXV103', 'EDDF', ['source' => 'IVAO'], []), 'RWY   25C, 18')
-        && str_contains($arrivals->message('EXV', 'EXV103', 'EDDH', []), 'RWY   BY ATC'),
-        'Use each dedicated IVAO ATIS in its own direction and retain BY ATC when only the other direction is available.');
+    $arrival = $arrivals->message('EXV', 'EXV103', 'EDDF', [], singleLine: true);
+    $departure = $departures->message('EXV', 'EXV103', 'EDDF', ['source' => 'IVAO'], []);
+    $withoutArrivalAtis = $arrivals->message('EXV', 'EXV103', 'EDDH', []);
+    expect(str_contains($arrival, 'RWY 25L') && str_contains($arrival, 'Q1022 / TRL FL080 /')
+        && str_contains($departure, 'RWY   25C, 18') && !str_contains($departure, 'TRL')
+        && str_contains($withoutArrivalAtis, 'RWY   BY ATC') && !str_contains($withoutArrivalAtis, 'TRL'),
+        'Use arrival ATIS for TRL, including single-line output, and ignore departure-only transition levels.');
     expect($ivao->runways('EGLL', 'arr') === '27' && $ivao->runways('EGLL', 'dep') === 'BY ATC'
+        && $ivao->atisInfo('EGLL', 'arr')['transitionLevel'] === null
         && array_column($http->calls, 'service') === ['IVAO feed', 'VATSIM METAR', 'VATSIM METAR'],
         'Reuse a single IVAO feed and leave conflicting controller runway assignments to ATC.');
 }
@@ -1588,7 +1721,7 @@ function exerciseCpdlcLogonNotice(Settings $settings, Cache $cache, OpsLog $log,
     expect($log->history('OTHER350', ['EXVOPS']) === [], 'Ignore incoming TELEX and CPDLC from foreign callsigns.');
 
     $sent = array_values(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'Hoppie telex'));
-    $notice = "SYSINFO FROM EXVOPS\n\nCPDLC LOGON TO COMPANY\nNOT POSSIBLE. INSTEAD\nSEND *START* VIA TELEX\n\nEND";
+    $notice = "SYSINFO FROM EXVOPS\n\nCPDLC LOGON TO COMPANY\nNOT POSSIBLE. INSTEAD\nSEND *START* VIA TELEX.\n\nEND";
     expect(count($sent) === 2, 'The repeated request inside the cooldown and other CPDLC do not trigger notices.');
     foreach ($sent as $message) {
         expect($message['form']['packet'] === $notice && $message['form']['from'] === 'EXVOPS'
@@ -1720,11 +1853,68 @@ function exerciseFlightPhases(Cache $cache): void
     $hamburg = ['latitude' => 53.6304, 'longitude' => 9.9882];
     $heathrow = ['latitude' => 51.47, 'longitude' => -0.4619];
     $parked = $estimate(0, $hamburg + ['altitude' => 53, 'groundspeed' => 0]);
-    $push = $estimate(20, $hamburg + ['altitude' => 53, 'groundspeed' => 3], $parked);
-    $hold = $estimate(40, $hamburg + ['altitude' => 53, 'groundspeed' => 0], $push);
-    expect(!isset($parked['off_blocks_at']) && $hold['off_blocks_at'] === $now + 20
-        && !isset($estimate(50, $hamburg + ['altitude' => 53, 'groundspeed' => 0],
-            ['identity' => ['new']] + $hold)['off_blocks_at']), 'Keep first movement through taxi stops, reset on a new flight.');
+    $push = $estimate(20, ['latitude' => 53.63045, 'altitude' => 53, 'groundspeed' => 3] + $hamburg, $parked);
+    $rolling = ['latitude' => 53.63065, 'altitude' => 53, 'groundspeed' => 5] + $hamburg;
+    $repeat = $estimate(20, $rolling, $push);
+    $confirmed = $estimate(40, $rolling, $push);
+    $hold = $estimate(50, ['groundspeed' => 0] + $rolling, $confirmed);
+    expect(!isset($push['confirmed_off_blocks_at']) && $repeat === $push && $hold['confirmed_off_blocks_at'] === $now + 20
+        && !isset($estimate(55, $rolling, ['identity' => ['new']] + $hold)['confirmed_off_blocks_at']),
+        'Use the first movement after a distinct taxi fix confirms it, retain it at taxi stops, and reset it for a new flight.');
+    $jumped = ['latitude' => 53.65] + $rolling;
+    $jump = $estimate(40, $jumped, $push);
+    expect(!isset($estimate(60, ['groundspeed' => 0] + $jumped, $jump)['confirmed_off_blocks_at'])
+        && !isset($estimate(201, $rolling, $push)['confirmed_off_blocks_at']),
+        'A reposition or a gap in telemetry cannot confirm an earlier movement.');
+    $tracker = ['sample' => $hold];
+    $preflight = ['vamsys' => ['session' => '501', 'departure' => 'EDDH', 'arrival' => 'EGLL', 'phase' => 'Preflight',
+        'off_blocks_at' => $hold['confirmed_off_blocks_at'], 'off_blocks_confirmed' => true, 'off_source' => 'VATSIM'], 'vatsim' => $tracker];
+    $map = ['bookingId' => 501, 'booking' => ['callsign' => 'EXV501'], 'departureAirport' => ['icao' => 'EDDH'],
+        'arrivalAirport' => ['icao' => 'EGLL'], 'progress' => ['currentPhase' => 'Pushing Back',
+            'atd' => gmdate(DATE_ATOM, $now + 100)]];
+    $vamsys = new Vamsys(new FakeHttp([]), $cache, 'fixture-pushback', 'fixture-secret', 'ops:read');
+    $report = static fn (string $message) => throw new RuntimeException($message);
+    $feeds = new FlightFeeds(['EXV501' => $preflight], ['EXV'], $report, $now + 120, 10, 8);
+    $feeds->readVamsys([$map], $vamsys);
+    $pushback = $feeds->rows['EXV501'] + ['vatsim' => $tracker];
+    $observed = FlightForecast::actualDeparture($pushback);
+    expect(FlightForecast::actualDeparture($preflight) === null
+        && $observed === ['label' => 'AOBT', 'value' => gmdate('Hi\Z', $now + 20)]
+        && FlightForecast::source($pushback, $observed['label']) === 'VATSIM'
+        && FlightForecast::offBlocksAt(['vamsys' => $pushback['vamsys']]) === $now + 20,
+        'Release the earlier confirmed network time after Pegasus leaves preflight and retain it across a feed gap.');
+    $legacy = ['vamsys' => array_diff_key($pushback['vamsys'], ['off_blocks_confirmed' => true]),
+        'vatsim' => ['sample' => ['off_blocks_at' => $now + 20]]];
+    expect(FlightForecast::offBlocksAt($legacy) === $now + 120 && FlightForecast::source($legacy, 'AOBT') === 'vAMSYS',
+        'An earlier unconfirmed observation from an old snapshot cannot displace a Pegasus report.');
+    $oldFix = $pushback;
+    $oldFix['vamsys']['off_blocks_at'] = $oldFix['vatsim']['sample']['confirmed_off_blocks_at'] = $now - 61;
+    expect(FlightForecast::offBlocksAt($oldFix) === $now + 120,
+        'Ignore both live and cached network movement more than three minutes before Pegasus pushback.');
+    $nearby = ['ivao' => ['sample' => ['confirmed_off_blocks_at' => $now - 60]]] + $oldFix;
+    expect(FlightForecast::offBlocksObservation($nearby) === ['stamp' => $now - 60, 'source' => 'IVAO'],
+        'Accept a confirmed IVAO observation within the same timing window.');
+    $nearby['ivao']['provisional'] = true;
+    expect(FlightForecast::offBlocksAt($nearby) === $now + 120,
+        'A provisional network match cannot refine the Pegasus observation.');
+    $nearby['vatsim']['sample']['confirmed_off_blocks_at'] = $now + 130;
+    expect(FlightForecast::offBlocksAt($nearby) === $now + 120,
+        'Keep the earlier Pegasus pushback when network movement was confirmed later.');
+    $map['progress']['currentPhase'] = 'Taxiing to runway';
+    $feeds = new FlightFeeds(['EXV501' => $pushback], ['EXV'], $report, $now + 180, 10, 8);
+    $feeds->readVamsys([$map], $vamsys);
+    $tracksWithTakeoff = ['vatsim' => ['sample' => ['takeoff_at' => $now + 200, 'airborne' => true] + $hold]];
+    $timesWithAtd = new FlightTimes(new Flight($feeds->rows['EXV501'] + $tracksWithTakeoff), true);
+    expect($feeds->rows['EXV501']['vamsys']['vamsys_off_blocks_at'] === $now + 120
+        && $timesWithAtd->details['AOBT']['value'] === gmdate('Hi\Z', $now + 20)
+        && str_contains($timesWithAtd->details['AOBT']['description'], 'Source: VATSIM')
+        && $timesWithAtd->details['ATOT']['value'] === gmdate('Hi\Z', $now + 200),
+        'Retain the first Pegasus phase and nearby network AOBT when vAMSYS also reports ATD.');
+    $map['progress']['currentPhase'] = 'Climbing';
+    $feeds = new FlightFeeds([], ['EXV'], $report, $now + 200, 10, 8);
+    $feeds->readVamsys([$map], $vamsys);
+    expect(FlightForecast::actualDeparture($feeds->rows['EXV501'] + $tracksWithTakeoff) === null,
+        'A Pegasus flight first seen airborne has no observed gate departure.');
     $departing = $estimate(60, $hamburg + ['altitude' => 53, 'groundspeed' => 80], $parked);
     $justAirborne = $estimate(90, ['latitude' => 53.59, 'longitude' => 9.95, 'altitude' => 1800, 'groundspeed' => 185], $departing);
     $climbing = $estimate(120, ['latitude' => 53, 'longitude' => 9, 'altitude' => 15000, 'groundspeed' => 240], $departing);
@@ -1744,9 +1934,14 @@ function exerciseFlightPhases(Cache $cache): void
         && $arrived['route_progress'] === 100
         && $estimate(540, ['altitude' => 15000, 'groundspeed' => 290])['route_progress'] === null,
         'Estimate route progress from position and show completion only after a confirmed arrival.');
-    expect($justAirborne['takeoff_at'] === $now + 90 && $cruise['takeoff_at'] === null && $taxi['off_blocks_at'] === $now + 60
-        && !isset($estimate(540, ['altitude' => 15000, 'groundspeed' => 290])['off_blocks_at']),
-        'Use the observed departure near the origin without inventing an actual departure time for an en route aircraft.');
+    $latePegasus = $legacy;
+    $latePegasus['vatsim']['sample'] = $justAirborne;
+    $lateTimes = new FlightTimes(new Flight($latePegasus), true);
+    expect($justAirborne['takeoff_at'] === $now + 90 && $cruise['takeoff_at'] === null
+        && !isset($justAirborne['confirmed_off_blocks_at']) && !isset($lateTimes->details['AOBT'])
+        && !isset($estimate(540, ['altitude' => 15000, 'groundspeed' => 290])['confirmed_off_blocks_at'])
+        && $lateTimes->details['ATOT']['value'] === gmdate('Hi\Z', $now + 90),
+        'A first fix on the takeoff roll and a Pegasus taxi report after observed takeoff cannot create an AOBT.');
     $sources = ['vatsim' => true, 'vamsys' => true];
     $times = static fn (array $row) => new FlightTimes(Flight::fresh($row, $sources), true);
     expect($times(['vatsim' => ['sample' => $parked, 'eobt' => '2315Z']])->departure['value'] === '2315Z'
@@ -2006,7 +2201,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         && str_contains($all, "PAGE 2/2\nFLIGHT  DEP  ARR  NETW")
         && !str_contains($all, '1234567') && !str_contains($all, 'OTHER1') && !str_contains($all, 'LEBL'),
         'Use names or source labels, preserve aligned routes and repeat the column headers on subsequent pages.');
-    expect(substr_count($all, "STANDINFO FROM EXV\n\nEGLL EXPECT 512A\nUKCP AUTO\nSUBJECT TO ATC") === 1
+    expect(substr_count($all, "STANDINFO FROM EXV\n\nEGLL EXPECT 512A.\nUKCP AUTO\nSUBJECT TO ATC") === 1
         && str_contains($all, 'GATE  512A') && array_count_values(array_column($http->calls, 'service'))['UKCP assignments'] === 1,
         'Share one UKCP lookup across ARRINFO without ATIS and duplicate STANDINFO requests.');
     expect($arrivals->assignedStand('EGLL', 'EXV401A') === null && $arrivals->assignedStand('EDDH', 'EXV401') === null,
@@ -2019,7 +2214,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     ]);
     $ivaoClient = new Hoppie($ivaoHttp, 'fixture-ivao', ['EXV'], network: Hoppie::IVAO);
     (new Requests($ivaoClient, $vatsim, ['EXV'], $report, $settings, $cache, arrivals: $arrivals))->poll('EXV');
-    expect(in_array(frameTelex('EXV', 'VATSIM UK ONLY', 'STANDINFO'), array_column(array_column($ivaoHttp->calls, 'form'), 'packet'), true),
+    expect(in_array(frameTelex('EXV', 'VATSIM UK ONLY.', 'STANDINFO'), array_column(array_column($ivaoHttp->calls, 'form'), 'packet'), true),
         'Never forward VATSIM stands to the same callsign on IVAO.');
     $cache->expire('ukcp-stands');
     $cache->expire('ukcp-stands-daily-refresh');
@@ -2134,6 +2329,14 @@ function exerciseViffUpdates(string $directory, Cache $cache, \Closure $report):
     $settings->setAutomaticAcars(true);
     $settings->setFleetFilter(false);
     $ops = new OpsLog($directory);
+    $sources = ['vatsim' => true, 'vamsys' => true];
+    $logon = gmdate('c', $now - 180);
+    $rows = [
+        'EXV500' => ['vamsys' => ['session' => 'slot-test-booking', 'network' => 'VATSIM', 'no_live_telex' => true] + $base],
+        'EXV500:vatsim' => ['vatsim' => ['session' => $logon, 'viff_session' => Viff::flightSession(['logon_time' => $logon] + $base)] + $base],
+    ];
+    $ops->registry()->sync($rows, $sources, $now);
+    $ops->useFlights(['flights' => $rows, 'sources' => $sources]);
     $vatsim = new Vatsim($http, $cache);
     $airports = new Airports($http, $cache);
     $hoppie = new Hoppie($http, 'test-logon', ['EXV']);
@@ -2155,9 +2358,9 @@ function exerciseViffUpdates(string $directory, Cache $cache, \Closure $report):
         'Use the public read-only callsign lookup and pause after an authorization failure.');
     $sends = array_values(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'Hoppie telex'));
     $packets = array_column(array_column($sends, 'form'), 'packet');
-    $footer = "\nADVS EOBT CHANGE VIA\nhttps://vats.im/vdgs";
+    $footer = "\nADVS TOBT CHANGE VIA\nhttps://vats.im/vdgs";
     $expected = ["TOBT  0935Z\nTSAT  0938Z\nCTOT  1010Z\nRWY   23\nSID   NOLGO2A", "TOBT  0936Z\nCTOT  1020Z\nRWY   24\nSID   NOLGO3A",
-        "ACDM NO MEASURE\nCTOT  1020Z", "ACDM NO MEASURE\nCTOT  1020Z", "TOBT  0940Z\nTSAT  0944Z\nRWY   05"];
+        "ACDM NO MEASURE.\nCTOT  1020Z", "ACDM NO MEASURE.\nCTOT  1020Z", "TOBT  0940Z\nTSAT  0944Z\nRWY   05"];
     expect($packets === array_map(static fn (string $body): string =>
         "SLOTINFO FROM EXV\n\nVIFF DEP UPDATE\n" . $body . $footer . "\n\nEND", $expected),
         'Only TSAT, CTOT and SID trigger updates. Include published TOBT, report non-CDM separately and suppress retries after uncertainty.');
@@ -2167,6 +2370,8 @@ function exerciseViffUpdates(string $directory, Cache $cache, \Closure $report):
             'The multiline vIFF TELEX uses at most 24 characters per line.');
     }
     $recorded = $ops->history('EXV500', ['EXV']);
+    expect(array_unique(array_column($recorded, 'operational_flight_id')) === [$rows['EXV500:vatsim']['vatsim']['ops_id']],
+        'Keep SLOTINFO on its exact VATSIM session while the vAMSYS match is pending.');
     expect(array_column($recorded, 'status') === ['unknown', 'sent', 'rejected', 'sent', 'sent'],
         'Log vIFF delivery results when Ops is enabled.');
 
@@ -2210,7 +2415,9 @@ function exerciseRuntimeStorage(string $directory): void
     $cache = new Cache($directory);
 
     $settings->setAutomaticAcars(false);
-    $settings->savePreferences('42', false, true, '', '', 50, 180);
+    $settings->saveNotificationPreference('42', 'alerts', false);
+    $settings->saveNotificationPreference('42', 'system_alerts', true);
+    $settings->savePreferences('42', '', '', 50, 180);
     $ops->record('EXV', 'EXV123', 'manual_in', 'Existing TELEX', 'received');
     expect($delivery->reserveArrival('42'), 'Reserve a delivery in the ACARS database.');
     $delivery->finishArrival('42', true);
@@ -2272,18 +2479,32 @@ function exerciseOperationalFlights(string $directory): void
         && $log->countHistory('EXV94', ['EXV'], $out, null, $id) === 2
         && count($log->history('EXV94', ['EXV'], flightId: $id)) === 2,
         'Reconnect, callsign change, alternate Hoppie address and diversion preserve history.');
-    $history = composerHistory($log, 'EXV94', ['EXV'], '?action=composer-history&ops_flight=' . $id, 1, 2, $out, flightId: $id);
-    expect(str_contains($history, 'FIRST LEG') && str_contains($history, 'ops_flight=' . $id),
-        'History pagination keeps the flight reference after an address change.');
+    $historyUrl = '?action=composer-history&ops_flight=' . $id;
+    $history = composerHistory($log, 'EXV94', ['EXV'], $historyUrl, 1, flightId: $id);
+    $older = composerHistory($log, 'EXV94', ['EXV'], $historyUrl, 1, through: $out, flightId: $id,
+        before: ['stamp' => $log->flightMessage($out)['stamp'], 'id' => $out]);
+    expect(str_contains($older['rows'], 'FIRST LEG') && $older['more'] === null && str_contains($history['more'], 'ops_flight=' . $id),
+        'Loading earlier messages keeps the flight reference after an address change.');
     $rows['EXV93']['vamsys']['session'] = 'b3';
     $registry->sync($rows, $sources, $now + 180);
     $board['flights'] = $rows;
     $log->useFlights($board);
     $next = $log->record('EXV', 'EXV94', 'manual_out', 'SECOND LEG', 'sent');
     $new = $log->flightMessage($next)['operational_flight_id'];
-    expect($new && $new !== $id && messageFlight($log->flightMessage($out), $board) === null
+    expect($new && $new !== $id && $log->flightMessage($out)['operational_flight_id'] === $id
+        && str_starts_with(messageFlight($log->flightMessage($out), $board)['tooltip'], 'Open current FLT INFO')
         && array_column($log->history('EXV94', ['EXV'], flightId: $new), 'id') === [$next],
         'Same ATC session with another booking starts a clean conversation.');
+    $log->record('EXV', 'EXV94', 'automatic_in', 'STANDINFO', 'received');
+    ob_start();
+    renderMessageRows($log->latest(['callsign' => 'EXV94']), ['EXV' => 'EXV'], flights: $board);
+    $messages = ob_get_clean();
+    expect(str_contains($messages, 'data-message-origin="automatic">Automatic</span>')
+        && str_contains($messages, 'data-message-origin="command">Command</span>')
+        && str_contains($messages, 'data-message-origin="manual">Manual</span>')
+        && str_contains($messages, 'aria-label="Open FLT INFO for EXV94"')
+        && str_contains($messages, 'aria-label="Open current FLT INFO for EXV94"'),
+        'Keep message origin badges when either kind of FLT INFO link is present.');
     expect(!FlightRegistry::draftMatches((string) $id, $new, $new)
         && !FlightRegistry::draftMatches((string) $id, $id, $new)
         && FlightRegistry::draftMatches((string) $new, $new, $new)
@@ -2304,7 +2525,116 @@ function exerciseOperationalFlights(string $directory): void
     }
 }
 
-function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $report, OpsLog $log): void
+function exercisePirepQueue(Cache $cache): void
+{
+    $http = new FakeHttp([
+        'vAMSYS OAuth' => [['access_token' => 'pirep-queue-fixture', 'expires_in' => 600]],
+        'vAMSYS PIREPs' => [
+            ['data' => [['id' => 123, 'type' => 'claim']]],
+            new ApiFailure('PIREPs unavailable', 503),
+            ['data' => []],
+        ],
+    ]);
+    $vamsys = new Vamsys($http, $cache, 'queue-fixture', 'test-secret', 'ops:read');
+    $vamsys->refreshPirepQueue();
+    expect(Vamsys::hasPendingPireps($cache, 'queue-fixture') && !Vamsys::hasPendingPireps($cache, 'other-airline'),
+        'A pending claim enables the PIREP indicator for the configured airline.');
+    $filters = Vamsys::PIREP_REVIEW_FILTER;
+    ksort($filters);
+    expect($http->calls[1]['query'] === ['page[size]' => Settings::DEFAULT_PAGE_SIZE, 'sort' => '-created_at,-id',
+        'filter[need_reply]' => 'false', 'filter[status]' => 'failed'],
+        'The worker warms the same newest-first pending list that dispatchers use.');
+    $key = 'vamsys-pireps:' . hash('sha256', json_encode(['queue-fixture', 'ops:read', '', Settings::DEFAULT_PAGE_SIZE, '', $filters],
+        JSON_THROW_ON_ERROR));
+    $fresh = $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', $filters);
+    expect(count($http->calls) === 2 && !isset($fresh['fallback']), 'Reuse the cached list for five minutes.');
+
+    $fresh['received'] = time() - Vamsys::PIREP_LIST_REFRESH;
+    $cache->store($key, $fresh, Vamsys::PIREP_LIST_MAX_AGE - Vamsys::PIREP_LIST_REFRESH);
+    $cache->expire($key . ':retry');
+    $fallback = $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', $filters);
+    expect(isset($fallback['fallback']) && $fallback['data'] === $fresh['data'] && $fallback['received'] === $fresh['received'],
+        'A provider outage preserves the last success and its original retrieval time.');
+    $vamsys->refreshPirepQueue();
+    expect(count($http->calls) === 3 && Vamsys::hasPendingPireps($cache, 'queue-fixture'),
+        'Keep the pending indicator and wait before another provider attempt during an outage.');
+
+    $fresh['received'] = time() - Vamsys::PIREP_LIST_MAX_AGE;
+    $cache->store($key, $fresh, 1);
+    try {
+        $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', $filters);
+        expect(false, 'An outage must not return PIREPs older than 30 minutes.');
+    } catch (ApiFailure $error) {
+        expect($error->status === 503, 'Retry later when the failed refresh has no usable cached results.');
+    }
+    $vamsys->invalidatePirepLists();
+    $vamsys->refreshPirepQueue();
+    expect(count($http->calls) === 4 && !Vamsys::hasPendingPireps($cache, 'queue-fixture'),
+        'A review invalidates the existing list and retry lease immediately, and an empty queue clears the indicator.');
+
+    $pending = ['id' => 123, 'status' => 'failed', 'need_reply' => false];
+    $awaiting = ['need_reply' => true] + $pending;
+    $http = new FakeHttp([
+        'vAMSYS OAuth' => [['access_token' => 'pirep-refresh-fixture', 'expires_in' => 600]],
+        'vAMSYS PIREPs' => [['data' => [$pending]], ['data' => [$pending]], ['data' => [$awaiting]]],
+    ]);
+    $vamsys = new Vamsys($http, $cache, 'pirep-refresh-fixture', 'test-secret', 'ops:read');
+    $fresh = $vamsys->pireps(10, '', []);
+    $vamsys->pireps(10, '', [], refresh: true);
+    expect(count($http->calls) === 2, 'Clearing PIREP filters reuses a list younger than 30 seconds.');
+    $cache->store('vamsys-pireps:' . $fresh['page_key'], ['received' => time() - 31] + $fresh, Vamsys::PIREP_LIST_MAX_AGE);
+    $vamsys->pireps(10, '', []);
+    expect(count($http->calls) === 2, 'Background PIREP refresh still waits five minutes.');
+    $vamsys->pireps(10, '', [], refresh: true);
+    expect(count($http->calls) === 3, 'Clearing filters can refresh a PIREP list older than 30 seconds.');
+
+    $vamsys->invalidateChangedPirepLists($fresh['page_key'], $pending);
+    $vamsys->pireps(10, '', []);
+    expect(count($http->calls) === 3, 'Opening a PIREP with the same status does not invalidate its list.');
+    $vamsys->invalidateChangedPirepLists($fresh['page_key'], $awaiting);
+    $updated = $vamsys->pireps(10, '', []);
+    expect($updated['page_key'] !== $fresh['page_key'] && $updated['data'] === [$awaiting],
+        'Opening a PIREP that now needs a reply invalidates the cached list immediately.');
+}
+
+function exerciseFlightObservations(Cache $cache): void
+{
+    $now = time();
+    $takeoff = $now - 3600;
+    $observations = new FlightObservations($cache);
+    $sources = ['vatsim' => true, 'vamsys' => true];
+    $track = ['callsign' => 'EXV750', 'pilot_id' => '456', 'session' => 'original', 'departure' => 'EDDF',
+        'arrival' => 'EGLL', 'stamp' => $now - 1200, 'sample' => ['takeoff_at' => $takeoff, 'phase' => 'Cruising', 'distance' => 130]];
+    $match = ['key' => 'EXV750', 'session' => 'original', 'ready' => true];
+    $history = ['vatsim' => [750 => $match]];
+    $observations->record($sources, ['vatsim' => ['EXV750' => $track]], $history, $history, [750 => ['flight_id' => 24]], $now - 1200);
+    $observations->record($sources, [], [], $history, [], $now - 900);
+    expect($observations->duration('750', $now - 900) === null, 'A disconnect does not complete the flight.');
+
+    $resumed = ['session' => 'new-login', 'stamp' => $now - 600, 'sample' => ['phase' => 'Cruising', 'distance' => 90]] + $track;
+    $history = ['vatsim' => [750 => ['session' => 'new-login'] + $match]];
+    $observations->record($sources, ['vatsim' => ['EXV750' => $resumed]], $history, $history, [750 => ['flight_id' => 24]], $now - 600);
+    $summary = $cache->cached('ops-flight-observation:750:vatsim');
+    expect(($summary['takeoff_at'] ?? null) === $takeoff && ($summary['distance'] ?? null) === 90,
+        'A confirmed reconnect records the latest observation and carries forward the takeoff.');
+
+    $landed = ['stamp' => $now, 'sample' => ['landing_at' => $now, 'phase' => 'Arrived']] + $resumed;
+    $namesake = ['pilot_id' => '987'] + $landed;
+    $observations->record($sources, ['vatsim' => ['EXV750' => $namesake]], [], $history, [], $now);
+    expect($observations->duration('750', $now) === null, 'A different pilot on the old callsign cannot provide the landing.');
+    $observations->record($sources, ['vatsim' => ['EXV750' => $landed]], [], $history, [], $now);
+    $duration = ['seconds' => 3600, 'network' => 'VATSIM'];
+    expect($observations->duration('750', $now) === $duration,
+        'A landing from the previously confirmed session completes the estimate even after vAMSYS disappears.');
+
+    $onGate = ['stamp' => $now + 1800] + $landed;
+    $observations->record($sources, ['vatsim' => ['EXV750' => $onGate]], $history, $history, [750 => ['flight_id' => 24]], $now + 1800);
+    expect($observations->duration('750', $now + 86399) === $duration && $observations->duration('750', $now + 86400) === null,
+        'Completed flight timing expires 24 hours after landing even if the network connection stays active.');
+    $cache->expire('ops-flight-observation:750:vatsim');
+}
+
+function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $report, OpsLog $log, Settings $settings): void
 {
     $cache->expire('vatsim');
     $now = time();
@@ -2344,11 +2674,13 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         static fn (): array => SayIntentions::flights($http, 'tracker-fixture'), sayTelexEnabled: true,
         airports: new Airports(new FakeHttp(['OurAirports catalogue' => [
             "icao_code,latitude_deg,longitude_deg,elevation_ft\nEDDF,50.0379,8.5622,364\nEGLL,51.47,-0.45,83\n",
-        ]]), $cache), now: $now, registry: $log->registry());
+        ]]), $cache), now: $now, registry: $log->registry(), observations: new FlightObservations($cache));
     $flights = $board->snapshot()['flights'];
     $ids = array_column($flights['EXV123'], 'ops_id');
     expect(count($ids) === 3 && count(array_unique($ids)) === 1,
         'All three confirmed sources share one persisted ID after publication and cache reload.');
+    expect(($cache->cached('ops-flight-observation:654:vatsim')['session'] ?? null) === $logon,
+        'Publishing a confirmed flight also records its latest network observation for PIREP review.');
     $liveSources = ['vatsim' => true, 'vamsys' => true, 'sayintentions' => true];
     expect((new FlightTimes(Flight::fresh($flights['EXV123'], $liveSources)))->departure['value'] === '2350Z',
         'Use the filed EOBT when vIFF has no known TOBT for this flight.');
@@ -2423,20 +2755,21 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     expect(!empty($preview['noPlan']) && str_contains($preview['tooltip'], 'waiting for flight plan'),
         'Distinguish a possible planless match from confirmed connectivity.');
     foreach (['vatsim' => 'VATSIM', 'ivao' => 'IVAO'] as $source => $name) {
-        $track = ['callsign' => 'EXV521', 'has_flight_plan' => false, 'cid' => 123456];
+        $track = ['callsign' => 'EXV521', 'has_flight_plan' => false, 'cid' => 123456, 'observed_at' => $now - 15];
         $row = ['vamsys' => ['callsign' => 'EXV521', 'network' => $name], $source => $track];
         $snapshot = ['updated' => $now, 'sources' => $atcSources, 'flights' => ['EXV521' => $row,
             'EXV522' => [$source => ['callsign' => 'EXV522'] + $track]]];
-        $panel = activeFlightsPanel($snapshot, ['EXV' => 'EXV'], [], Config::load(__DIR__, useEnvironment: false), false);
+        $panel = activeFlightsPanel($snapshot, ['EXV' => 'EXV'], [], fixtureConfig(), false);
         $info = renderFlightInfo('EXV521', $row, $atcSources, null, null, $now, false);
         foreach ([$panel, $info] as $html) {
-            expect(str_contains($html, "$name: Online – No flight plan available") && str_contains($html, '<svg class="missing-plan"')
+            expect(str_contains($html, "$name: Online at " . gmdate('H:i:s', $now - 15) . ' UTC – No flight plan available')
+                && str_contains($html, '<svg class="missing-plan"')
                 && !str_contains($html, '>No FPL<')
                 && !str_contains($html, 'EXV522'), 'Show planless connectivity only for the existing flight.');
         }
         expect(str_contains($info, 'data-state="online" href="https://'), 'Keep the tracker link for a connected pilot.');
         $snapshot['sources'][$source] = false;
-        $stale = activeFlightsPanel($snapshot, [], [], Config::load(__DIR__, useEnvironment: false), false);
+        $stale = activeFlightsPanel($snapshot, [], [], fixtureConfig(), false);
         expect(str_contains($stale, "$name: Unknown") && !str_contains($stale, 'missing-plan'), 'A stale feed cannot confirm a planless login.');
         $row[$source]['has_flight_plan'] = true;
         expect(!isset(flightNetworks($row, $atcSources, null)[$source]['noPlan']), 'Remove the badge when the flight plan appears.');
@@ -2446,36 +2779,28 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     $ivaoOffline = flightNetworks($ivaoBooking, $atcSources, null);
     $ivaoUnavailable = flightNetworks($ivaoBooking, array_replace($atcSources, ['ivao' => false]), null);
     $ivaoDisabled = flightNetworks($ivaoBooking, ['vatsim' => true, 'vamsys' => true], null);
-    expect($ivaoLive['ivao']['status'] === 'Online' && $ivaoLive['ivao']['label'] === 'VATSIM/IVAO'
-        && $ivaoLive['ivao']['active'] === 'ivao' && !isset($ivaoLive['vatsim'])
-        && $ivaoOffline['ivao']['status'] === 'Offline' && !isset($ivaoOffline['vatsim'])
-        && $ivaoUnavailable['ivao']['status'] === 'Unknown' && !isset($ivaoDisabled['ivao'])
-        && $ivaoDisabled['vatsim']['status'] === 'Offline',
-        'Show only the relevant enabled ATC network using the live feed or booking.');
-    $combined = flightNetworks([], $atcSources, null)['vatsim-ivao'];
-    $partial = flightNetworks([], array_replace($atcSources, ['ivao' => false]), null)['vatsim-ivao'];
-    expect($combined['status'] === 'Offline' && $combined['label'] === 'VATSIM/IVAO' && $partial['status'] === 'Unknown'
-        && $partial['tooltip'] === 'VATSIM: Offline · IVAO: Unknown'
-        && flightNetworks([], ['vatsim' => true], null)['vatsim']['status'] === 'Offline',
-        'Use a combined status for two unassigned networks and the individual status when only one feed is enabled.');
-    expect(array_keys(flightNetworks($ivaoBooking, ['vamsys' => true], null, false)) === ['vamsys'],
-        'Hide Hoppie and both disabled networks on the flight-only dashboard.');
+    expect($ivaoLive['ivao']['status'] === 'Online' && !isset($ivaoLive['vatsim'])
+        && $ivaoOffline['ivao']['status'] === 'Offline' && $ivaoOffline['vatsim']['status'] === 'Offline'
+        && $ivaoUnavailable['ivao']['status'] === 'Unknown' && $ivaoUnavailable['vatsim']['status'] === 'Offline'
+        && !isset($ivaoDisabled['ivao']) && $ivaoDisabled['vatsim']['status'] === 'Offline',
+        'Show only the live ATC network when connected and separate statuses for the configured networks otherwise.');
+    expect(array_column(flightNetworks($ivaoBooking, $atcSources + ['sayintentions' => true], null), 'label')
+        === ['vAMSYS', 'VATSIM', 'IVAO', 'Hoppie', 'SayIntentions'], 'Display network labels in the same order in both views.');
+    expect(array_column(flightNetworks($ivaoBooking, ['vamsys' => true], null), 'status', 'label') === ['vAMSYS' => 'Online', 'Hoppie' => 'Unknown'],
+        'Keep the Hoppie badge on the flight-only dashboard.');
     ob_start();
     renderFlightConnections('EXV124', $ivaoBooking + ['ivao' => []], $atcSources, 'offline', [], [], Hoppie::IVAO);
     $briefing = ob_get_clean();
     expect(str_contains($briefing, 'class="flight-connection button" data-state="online" href="https://webeye.ivao.aero/?callsign=EXV124"')
-        && str_contains($briefing, 'data-state="offline" type="button" disabled title="VATSIM: Offline"')
-        && !str_contains($briefing, 'VATSIM/IVAO'),
-        'Link to the online network and disable the button for the offline network.');
+        && !str_contains($briefing, 'VATSIM'),
+        'Only display and link to the online ATC network.');
     ob_start();
     renderFlightConnections('EXV124', [], ['vatsim' => false], null, [], []);
     expect(str_contains(ob_get_clean(), 'data-state="unknown" type="button" disabled title="VATSIM: Unknown"'),
         'Show an unknown network status without offering an unverified tracking link.');
-    $separate = flightNetworks(['vatsim' => [], 'ivao' => []], $atcSources, null, false, combineAtcNetworks: false);
-    expect($separate['vatsim'] === ['label' => 'VATSIM', 'status' => 'Online']
-        && $separate['ivao'] === ['label' => 'IVAO', 'status' => 'Offline']
-        && array_keys(flightNetworks($ivaoBooking, ['vatsim' => true, 'vamsys' => true], null, false, combineAtcNetworks: false))
-        === ['vamsys', 'vatsim'], 'Mark at most one ATC network online and omit disabled network feeds.');
+    $bothLive = flightNetworks(['vatsim' => [], 'ivao' => []], $atcSources, null);
+    expect($bothLive['vatsim']['status'] === 'Online' && !isset($bothLive['ivao']),
+        'Keep the flight display’s VATSIM precedence if both tracks are present.');
     $radioBriefing = renderFlightInfo('EXV124', ['vatsim' => $flights['EXV123']['vatsim'],
         'sayintentions' => []], ['vatsim' => true, 'sayintentions' => true], null, null, $now, false);
     $silentBriefing = renderFlightInfo('EXV124', ['ivao' => [], 'vatsim' => ['frequencies' => ['121.900']], 'sayintentions' => []],
@@ -2510,8 +2835,12 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         'EXV124:ivao' => ['ivao' => []],
     ]];
     ob_start();
-    renderActiveFlights($snapshot, $routes, [Hoppie::VATSIM => $hoppie], Config::load(__DIR__, useEnvironment: false), true);
+    renderActiveFlights($snapshot, $routes, [Hoppie::VATSIM => $hoppie], fixtureConfig(), true);
     $dashboard = ob_get_clean();
+    $presence = hoppiePresence([Hoppie::VATSIM => $hoppie], 'EXVOPS', 'EXV123');
+    expect($presence['status'] === 'online' && is_int($presence['observed_at'])
+        && str_contains($dashboard, 'Hoppie: Online at ' . gmdate('H:i:s', $presence['observed_at']) . ' UTC'),
+        'Use the cached Hoppie presence check timestamp on the Flights page.');
     expect(str_contains($dashboard, 'data-flight-info="EXV123"')
         && str_contains($dashboard, 'data-flight-info="EXV124:ivao"')
         && str_contains($dashboard, 'aircraft=EXV123">TELEX</a>'),
@@ -2537,13 +2866,13 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     $publicTimings = ['updated' => $now, 'sources' => ['vamsys' => true, 'vatsim' => true], 'flights' => [
         'EXV701' => ['vamsys' => ['taxi_in' => 8, 'taxi_out' => 10, 'std' => '2350Z', 'sta' => '0130Z', 'eta' => '0145Z'],
             'vatsim' => ['eobt' => '0005Z']],
-        'EXV702' => ['vamsys' => ['std' => '2350Z', 'sta' => '0130Z', 'atd' => '0005Z', 'ata' => '0125Z', 'landed' => true]],
+        'EXV702' => ['vamsys' => ['std' => '2350Z', 'sta' => '0130Z', 'vamsys_off_blocks_at' => 300, 'ata' => '0125Z', 'landed' => true]],
         'EXV703' => ['vatsim' => ['taxi_in' => 8, 'sample' => ['airborne' => true], 'filed_eta' => '0140Z']],
     ]];
     $times = array_column(PublicFlights::response($publicTimings, $routes, false)['flights'], null, 'callsign');
     expect($times['EXV701']['departure_time'] === ['kind' => 'ETD', 'utc' => '0005Z']
         && $times['EXV701']['arrival_time'] === ['kind' => 'STA', 'utc' => '0130Z']
-        && $times['EXV702']['departure_time'] === ['kind' => 'ATD', 'utc' => '0005Z']
+        && $times['EXV702']['departure_time'] === ['kind' => 'ATD', 'utc' => '0005Z', 'observed' => true]
         && $times['EXV702']['arrival_time'] === ['kind' => 'ATA', 'utc' => '0125Z']
         && $times['EXV703']['departure_time'] === null && $times['EXV703']['arrival_time'] === ['kind' => 'ETA', 'utc' => '0148Z'],
         'Publish available flight times, calculate delays across midnight and omit an unobserved takeoff.');
@@ -2583,6 +2912,171 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
         && isset($mixed['flights']['EXV125']['vamsys'], $mixed['flights']['EXV124']['vatsim'])
         && !$mixedStale['sources']['vamsys'] && isset($mixedStale['flights']['EXV125']['vamsys']),
         'A successful VATSIM refresh preserves the last vAMSYS flight data and its age during an outage.');
+
+    $pilot = ['callsign' => 'EXV123', 'cid' => 1234567, 'logon_time' => $logon,
+        'latitude' => 50.0379, 'longitude' => 8.5622, 'altitude' => 364, 'groundspeed' => 0,
+        'flight_plan' => ['aircraft_short' => 'A319', 'departure' => 'EDDF', 'arrival' => 'EGLL']];
+    $tracker = ['flight_icao' => 'EXV123', 'flight_plan_origin' => 'EDDF', 'flight_plan_destination' => 'EGLL',
+        'lat' => 50.0379, 'lon' => 8.5622, 'airspeed' => 0, 'altitude_agl' => 0, 'aircraft_icao' => 'A319',
+        'userId' => 42, 'flight_id' => 2345];
+    $publish = static function (int $at, ?int $fix, bool $siOnline = true, ?bool $vamsysOnline = true,
+        int|false|null $feedAt = null, array $pilotOverrides = [], array $progressOverrides = []) use (
+        $board, $cache, $report, $log, $vamsys, $flightMap, $pilot, $tracker
+    ): array {
+        $pilots = $fix === null ? [] : [['last_updated' => gmdate('c', $fix)] + $pilotOverrides + $pilot];
+        $feed = $feedAt === false ? new ApiFailure('VATSIM outage', 503) : [
+            'general' => ['update_timestamp' => gmdate('c', $feedAt ?? $at)], 'pilots' => $pilots, 'atis' => [],
+        ];
+        $network = new FakeHttp(['VATSIM feed' => [$feed], 'VATSIM audio clients' => [[]]]);
+        $flight = $flightMap[0];
+        $flight['progress'] = $progressOverrides + $flight['progress'];
+        $flightMap = match ($vamsysOnline) {
+            true => [$flight],
+            false => new ApiFailure('vAMSYS outage', 503),
+            null => [],
+        };
+        return $board->publish($flightMap,
+            $vamsys, new Vatsim($network, $cache, useStoredSnapshot: false), ['EXV'], $report, 10, 8,
+            static fn (): array => $siOnline ? [$tracker] : [], now: $at, registry: $log->registry());
+    };
+    $publish($now + 90, $now + 90);
+    expect(count($board->snapshot($now + 90)['flights']['EXV123']) === 3, 'Reconfirm the three sources before interrupting their updates.');
+    foreach ([280 => $now + 90, 340 => $now + 340, 400 => null] as $at => $fix) {
+        $publish($now + $at, $fix, siOnline: $at === 280, pilotOverrides: $at === 340 ? ['latitude' => null, 'longitude' => null] : []);
+        $operational = $board->snapshot($now + $at);
+        $display = ActiveFlights::forFlightList($board->snapshot($now + $at, includeBookings: true));
+        $row = $display['flights']['EXV123'];
+        $badges = flightNetworks($row, $display['sources'], null);
+        expect(count($display['flights']) === 1
+            && !empty($badges['vatsim']['provisional']) && str_contains($badges['vatsim']['tooltip'], 'remains confirmed')
+            && ($at === 280 || (!empty($badges['sayintentions']['provisional']) && $badges['sayintentions']['status'] === 'Unknown')),
+            'Keep a confirmed group through stale and missing positions and show the affected networks with a warning.');
+        expect(!isset($row['vatsim']) && ($fix === null || (isset($operational['flights']['EXV123:vatsim']['vatsim'])
+                && !isset($operational['flights']['EXV123:vatsim']['vatsim']['ops_id']))),
+            'A held track does not create a duplicate history or become a source of flight data.');
+        expect(!empty($row['vamsys']['no_live_telex']) && RecipientResolver::inbound($operational, Hoppie::VATSIM, 'EXV123') === false,
+            'A display hold does not make an unverified recipient eligible for dispatch.');
+        expect(count(PublicFlights::response($display, $routes, true)['flights']) === 1,
+            'The widget also keeps the flight grouped.');
+    }
+    $publish($now + 460, $now + 460);
+    $resumed = $board->snapshot($now + 460, includeBookings: true);
+    $row = $resumed['flights']['EXV123'];
+    expect(count($resumed['flights']) === 1 && count(array_unique(array_column($row, 'ops_id'))) === 1
+        && ($row['vatsim']['ops_id'] ?? null) === $ids[0] && ($row['sayintentions']['ops_id'] ?? null) === $ids[0]
+        && empty($row['vamsys']['preview_sources']), 'The next valid reports restore the confirmed sources under the original flight ID.');
+
+    foreach ([475, 490] as $at) {
+        $matches = $publish($now + $at, $now + $at, siOnline: false, vamsysOnline: null);
+        $operational = $board->snapshot($now + $at);
+        $display = ActiveFlights::forFlightList($board->snapshot($now + $at, includeBookings: true));
+        $row = $display['flights']['EXV123'];
+        $badges = flightNetworks($row, $display['sources'], null);
+        expect($display['sources']['vamsys'] && count($display['flights']) === 1
+            && $badges['vamsys']['status'] === 'Unknown' && !empty($badges['vamsys']['provisional'])
+            && $badges['vatsim']['status'] === 'Online' && !isset($row['vamsys'])
+            && $matches['vatsim'][654]['confirmed'] && !$matches['vatsim'][654]['ready']
+            && ($row['vatsim']['ops_id'] ?? null) === $ids[0]
+            && RecipientResolver::inbound($operational, Hoppie::VATSIM, 'EXV123') === false,
+            'Keep the flight and its history through a healthy flight map omitting the booking, without using it for dispatch.');
+    }
+    $matches = $publish($now + 505, $now + 505);
+    $resumed = ActiveFlights::forFlightList($board->snapshot($now + 505, includeBookings: true));
+    $row = $resumed['flights']['EXV123'];
+    expect(count($resumed['flights']) === 1 && $matches['vatsim'][654]['ready']
+        && ($row['vamsys']['ops_id'] ?? null) === $ids[0] && ($row['vatsim']['ops_id'] ?? null) === $ids[0]
+        && empty($row['vatsim']['preview_sources']), 'The same booking restores the match on its first fresh report.');
+
+    foreach ([520 => false, 580 => 580, 700 => 580, 770 => 580, 830 => false, 890 => 890, 950 => 950, 1010 => 1010] as $at => $feedAt) {
+        $publish($now + $at, null, feedAt: $feedAt === false ? false : $now + $feedAt);
+        $view = ActiveFlights::forFlightList($board->snapshot($now + $at, includeBookings: true));
+        $atc = flightNetworks($view['flights']['EXV123'], $view['sources'], null)['vatsim'];
+        expect(count($view['flights']) === 1 && $atc['status'] === ($at === 1010 ? 'Offline' : 'Unknown')
+            && !empty($atc['provisional']) === ($at !== 1010),
+            'Outages and replayed VATSIM snapshots do not confirm a disconnect. Only two minutes of fresh absence turn the badge offline.');
+    }
+    $relogin = ['logon_time' => gmdate('c', $now + 1060)];
+    $publish($now + 1070, $now + 1070, pilotOverrides: $relogin);
+    $sameFlight = $board->snapshot($now + 1070, includeBookings: true)['flights'];
+    expect(count($sameFlight) === 1 && ($sameFlight['EXV123']['vatsim']['ops_id'] ?? null) === $ids[0],
+        'The same VATSIM pilot can reconnect to the original flight after a verified disconnect.');
+
+    $publish($now + 1250, $now + 1250, vamsysOnline: false, pilotOverrides: $relogin);
+    $outage = ActiveFlights::forFlightList($board->snapshot($now + 1250, includeBookings: true));
+    $badges = flightNetworks($outage['flights']['EXV123:vatsim'], $outage['sources'], null);
+    expect(count($outage['flights']) === 1 && !empty($badges['vamsys']['provisional']) && $badges['vamsys']['status'] === 'Unknown'
+        && $badges['vatsim']['status'] === 'Online' && $badges['sayintentions']['status'] === 'Online'
+        && empty($badges['sayintentions']['provisional']), 'A vAMSYS outage marks only vAMSYS while keeping the confirmed group together.');
+    $newPilot = ['cid' => 7654321, 'logon_time' => gmdate('c', $now + 1270)];
+    $publish($now + 1280, $now + 1280, siOnline: false, vamsysOnline: null, pilotOverrides: $newPilot);
+    $conflict = ActiveFlights::forFlightList($board->snapshot($now + 1280, includeBookings: true))['flights']['EXV123'];
+    expect(empty($conflict['vatsim']['preview_sources']['vamsys']), 'A different pilot cannot inherit the missing booking preview.');
+    $publish($now + 1310, $now + 1310, pilotOverrides: $newPilot);
+    $differentPilot = ActiveFlights::forFlightList($board->snapshot($now + 1310, includeBookings: true))['flights'];
+    expect(count($differentPilot) === 2 && empty($differentPilot['EXV123']['vamsys']['preview_sources']),
+        'A different ATC pilot using the same callsign remains a separate flight.');
+
+    $presenceHttp = new FakeHttp(['Hoppie ping' => [
+        'ok {EXVOPS EXV123}', 'ok {EXVOPS EXV123}', 'ok {EXVOPS EXV123}', 'ok {EXVOPS EXV123}',
+        'ok {EXVOPS EXV123}', 'ok {EXVOPS EXV123}', 'ok {EXVOPS}', 'ok {EXVOPS EXV123}',
+    ], 'Hoppie telex' => ['ok'], 'VATSIM METAR' => ['EGLL ' . gmdate('dHi') . 'Z 22005KT CAVOK 10/04 Q1013']]);
+    $hoppie = new Hoppie($presenceHttp, 'continuity-fixture', ['EXVOPS'], $cache);
+    $weather = new Vatsim($presenceHttp, $cache);
+    $worker = new OpsWorker($log, $hoppie, $weather, $routes, $report);
+    $review = static function (int $at, array $matches) use ($board, $cache, $hoppie, $worker, $settings): array {
+        $boardData = $board->snapshot($at);
+        $presence = $hoppie->refreshPresence('EXVOPS', ['EXV123' => 'EXVOPS']);
+        [$matches, $decisions] = $worker->recipients($matches['vatsim'], $boardData['flights'], $cache, $settings, $at, $presence);
+        return [$matches, RecipientResolver::requestBoard($boardData, 'vatsim', $decisions)];
+    };
+    $progress = ['currentPhase' => 'Descending', 'altitude' => 13000, 'distanceRemaining' => 35, 'groundSpeed' => 280];
+    $airborne = $relogin + ['groundspeed' => 280, 'altitude' => 13000];
+    $review($now + 1370, $publish($now + 1370, $now + 1370, pilotOverrides: $airborne, progressOverrides: $progress));
+    foreach ([1430, 1490, 1550] as $at) {
+        [$deliveryMatches, $inbound] = $review($now + $at, $publish($now + $at, null, progressOverrides: $progress));
+        $view = $board->snapshot($now + $at, includeBookings: true);
+        $target = RecipientResolver::inbound($inbound, Hoppie::VATSIM, 'EXV123');
+        $presence = hoppiePresence([Hoppie::VATSIM => $hoppie], 'EXVOPS', 'EXV123', Hoppie::VATSIM);
+        $badges = flightNetworks($view['flights']['EXV123'], $view['sources'], $presence['status'] ?? null, $presence['observed_at'] ?? null);
+        expect(!$deliveryMatches[654]['ready'] && !empty($deliveryMatches[654]['hoppie_continuing'])
+            && is_array($target) && $target['flight']->atc === [] && $target['flight']->booking['session'] === '654'
+            && FlightRegistry::resolve($view, 'EXV123', Hoppie::VATSIM) === $ids[0]
+            && conversationTarget($log, $routes, $view, 0, 'EXV123')['aircraft'] === 'EXV123'
+            && $badges['hoppie']['status'] === 'Online' && $badges['vatsim']['status'] === ($at === 1550 ? 'Offline' : 'Unknown'),
+            'Keep the flight-linked Hoppie route and history while ATC presence becomes unknown and then offline.');
+    }
+    $policy = $settings->aircraftPolicy();
+    $wasArrivalEnabled = $settings->telexEnabled('arrival_info');
+    try {
+        $settings->setAutomaticAcars(true);
+        $settings->setFleetFilter(false);
+        $settings->setTelexEnabled('arrival_info', true);
+        $inFlight = ['progress' => $progress] + $flightMap[0];
+        $arrivals = new Arrivals(null, $weather, $hoppie, $settings, $delivery, fixtureConfig(), $routes, null, $report, $log);
+        $arrivals->run(['EXVOPS'], [$inFlight], $deliveryMatches, boardFlights: $inbound['flights']);
+        $sent = array_values(array_filter($presenceHttp->calls, static fn (array $call): bool => $call['service'] === 'Hoppie telex'));
+        expect(count($sent) === 1 && $sent[0]['form']['to'] === 'EXV123' && str_contains($sent[0]['form']['packet'], 'ARRINFO'),
+            'An eligible arrival can still receive automatic ARRINFO on the retained Hoppie address.');
+    } finally {
+        $settings->setAutomaticAcars($policy['active']);
+        $settings->setFleetFilter($policy['enabled']);
+        $settings->setTelexEnabled('arrival_info', $wasArrivalEnabled);
+    }
+    $occupant = ['cid' => 7654321, 'logon_time' => gmdate('c', $now + 1600)] + $airborne;
+    $reused = $publish($now + 1610, $now + 1610, pilotOverrides: $occupant, progressOverrides: $progress);
+    $clash = $board->snapshot($now + 1610, includeBookings: true);
+    [$conflicting, $inbound] = $review($now + 1610, $reused);
+    expect(count($clash['flights']) === 2 && empty($conflicting[654]['hoppie_continuing'])
+        && RecipientResolver::inbound($inbound, Hoppie::VATSIM, 'EXV123') === false
+        && conversationTarget($log, $routes, $clash, 0, 'EXV123') === null
+        && conversationTarget($log, $routes, $clash, 0, 'EXV123:vatsim') === null,
+        'A reused callsign invalidates the earlier decision immediately and disables flight TELEX on both rows.');
+    $review($now + 1670, $publish($now + 1670, $now + 1670, pilotOverrides: $airborne, progressOverrides: $progress));
+    foreach ([1730, 1790] as $at) {
+        [$disconnected, $inbound] = $review($now + $at, $publish($now + $at, null, progressOverrides: $progress));
+        expect(empty($disconnected[654]['hoppie_continuing']) && RecipientResolver::inbound($inbound, Hoppie::VATSIM, 'EXV123') === false,
+            'A failed Hoppie presence check ends continuity until a live ATC match re-establishes the address.');
+    }
 }
 
 function exercisePublicEvents(string $directory, Cache $cache): void
@@ -2686,6 +3180,20 @@ function exerciseGateTimes(): void
         'Prefer an active CTOT, otherwise count down to ETOT across midnight.');
     $live['tsat'] = '0010Z';
     expect($times($leg, $live)->departure['value'] === '0010Z', 'Later start-up approval constrains ETD.');
+    $reposition = ['vamsys' => ['off_blocks_at' => 300, 'off_blocks_confirmed' => true, 'off_source' => 'VATSIM'] + $leg,
+        'vatsim' => ['sample' => ['phase' => 'Taxiing to runway', 'off_blocks' => true, 'confirmed_off_blocks_at' => 300]]];
+    $stillPreflight = new Flight($reposition);
+    $plannedAfterMovement = new FlightTimes($stillPreflight);
+    expect($stillPreflight->phase === 'Preflight' && $plannedAfterMovement->departure['label'] === 'ETD'
+        && $plannedAfterMovement->arrival['label'] === 'STA' && FlightForecast::actualDeparture($reposition) === null,
+        'Keep Preflight and planned gate times when only an ATC fix reports movement.');
+    unset($reposition['vamsys']);
+    expect(FlightForecast::actualDeparture($reposition) === ['label' => 'AOBT', 'value' => '0005Z'],
+        'Keep the network off-block estimate for a flight without Pegasus tracking.');
+    $stalePreflight = ['vamsys' => ['atd' => '0005Z'] + $leg];
+    $rows = activeFlightRows(['sources' => ['vamsys' => true], 'flights' => ['EXV1' => $stalePreflight]], 'status', 'asc');
+    expect($rows[0]['actual'] === 'Preflight' && $rows[0]['times'][0]['label'] === 'ETD',
+        'A reported ATD alone does not establish off-block movement.');
     $leg['phase'] = 'Pushing Back';
     $leg['off_blocks_at'] = 300;
     $moving = $times($leg, $live);
@@ -2746,8 +3254,9 @@ function exerciseForecast(Cache $cache): void
         && !str_contains($info, '>ETA</span>'), 'Identify network runway times and expand the labels.');
     expect(str_contains($info, 'IVAO') && !str_contains($info, 'Estimate source') && str_contains($info, 'EIBT')
         && !str_contains($info, 'Aircraft profile'), 'Identify the forecast feed in FLT INFO.');
-    $taxi = ['vamsys' => ['std' => '1035Z', 'taxi_out' => 10, 'taxi_in' => 8, 'sta' => '1235Z', 'phase' => 'Taxiing to runway'],
-        'vatsim' => ['eobt' => '1055Z', 'sample' => ['off_blocks' => true, 'off_blocks_at' => strtotime('10:34 UTC')]]];
+    $taxi = ['vamsys' => ['std' => '1035Z', 'taxi_out' => 10, 'taxi_in' => 8, 'sta' => '1235Z', 'phase' => 'Taxiing to runway',
+        'vamsys_off_blocks_at' => strtotime('10:36 UTC')],
+        'vatsim' => ['eobt' => '1055Z', 'sample' => ['off_blocks' => true, 'confirmed_off_blocks_at' => strtotime('10:34 UTC')]]];
     $moving = FlightForecast::departure($taxi);
     expect($moving['label'] === 'AOBT' && $moving['value'] === '1034Z'
         && flightInfoSchedule($taxi['vamsys'], $moving)['label'] === 'On time'
@@ -2805,7 +3314,7 @@ function exerciseForecast(Cache $cache): void
     expect(FlightForecast::arrival($row)['value'] === '0155Z'
         && FlightForecast::arrival(Flight::fresh($row, ['vamsys' => true, 'vatsim' => false])->row)['value'] === '0150Z',
         'Fall back to EOBT and ignore unavailable sources.');
-    $row['vamsys']['atd'] = '0007Z';
+    $row['vamsys']['vamsys_off_blocks_at'] = 7 * 60;
     $row['vatsim']['tsat'] = '0030Z';
     $row['vamsys']['phase'] = 'Taxiing to runway';
     expect(FlightForecast::arrival($row)['value'] === '0207Z', 'An actual departure supersedes all targets.');
@@ -2829,23 +3338,24 @@ function exerciseForecast(Cache $cache): void
             10, 5, now: $at);
         return $publisher->snapshot(now: $at)['flights'];
     };
+    $publish('Pushing Back', -3);
     $rows = $publish('Climbing', 0);
     $timing = (new FlightTimes(new Flight($rows['EXV810'])))->primary;
     expect($timing['value'] === '0207Z' && flightWatchDelay($rows['EXV810']['vamsys'], $timing) === 17
         && !isset($rows['EXV810']['vamsys']['eldt_at']), 'Ignore climb speed and a volatile feed ETA.');
     $onward = ['vamsys' => ['callsign' => 'EXV811', 'phase' => 'Scheduled', 'departure' => 'EDDF',
         'arrival' => 'EDDM', 'scheduled_off_blocks_at' => strtotime('2026-06-06 02:32 UTC')]];
-    (new Connections(Config::load(__DIR__, useEnvironment: false)))->attach($rows, [$onward], $now, false);
+    (new Connections(fixtureConfig()))->attach($rows, [$onward], $now, false);
     expect($rows['EXV810']['vamsys']['connections']['options'][0]['minutes'] === 25, 'Use the same dated ETA for connections.');
     foreach (['Cruising', 'Cruising', 'Climbing', 'Cruising', 'Cruising', 'Cruising', 'Climbing'] as $index => $phase) {
         $flight = $publish($phase, $index + 1)['EXV810'];
         expect(FlightForecast::arrival($flight)['value'] === ($index < 5 ? '0207Z' : '0250Z'),
             'Require three consecutive cruise samples and keep live estimates on step climbs.');
     }
-    expect(FlightForecast::arrival($publish('Climbing', 8, 8811)['EXV810'])['value'] === '0207Z',
-        'A new booking cannot inherit the last cruise state.');
+    expect(FlightForecast::arrival($publish('Climbing', 8, 8811)['EXV810'])['value'] === '0150Z',
+        'A new booking cannot inherit the previous cruise state or off-block observation.');
     $descent = $publish('Descending', 9, 8811, null)['EXV810'];
-    expect(FlightForecast::arrival($descent)['value'] === '0207Z',
+    expect(FlightForecast::arrival($descent)['value'] === '0150Z',
         'Do not invent a speed forecast for unknown types.');
     $publisher->publish([[
         'bookingId' => 999, 'booking' => ['callsign' => 'EXV810', 'network' => 'VATSIM'], 'aircraft' => ['code' => 'A320'],
@@ -2901,7 +3411,7 @@ function exerciseTimetable(Cache $cache): void
     $rows = ['EXV100' => ['vamsys' => ['callsign' => 'EXV100', 'arrival' => 'EDDF', 'airborne' => true, 'taxi_in' => 8, 'eta' => '2350Z']]];
     $scheduled = [['vamsys' => ['departure' => 'EDDF', 'arrival' => 'EDDM', 'phase' => 'Scheduled',
         'callsign' => 'EXV106', 'scheduled_off_blocks_at' => $now + 3600]]];
-    $service = new Connections(Config::load(__DIR__, useEnvironment: false), timetable: $make());
+    $service = new Connections(fixtureConfig(), timetable: $make());
     $service->attach($rows, $scheduled, $now, false);
     $result = $rows['EXV100']['vamsys']['connections'];
     expect(!$result['partial'] && array_column($result['options'], 'minutes') === [30, 40, 180]
@@ -2916,7 +3426,7 @@ function exerciseTimetable(Cache $cache): void
         && !str_contains($html, 'Possible connections') && !str_contains($html, 'Tight below'), 'Compact empty connection block.');
     $offline = new FakeHttp(['vAMSYS timetable airports' => [new ApiFailure('fixture down')]]);
     $api = new Vamsys($offline, $cache, 'routes-test', 'test', '');
-    $fallback = new Connections(Config::load(__DIR__, useEnvironment: false),
+    $fallback = new Connections(fixtureConfig(),
         timetable: new Timetable($api, $cache, 'unavailable', static fn () => null));
     $fallback->attach($rows, $scheduled, $now, false);
     $result = $rows['EXV100']['vamsys']['connections'];
@@ -2925,7 +3435,7 @@ function exerciseTimetable(Cache $cache): void
 
 function exerciseConnections(string $directory, Settings $settings, Cache $cache): void
 {
-    $config = Config::load(__DIR__, useEnvironment: false);
+    $config = fixtureConfig();
     $service = new Connections($config);
     $now = time();
     $http = new FakeHttp([]);
@@ -3190,7 +3700,7 @@ function exerciseRouting(string $directory): void
     file_put_contents($env, "CALLSIGN_PREFIXES=\"MQT,MQC\"\n");
     $config = Config::load($directory, useEnvironment: false);
     expect($config->routes() === ['MQT' => 'MQTOPS', 'MQC' => 'MQCOPS'], 'Append OPS to each default station.');
-    expect($config->databaseDirectory() === $directory . '/db' && $config->sessionDirectory() === $directory . '/sessions',
+    expect($config->dataDirectory() === $directory . '/data' && $config->sessionDirectory() === $directory . '/sessions',
         'Use the fixed private project directories.');
 
     file_put_contents($env, "CALLSIGN_PREFIXES=\"MQT,MQC\"\nCALLSIGN_STATION_ROUTES=\"MQT=MQT,MQC=MQT\"\n");
@@ -3414,16 +3924,28 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
     expect(array_column($filtered, 'unread') === [0, 0, 0, 0], 'Automatically handled requests are never unread.');
     $listing = messagePage($log, $filters, ['id' => '123', 'admin' => true], ['EXV' => 'EXV'], 2, 99);
     expect(str_contains($listing['pagination'], 'aria-label="Message page (2 of 2)"')
-        && str_contains($listing['pagination'], '<option value="2" selected>2</option>'),
+        && str_contains($listing['pagination'], 'message_page=1#messages-dashboard" data-page-step="previous"')
+        && str_contains($listing['pagination'], 'aria-label="Next page" title="Next page" role="link" aria-disabled="true"')
+        && str_contains($listing['pagination'], '<option value="2" selected>Page 2 of 2</option>'),
         'Use the filtered total and clamp a page above the available range to the last page.');
+    expect(str_contains($listing['mobileSort'], 'class="mobile-sort"')
+        && str_contains($listing['mobileSort'], '#messages-dashboard" data-sort-link="time" data-sort-direction="asc"')
+        && str_contains($listing['mobileSort'], '>UTC<svg') && str_contains($listing['mobileSort'], '>C/S<svg')
+        && str_contains($listing['headings'], '<th scope="col" aria-sort="ascending">'),
+        'Use the shared sorting links and show the current order on desktop and mobile.');
     $listing = messagePage($log, $filters, ['id' => '123', 'admin' => true], ['EXV' => 'EXV'], 20, 1);
-    expect(str_contains($listing['pagination'], '<select name="message_page"')
-        && str_contains($listing['pagination'], 'aria-label="Message page (1 of 1)" disabled><option value="1" selected>1</option>'),
+    expect(str_contains($listing['pagination'], 'name="message_page"')
+        && !str_contains($listing['pagination'], 'class="button page-arrow"')
+        && str_contains($listing['pagination'], 'aria-label="Message page (1 of 1)" disabled><option value="1" selected>Page 1 of 1</option>'),
         'Keep the ACARS page selector visible and disabled when all messages fit on one page.');
-    $history = composerHistory($log, 'EXV987', ['EXV'], '?aircraft=EXV987&action=composer-history', 1, 2, (int) $thread[1]['id']);
-    expect(str_contains($history, 'aria-label="Conversation page (2 of 3)"')
-        && str_contains($history, 'history_through=' . $thread[1]['id']) && !str_contains($history, '<option value="4"'),
-        'Keep the conversation page total and destinations pinned to the same message ceiling.');
+    $historyUrl = '?aircraft=EXV987&action=composer-history';
+    $history = composerHistory($log, 'EXV987', ['EXV'], $historyUrl, 1, through: $thread[1]['id']);
+    $older = composerHistory($log, 'EXV987', ['EXV'], $historyUrl, 1, through: $thread[1]['id'],
+        before: ['stamp' => $thread[1]['changed_at'] ?? $thread[1]['stamp'], 'id' => $thread[1]['id']]);
+    expect(str_contains($history['more'], 'history_through=' . $thread[1]['id'])
+        && str_contains($older['rows'], 'data-message-id="' . $thread[2]['id'] . '"')
+        && !str_contains($older['rows'], 'data-message-id="' . $thread[1]['id'] . '"'),
+        'Continue beyond the last displayed message without reloading it or including newer messages.');
     expect($log->latest(['callsign' => 'EXV987'], '456')[2]['unread'] === 1, 'Unread state is independent for each user.');
     $unread = ['type' => 'unread', 'callsign' => 'EXV987'];
     expect($log->countMessages($unread, '123') === 0 && $log->countMessages($unread, '456') === 1
@@ -3441,7 +3963,9 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
         === ['station' => 'EXV9OPS', 'aircraft' => 'EXV987', 'network' => Hoppie::VATSIM], 'Replies use the current route for the longest prefix.');
     expect(conversationTarget($log, ['DLH' => 'DLHOPS'], null, $manual, '') === null,
         'Calls not matching a configured prefix cannot open an Ops reply.');
-    $settings->savePreferences('123', false, true, '22:30', '06:00', 50, 180);
+    $settings->saveNotificationPreference('123', 'system_alerts', true);
+    $settings->savePreferences('123', '22:30', '06:00', 50, 180);
+    $settings->saveNotificationPreference('123', 'alerts', false);
     expect($settings->preferences('123') === ['alerts' => 0, 'system_alerts' => 1, 'quiet_start' => '22:30', 'quiet_end' => '06:00',
         'page_size' => 50, 'refresh_seconds' => 180] && $settings->preferences('456')['system_alerts'] === 0
         && $settings->preferences('456')['page_size'] === 20 && $settings->preferences('456')['refresh_seconds'] === 60,
@@ -3473,7 +3997,7 @@ function exerciseOps(string $directory, Cache $cache, \Closure $report): void
     exerciseMessageDeletion($log);
     exerciseConversationPaging($log);
 
-    $opsConfig = <<<'INI'
+    $opsConfig = exampleEnv() . "\n" . <<<'INI'
 TAXI_OUT_MIN=10
 TAXI_IN_MIN=8
 OPS_ENABLED=1
@@ -3486,7 +4010,7 @@ OPS_ADMINS="789"
 OPS_LOGO_URL="https://cdn.example.com/airline.png"
 OPS_ICON_URL="https://icons.example.com/airline.png"
 VAMSYS_PILOT_CLIENT_ID="pilot-client"
-VAMSYS_PILOT_SCOPE="fixture-profile-scope"
+VAMSYS_PILOT_SCOPE="identity:basic pilot:read"
 INI;
     file_put_contents($directory . '/.env', $opsConfig . "\nOPS_DISPATCHERS=\"\"\n");
     $adminOnly = Config::load($directory, useEnvironment: false);
@@ -3522,19 +4046,21 @@ INI;
         static fn (): Vamsys => new Vamsys($http, $cache, 'staff-test-client', 'test-secret', 'ops:read'));
     $url = $access->authorize('state-param', str_repeat('a', 64));
     parse_str(parse_url($url, PHP_URL_QUERY), $params);
-    expect($params['state'] === 'state-param' && $params['code_challenge_method'] === 'S256', 'Use state and PKCE.');
+    expect($params['state'] === 'state-param' && $params['code_challenge_method'] === 'S256'
+        && $params['scope'] === 'identity:basic pilot:read', 'Use state, PKCE and the configured pilot scopes.');
     $session = $access->exchange('fixture-code', str_repeat('a', 64));
     $nearExpiry = $session['expires'] - 300;
     expect(OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'message-updates', $nearExpiry) === $session['expires']
+        && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'navigation-updates', $nearExpiry) === $session['expires']
         && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry) === $nearExpiry + 43200
         && OpsAccess::sessionExpiryAfterRequest($session, 'GET', 'flight-info', $nearExpiry - 43200) === $session['expires']
         && OpsAccess::sessionExpiryAfterRequest($session, 'POST', 'send', $session['expires']) === $session['expires'],
         'Active requests extend the session without shortening the initial deadline or renewing idle or expired sessions.');
     expect($session['expires'] - $session['token_expires'] === OpsAccess::SESSION_LIFETIME - 3600,
         'Use the provider access-token lifetime independently of the 24-hour Ops deadline.');
-    expect($access->actor($session['token']) === ['id' => '123', 'name' => 'Example Pilot', 'admin' => false],
+    expect($access->actor($session['token']) === ['id' => '123', 'name' => 'Example Pilot', 'admin' => false, 'username' => 'MQT0003'],
         'A verified staff username grants dispatch access without regard to case.');
-    expect($access->actor($session['token']) === ['id' => '789', 'name' => 'MQT0017', 'admin' => true],
+    expect($access->actor($session['token']) === ['id' => '789', 'name' => 'MQT0017', 'admin' => true, 'username' => 'MQT0017'],
         'An admin can sign in with a verified numeric pilot ID.');
     expect($access->actor($session['token']) === null, 'An honorary rank cannot grant access to an unlisted pilot.');
     expect($access->actor($session['token']) === null, 'A listed pilot with an active ban is denied.');
@@ -3574,11 +4100,13 @@ function exerciseConversationPaging(OpsLog $log): void
     }
     $log->record('OTHER', $aircraft, 'manual_in', 'different station', 'received');
     $first = $log->history($aircraft, ['EXV']);
+    $last = end($first);
     $log->record('EXV', $aircraft, 'manual_in', 'new arrival', 'received');
-    $second = $log->history($aircraft, ['EXV'], offset: Settings::DEFAULT_PAGE_SIZE, through: $first[0]['id']);
+    $log->deleteMessage($first[0]['id']);
+    $second = $log->history($aircraft, ['EXV'], through: $first[0]['id'], before: ['stamp' => $last['stamp'], 'id' => $last['id']]);
     expect(count($first) === 20 && array_column($first, 'body') === array_map('strval', range(25, 6))
         && array_column($second, 'body') === array_map('strval', range(5, 1)),
-        'Conversation pages are station-scoped and keep their order if new messages arrive.');
+        'Older batches stay in order and scoped to the station when messages arrive or are deleted.');
 }
 
 function exerciseDirectDispatch(OpsLog $log): void
@@ -3641,6 +4169,7 @@ function exerciseAutomaticResend(OpsLog $log): void
 
 function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
 {
+    ensureStateDirectory($config->dataDirectory());
     $http = new FakeHttp(['vAMSYS Pilot OAuth' => [
         ['access_token' => 'access-one', 'refresh_token' => 'refresh-one', 'expires_in' => 3600],
         ['access_token' => 'access-two', 'refresh_token' => 'refresh-two', 'expires_in' => 3600],
@@ -3652,6 +4181,15 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
     $access = new OpsAccess($http, $config,
         static fn (): Vamsys => new Vamsys($http, $cache, 'staff-test-client', 'test-secret', 'ops:read'));
     $session = $access->exchange('fixture-code', str_repeat('a', 64));
+    $sessionId = 'fixture-ops-session';
+    $stored = $access->sealSession($session, $sessionId);
+    expect(!isset($stored['token']) && !isset($stored['refresh_token']) && isset($stored['encrypted_tokens'])
+        && !str_contains(serialize($stored), 'access-one') && !str_contains(serialize($stored), 'refresh-one')
+        && $access->unsealSession($stored, $sessionId) === $session
+        && $access->unsealSession($session, $sessionId) === null
+        && $access->unsealSession($stored, 'different-session') === null
+        && (new VamsysTokenCipher($config, VamsysTokenCipher::PILOT_GRANT))->open($stored['encrypted_tokens']) === null,
+        'Protect OPS tokens at rest and bind them to their OPS session and key purpose.');
     expect($access->maintainSession($session, $session['token_expires'] - 61) === $session && count($http->calls) === 1,
         'Use the current access token while it is fresh.');
     $first = $access->maintainSession($session, $session['token_expires'] - 30);
@@ -3664,6 +4202,9 @@ function exerciseOpsSessionRenewal(Config $config, Cache $cache): void
         && count($http->calls) === 2, 'Require sign-in after seven days or when the original deadline is unknown.');
     expect($first['token'] === 'access-two' && $first['refresh_token'] === 'refresh-two' && $first['expires'] === $session['expires'],
         'Rotate the refresh token and retain the original session deadline.');
+    $stored = $access->sealSession($first, $sessionId);
+    expect(!str_contains(serialize($stored), 'refresh-two') && $access->unsealSession($stored, $sessionId) === $first,
+        'Store renewed OPS credentials in the protected session format.');
     expect($http->calls[1]['form'] === ['client_id' => 'pilot-client', 'grant_type' => 'refresh_token', 'refresh_token' => 'refresh-one'],
         'Use the public pilot client ID and refresh grant.');
     expect($access->maintainSession($first, $first['token_expires'] - 30) === $first,
@@ -3811,7 +4352,7 @@ function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report
         'Skip SLOTINFO when DEPINFO already communicated the SID and there are no slot times.');
     $viff->run(['EXV'], $booking, $now + 180);
     expect(array_column(array_slice($viffHttp->calls, -2), 'service') === ['vIFF flight lookup', 'Hoppie telex']
-        && str_contains($viffHttp->calls[4]['form']['packet'], "ACDM NO MEASURE\nCTOT  1020Z")
+        && str_contains($viffHttp->calls[4]['form']['packet'], "ACDM NO MEASURE.\nCTOT  1020Z")
         && !str_contains($viffHttp->calls[4]['form']['packet'], 'SID'),
         'Report a new CTOT separately even when A-CDM is inactive, without repeating the SID.');
     $departures->run(['EXV'], $booking, $tracker, $now + 239);
@@ -3824,7 +4365,7 @@ function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report
     $vatsimText = $sends[0]['form']['packet'];
     $stdLabel = gmdate('Hi\Z', $now - 600);
     expect(str_contains($vatsimText, "FLT   EXV401\nACFT  A320\nDEST  EDDF\nSTD   {$stdLabel}\nEOBT  0915Z\nRWY   33\nSID   NOLGO2A")
-        && str_contains($vatsimText, "RMK   PLS TRACK FLT"),
+        && str_contains($vatsimText, "RMK   PLS TRACK FLT."),
         'Use VATSIM aircraft and EOBT, vAMSYS STD, the vIFF runway and SID, and the default reminder.');
     $trackerText = $sends[1]['form']['packet'];
     expect(str_contains($trackerText, "ACFT  A359\nDEST  EDDK\nRWY   BY ATC"),
@@ -3847,14 +4388,15 @@ function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report
     $lateHttp = new FakeHttp([
         'VATSIM feed' => [$feed($now), $feed($now), $feed($now + 1800), $feed($now + 1860)],
         'VATSIM METAR' => array_fill(0, 3, 'METAR EDDH 121200Z 09003KT CAVOK 10/04 Q1013'),
-        'Hoppie ping' => ['ok {EXV}', 'ok {EXV}', 'ok {EXV EXV920}'],
-        'Hoppie telex' => ['ok'],
+        'Hoppie poll' => ['ok {EXV920 telex {LOGON}} {EXV921 telex {START}}'],
+        'Hoppie ping' => ['ok {EXV}', 'ok {EXV}', 'ok {EXV EXV920}', 'ok {EXV EXV921}'],
+        'Hoppie telex' => ['ok', 'ok'],
     ]);
     $lateHoppie = new Hoppie($lateHttp, 'late-logon-fixture', ['EXV']);
-    $runWithFreshFeed = static function (int $stamp, array $flightMap = []) use ($lateHttp, $lateHoppie, $cache,
+    $runWithFreshFeed = static function (int $stamp, array $flightMap = [], ?\Closure $sendWithLogon = null) use ($lateHttp, $lateHoppie, $cache,
         $airports, $settings, $delivery, $routes, $report, $ops): array {
         return (new Departures(new Vatsim($lateHttp, $cache, useStoredSnapshot: false), $airports, $lateHoppie,
-            $settings, $delivery, $routes, $report, $ops))->run(['EXV'], $flightMap, now: $stamp);
+            $settings, $delivery, $routes, $report, $ops))->run(['EXV'], $flightMap, now: $stamp, sendWithLogon: $sendWithLogon);
     };
     $atGateKey = 'departure:vatsim:EXV920:920:' . $now;
     $pushbackKey = 'departure:vatsim:EXV921:921:' . $now;
@@ -3868,10 +4410,24 @@ function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report
         'Keep DEPINFO beyond ten minutes and refrain from sending when the aircraft position report is stale.');
     $pushback = [['booking' => ['callsign' => 'EXV921'], 'departureAirport' => ['icao' => 'EDDH'],
         'progress' => ['currentPhase' => 'Pushing Back']]];
-    expect($runWithFreshFeed($now + 1800, $pushback) === ['EXV920' => true]
-        && $ops->deferredAutomatic($atGateKey)['status'] === 'sent'
+    $logonReply = $settings->telexText('LOGON');
+    $logonEnabled = $settings->telexEnabled('LOGON');
+    $settings->setTelexEnabled('LOGON', true);
+    $settings->saveTelexText('LOGON', 'ACARS  READY.');
+    $requests = new Requests($lateHoppie, new Vatsim($lateHttp, $cache), ['EXV'], $report, $settings, $cache, $ops);
+    $logonNotices = $requests->respond(['EXV' => $requests->receive('EXV') ?? []],
+        sendDepartures: static fn (\Closure $combine): array => $runWithFreshFeed($now + 1800, $pushback, $combine));
+    $settings->setTelexEnabled('LOGON', $logonEnabled);
+    $settings->saveTelexText('LOGON', $logonReply);
+    $gateDeparture = $ops->deferredAutomatic($atGateKey);
+    expect($logonNotices === ['EXV920' => true] && $gateDeparture['status'] === 'sent'
         && $ops->deferredAutomatic($pushbackKey)['status'] === 'expired',
         'Send DEPINFO at the gate after a late logon and expire it on confirmed pushback even at zero ground speed.');
+    $latePackets = array_column(array_column(array_filter($lateHttp->calls,
+        static fn (array $call): bool => $call['service'] === 'Hoppie telex'), 'form'), 'packet');
+    expect(str_starts_with($gateDeparture['body'], "DEPINFO FROM EXV\n\nACARS  READY.\n\nFLT   EXV920")
+        && $latePackets === [$gateDeparture['body'], "SYSINFO FROM EXV\n\nACARS  READY.\n\nEND"],
+        'Use the exact configured logon reply once, in the waiting DEPINFO or as SYSINFO after pushback.');
     expect($runWithFreshFeed($now + 1860) === [] && $ops->deferredAutomatic($pushbackKey)['status'] === 'expired',
         'A stop after pushback does not reopen DEPINFO.');
 
@@ -3919,12 +4475,21 @@ function runRegressionTests(): void
     $directory = sys_get_temp_dir() . '/va-acars-test-' . bin2hex(random_bytes(6));
     try {
         exercise($directory);
+        exerciseNextLeg($directory);
         exerciseWebLimits($directory);
         exerciseTelexLimits($directory);
         exerciseCommandCooldowns($directory);
         exerciseHoppiePollRecovery($directory);
         echo "Offline regression checks passed.\n";
     } finally {
+        if (is_dir($directory . '/next-leg')) {
+            foreach (glob($directory . '/next-leg/data/*') ?: [] as $file) {
+                unlink($file);
+            }
+            rmdir($directory . '/next-leg/data');
+            unlink($directory . '/next-leg/.env');
+            rmdir($directory . '/next-leg');
+        }
         foreach (glob($directory . '/backups/*') ?: [] as $backup) {
             foreach (glob($backup . '/*') as $file) {
                 unlink($file);
@@ -3933,6 +4498,12 @@ function runRegressionTests(): void
         }
         if (is_dir($directory . '/backups')) {
             rmdir($directory . '/backups');
+        }
+        if (is_dir($directory . '/data')) {
+            if (is_file($directory . '/data/vamsys.key')) {
+                unlink($directory . '/data/vamsys.key');
+            }
+            rmdir($directory . '/data');
         }
         foreach (['api.limit', 'login.limit', 'schema.lock', 'migration.pending', 'worker.lock', 'settings.sqlite3', 'acars.sqlite3', 'worker.sqlite3', 'cache.sqlite3', 'events.json', '.env'] as $name) {
             if (is_file($directory . '/' . $name)) {

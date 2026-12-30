@@ -112,7 +112,8 @@ final class ViffUpdates
                     if ($unavailable !== null) {
                         $this->ops->setStatus($pending['id'], 'pending', $unavailable);
                     } elseif ($pending['station'] === $station) {
-                        retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report);
+                        retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report,
+                            flightId: $this->ops->viffFlightId($session, $callsign));
                     }
                     continue;
                 }
@@ -141,7 +142,7 @@ final class ViffUpdates
             $onRejection = $current;
             foreach (['tobt' => 'TOBT', 'tsat' => 'TSAT', 'ctot' => 'CTOT', 'runway' => 'RWY', 'sid' => 'SID'] as $type => $label) {
                 if ($type === 'tsat' && $current['is_cdm'] === false) {
-                    $lines[] = 'ACDM NO MEASURE';
+                    $lines[] = 'ACDM NO MEASURE.';
                 } elseif (isset($changed[$type]) || ($current[$type] !== null
                     && (($type === 'tobt' && isset($observed['tobt'])) || ($type === 'runway' && isset($changed['sid']))))) {
                     $suffix = in_array($type, ['runway', 'sid'], true) ? '' : 'Z';
@@ -151,31 +152,32 @@ final class ViffUpdates
             }
             // Persist first so an uncertain delivery or a worker restart cannot repeat the same notice.
             $this->delivery->saveViffTimings($session, $current, $now, $observed);
-            array_push($lines, 'ADVS EOBT CHANGE VIA', 'https://vats.im/vdgs');
+            array_push($lines, 'ADVS TOBT CHANGE VIA', 'https://vats.im/vdgs');
             $singleLine = !empty($options['single_line']);
             $body = implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines);
             $text = frameTelex($station, $body, 'SLOTINFO', $singleLine);
+            $flightId = $this->ops?->viffFlightId($session, $callsign);
             if ($unavailable !== null) {
-                $this->ops?->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $unavailable);
+                $this->ops?->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $unavailable, flightId: $flightId);
                 continue;
             }
             try {
                 $sent = $this->hoppie->send($station, $callsign, $text, automatic: true);
             } catch (ApiFailure $error) {
-                $this->ops?->record($station, $callsign, 'automatic_out', $text, 'unknown', error: $error->getMessage());
+                $this->ops?->record($station, $callsign, 'automatic_out', $text, 'unknown', error: $error->getMessage(), flightId: $flightId);
                 ($this->report)('vIFF departure update: ' . $error->getMessage(), $error);
                 break;
             }
             if (!$sent) {
                 if ($this->hoppie->wasBlockedBeforeSend() && $this->ops !== null) {
-                    $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection());
+                    $this->ops->deferAutomatic($key, $station, $callsign, 'automatic_out', $text, $this->hoppie->rejection(), flightId: $flightId);
                     continue;
                 }
                 $this->delivery->saveViffTimings($session, $onRejection, $now, $observed);
                 ($this->report)('vIFF departure update: Hoppie rejected the TELEX.', null, 'Hoppie telex ' . $station);
             }
             $this->ops?->record($station, $callsign, 'automatic_out', $text, $sent ? 'sent' : 'rejected',
-                error: $this->hoppie->rejection());
+                error: $this->hoppie->rejection(), flightId: $flightId);
         }
     }
 }

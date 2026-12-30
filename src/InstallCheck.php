@@ -55,11 +55,15 @@ function checkInstallation(Config $config, bool $smoke): int
 {
     requireExtension('curl');
     requireExtension('sqlite3');
-    $config->taxiOutMinutes();
-    $config->taxiInMinutes();
+    if ($config->enabled('OPS_ENABLED') || $smoke) {
+        requireExtension('sodium');
+    }
+    $publicEvents = $config->enabled('OPS_PUBLIC_EVENTS');
+    $networks = $config->flightNetworks();
+    $liveDataMaxAgeSeconds = $config->liveDataMaxAgeSeconds();
     $http = new CurlHttp();
     $stations = array_values(array_unique($config->routes()));
-    $directory = $config->databaseDirectory();
+    $directory = $config->dataDirectory();
     $opsEnabled = $config->opsReady();
     if ($smoke) {
         require_once dirname(__DIR__) . '/tests/regression.php';
@@ -67,19 +71,14 @@ function checkInstallation(Config $config, bool $smoke): int
     }
     ensureStateDirectory($directory);
     $settings = new Settings($directory);
-    $delivery = new DeliveryState($directory);
+    new DeliveryState($directory);
     new WorkerState($directory);
     new OpsLog($directory);
     $cache = new Cache($directory);
     $hoppie = Hoppie::configured($config, $http, $stations, $cache);
     $vamsys = configuredVamsys($config, $http, $cache);
-    $networks = $config->flightNetworks();
-    $vatsim = new Vatsim($http, $cache, $config->liveDataMaxAgeSeconds(), enabled: $networks['vatsim']);
+    $vatsim = new Vatsim($http, $cache, $liveDataMaxAgeSeconds, enabled: $networks['vatsim']);
     $ivao = $networks['ivao'] ? new Ivao($http) : null;
-    new Connections($config);
-    foreach ($hoppie as $client) {
-        new Arrivals($vamsys, $vatsim, $client, $settings, $delivery, $config, [], null, logLine(...));
-    }
     echo 'Configuration loaded. Stations: ' . implode(', ', $stations) . PHP_EOL;
     echo 'Hoppie routes: ' . ($hoppie === [] ? 'disabled' : implode(', ', array_intersect_key(Hoppie::LABELS, $hoppie))) . PHP_EOL;
     $automatic = $settings->aircraftPolicy()['active'];
@@ -97,10 +96,14 @@ function checkInstallation(Config $config, bool $smoke): int
         && $automatic && $settings->telexEnabled('viff') ? $viffMode : 'disabled') . PHP_EOL;
     $issues = [];
     $report = issueReporter($issues);
-    if ($config->get('OPS_PUBLIC_EVENTS') === '1' && $vamsys === null) {
-        $report('Set VAMSYS_CLIENT_ID and VAMSYS_CLIENT_SECRET to publish events.');
+    $nextBlocker = $config->nextLegCommandBlocker();
+    $nextEnabled = $settings->telexEnabled('NEXT');
+    echo 'vAMSYS NEXT: ' . ($nextBlocker === null && $nextEnabled ? 'enabled' : 'disabled')
+        . ($nextEnabled && $nextBlocker !== null ? ' (' . $nextBlocker . ')' : '') . PHP_EOL;
+    if ($publicEvents && $vamsys === null) {
+        $report('Publishing events requires VAMSYS_CLIENT_ID, VAMSYS_CLIENT_SECRET and ops:read in VAMSYS_SCOPE.');
     }
-    if ($config->get('OPS_ENABLED') !== '1') {
+    if (!$config->enabled('OPS_ENABLED')) {
         echo "OPS: disabled (OPS_ENABLED is not 1)\n";
     } elseif (!$opsEnabled) {
         $report('OPS configuration is incomplete. Set ' . implode(', ', $config->opsMissingSettings()) . '.');

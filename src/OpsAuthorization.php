@@ -4,59 +4,74 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
+const OPS_LOGIN_COOKIE = 'vaops_login';
+
 function denyStaff(): never
 {
     unset($_SESSION['access'], $_SESSION['verified_actor']);
     page(403, 'This vAMSYS pilot account is not authorized to use OPS.');
 }
 
+function opsSignInPage(OpsAccess $access, string $message): never
+{
+    page(401, $message, $access->redirectUri . '?action=login');
+}
+
 function rejectOpsSession(OpsAccess $access): never
 {
     unset($_SESSION['access'], $_SESSION['verified_actor']);
-    page(401, 'Your vAMSYS session is no longer valid.', $access->redirectUri . '?action=login');
+    opsSignInPage($access, 'Your vAMSYS session is no longer valid.');
 }
 
-function writeOpsSessionCookie(string $value, int $expires): void
+function writeBrowserSessionCookie(string $name, string $value, int $expires): void
 {
     $options = session_get_cookie_params();
     unset($options['lifetime']);
-    setcookie(session_name(), $value, ['expires' => $expires] + $options);
+    setcookie($name, $value, ['expires' => $expires] + $options);
 }
 
-function startOpsSession(Config $config, OpsAccess $access, string $method, string $action): void
+function startOpsBrowserSession(string $cookie, string $directory, int $lifetime): void
 {
-    session_name('VAOPS');
-    if (!isset($_COOKIE[session_name()]) && ($method !== 'GET' || $action !== 'login')) {
-        page(401, 'Sign in with vAMSYS to use OPS.', $access->redirectUri . '?action=login');
-    }
-    $sessionDirectory = $config->sessionDirectory();
-    if (!is_dir($sessionDirectory) && !@mkdir($sessionDirectory, 0700) && !is_dir($sessionDirectory)) {
-        throw new \RuntimeException('Could not create the OPS session directory.');
+    ensureStateDirectory($directory);
+    session_name($cookie);
+    if (session_id() !== '') {
+        $id = field($_COOKIE, $cookie);
+        session_id(preg_match('/^[a-zA-Z0-9,-]{1,256}$/D', $id) ? $id : '');
     }
     if (!session_start([
         'save_handler' => 'files',
-        'save_path' => $sessionDirectory,
+        'save_path' => $directory,
         'use_strict_mode' => 1,
         'use_only_cookies' => 1,
-        'gc_maxlifetime' => OpsAccess::SESSION_LIFETIME,
+        'gc_maxlifetime' => $lifetime,
         'gc_probability' => 1,
         'gc_divisor' => 100,
-        'cookie_lifetime' => OpsAccess::SESSION_LIFETIME,
+        'cookie_lifetime' => $lifetime,
         'cookie_secure' => 1,
         'cookie_httponly' => 1,
         'cookie_samesite' => 'Lax',
+        'cookie_path' => '/',
     ])) {
         throw new \RuntimeException('Could not start the OPS session.');
     }
 }
 
-function handleOpsSignIn(OpsAccess $access, string $method, string $action): void
+function startOpsSession(Config $config, OpsAccess $access, string $method, string $action): void
+{
+    if (!isset($_COOKIE[OPS_LOGIN_COOKIE]) && ($method !== 'GET' || $action !== 'login')) {
+        opsSignInPage($access, 'Sign in with vAMSYS to use OPS.');
+    }
+    startOpsBrowserSession(OPS_LOGIN_COOKIE, $config->sessionDirectory(), OpsAccess::SESSION_LIFETIME);
+}
+
+function handleOpsSignIn(Config $config, OpsAccess $access, string $method, string $action): void
 {
     if ($method === 'GET' && $action === 'login') {
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
-        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600];
-        redirect($access->authorize($state, $verifier));
+        $scope = $config->pilotScope();
+        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600, 'scope' => $scope];
+        redirect($access->authorize($state, $verifier, $scope));
     }
     if ($method === 'GET' && (isset($_GET['code']) || isset($_GET['error']) || isset($_GET['state']))) {
         $oauth = $_SESSION['oauth'] ?? [];
@@ -66,29 +81,40 @@ function handleOpsSignIn(OpsAccess $access, string $method, string $action): voi
             || !hash_equals($oauth['state'], field($_GET, 'state')) || isset($_GET['error'])) {
             page(403, 'The vAMSYS sign-in request is invalid or has expired.', $access->redirectUri . '?action=login');
         }
-        $session = $access->exchange($code, $oauth['verifier']);
-        $actor = $access->actor($session['token']);
+        $session = $access->exchange($code, $oauth['verifier'], $oauth['scope'] ?? null);
+        $profile = $access->profile($session['token']);
+        $actor = $access->actor($session['token'], $profile);
         if ($actor === null) {
             denyStaff();
         }
         if (!session_regenerate_id(true)) {
             throw new \RuntimeException('Could not renew the OPS session ID.');
         }
-        $_SESSION = ['access' => $session, 'csrf' => bin2hex(random_bytes(32)),
+        $connection = $access->rememberVamsysConsent($session, $profile);
+        if ($connection !== null) {
+            // Store rotating credentials in one place for the dispatcher and worker.
+            $session['pilot_connection'] = $connection;
+        }
+        $_SESSION = ['access' => $access->sealSession($session, session_id()), 'csrf' => bin2hex(random_bytes(32)),
             'verified_actor' => ['actor' => $actor, 'until' => time() + OpsAccess::ACTOR_CACHE_SECONDS]];
+        if ($connection !== null) {
+            session_write_close();
+            startVamsysConnectionSession($config);
+            rememberVamsysConnection($connection);
+        }
         redirect($access->redirectUri);
     }
 }
 
-/** @return array{array{id: string, name: string, admin: bool}, string} Verified actor and CSRF token. */
+/** @return array{array{id: string, name: string, admin: bool, username?: string, airline?: string}, string} Verified actor and CSRF token. */
 function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, string $action): array
 {
     startOpsSession($config, $access, $method, $action);
-    handleOpsSignIn($access, $method, $action);
-    $session = $_SESSION['access'] ?? [];
-    if (($session['expires'] ?? 0) <= time()) {
+    handleOpsSignIn($config, $access, $method, $action);
+    $stored = $_SESSION['access'] ?? [];
+    if (($stored['expires'] ?? 0) <= time()) {
         unset($_SESSION['access'], $_SESSION['verified_actor']);
-        page(401, 'Sign in with vAMSYS to use OPS.', $access->redirectUri . '?action=login');
+        opsSignInPage($access, 'Sign in with vAMSYS to use OPS.');
     }
     $csrf = field($_SESSION, 'csrf');
     if ($method === 'POST' && ($csrf === '' || !hash_equals($csrf, field($_POST, 'csrf')))) {
@@ -97,18 +123,25 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
     if ($method === 'POST' && field($_POST, 'action') === 'logout') {
         $_SESSION = [];
         session_destroy();
-        writeOpsSessionCookie('', 1);
+        writeBrowserSessionCookie(OPS_LOGIN_COOKIE, '', 1);
         redirect($access->redirectUri);
     }
 
     try {
+        $session = $access->unsealSession($stored, session_id());
+        if ($session === null) {
+            rejectOpsSession($access);
+        }
         $renewed = $access->maintainSession($session);
         if ($renewed === null) {
             rejectOpsSession($access);
         }
-        if ($renewed !== $session) {
-            $_SESSION['access'] = $renewed;
+        $persisted = isset($renewed['pilot_connection']) ? array_diff_key($renewed, ['token' => true]) : $renewed;
+        if ($persisted !== $session) {
             unset($_SESSION['verified_actor']);
+        }
+        if ($persisted !== $session) {
+            $_SESSION['access'] = $access->sealSession($persisted, session_id());
         }
         // Settings and all mutations require a fresh authorization decision.
         $cachedActor = $method === 'GET' && $action !== 'settings' ? ($_SESSION['verified_actor'] ?? null) : null;
@@ -129,7 +162,7 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
     $expires = OpsAccess::sessionExpiryAfterRequest($renewed, $method, $action);
     if ($expires > $renewed['expires']) {
         $_SESSION['access']['expires'] = $expires;
-        writeOpsSessionCookie(session_id(), $expires);
+        writeBrowserSessionCookie(OPS_LOGIN_COOKIE, session_id(), $expires);
     }
     session_write_close();
     return [$actor, $csrf];

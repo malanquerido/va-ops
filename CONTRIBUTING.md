@@ -4,9 +4,9 @@ Agree on the scope of substantial changes in an issue or directly with the repos
 
 ## Local setup
 
-1. Install PHP 8.2 or newer with the `curl` and `sqlite3` extensions, and a Node.js version that supports `node --test`.
-2. Follow the [setup guide](README.md#setup) and copy `.env.example` to `.env`. Use separate credentials and test stations when exercising live integrations.
-3. Keep `.env`, runtime files in `db/` and `sessions/`, and ACME challenge files out of commits. The two runtime directories contain only `.gitkeep` in Git. Use fictional callsigns and message content in examples and tests.
+1. Install PHP 8.2 or newer with the `curl`, `sqlite3` and `sodium` extensions, and a Node.js version that supports `node --test`.
+2. Follow the [Quick Setup Guide](docs/quick-setup.md) for a local installation. Use separate credentials and test stations when exercising live integrations.
+3. Keep `.env`, runtime files in `data/` and `sessions/`, and ACME challenge files out of commits. The two runtime directories contain only `.gitkeep` in Git. Use fictional callsigns and message content in examples and tests.
 
 ## Checks
 
@@ -39,15 +39,22 @@ Keep session and CSRF checks in `OpsAuthorization.php`. Route requests through `
 
 ## Adding pilot commands
 
-Register commands in `Settings::TELEX_REPLIES` and handle them through `Requests::receive()`, `reply()` and `sendReplies()`. This applies the [shared message limits](README.md#incoming-message-limits) and a 120-second cooldown per command and callsign. Keep provider lookups after the limit checks.
+Register commands in `Settings::TELEX_REPLIES` and handle them through `Requests::receive()`, `reply()` and `sendReplies()`. This applies the shared message limits and a 120-second cooldown per command and callsign. Keep provider lookups after the limit checks. [Message limits](docs/technical-documentation.md#incoming-message-limits)
 
 Normalize aliases and arguments before claiming a command. Only vary the cooldown by a validated argument when distinct requests need independent replies. Keep message text out of cache keys and logs. Cover duplicates, legitimate changes and expiry in `tests/security.php`.
 
+## Adding a migration
+
+- Increment the affected target in `src/Schema.php` by one. App build numbers and SQLite versions advance independently.
+- Add a single numbered PHP file such as `migrations/acars/003_example.php`. Leave released files unchanged. Each file returns a static closure taking a SQLite3 connection.
+- Only change data and schema through that connection. The runner owns transactions and `PRAGMA user_version`. Avoid external side effects. Checks also build a pristine reference schema in memory to validate required columns.
+- Keep upgrades compatible with older data, including installations that skip app releases. Add a regression fixture for data preservation, failure and retry. Test fresh installation and upgrades on supported PHP versions.
+
 ## Pull requests
 
-Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the README for changes to setup or usage. Reuse shared code and document constraints in the code where they matter.
+Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the relevant setup, user or technical guide and keep the README overview current. Reuse shared code and document constraints in the code where they matter.
 
-Read the [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) and confirm your acceptance in the pull request. Each contributor must accept before their contribution can be merged. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
+You retain ownership of your contribution. The [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) allows the maintainer to sublicense it under different terms, including commercial terms. Each contributor must accept version 1.0 on the pull request. The author can check the agreement box. Additional contributors should post their own acceptance in a comment. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
 
 Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Use `develop` for integration testing. After testing, propose a release from `develop` to `main` by pull request. Keep `main` stable. Direct pushes to `main` require explicit approval for that change.
 

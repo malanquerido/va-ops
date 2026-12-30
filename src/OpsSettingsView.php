@@ -6,30 +6,32 @@ namespace VaAcars;
 
 function renderSettingsHeader(
     string $url, string $csrf, string $home, array $actor, bool $dataOutdated, string $notice, Settings $settings,
+    ?bool $nextConnected, bool $nextEnabled,
 ): void {
-    beginPage();
-    navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice);
-    renderPersonalSettings($url, $csrf, $settings->preferences($actor['id']));
+    beginPage(pilotOAuth: $nextConnected !== null && $nextEnabled);
+    $preferences = $settings->preferences($actor['id']);
+    navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice, $preferences['refresh_seconds']);
+    renderPersonalSettings($url, $csrf, $preferences, $nextConnected, $nextEnabled);
 }
 
 function renderAdminSettings(
-    string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $disabledPilotRequests,
+    string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable,
 ): void {
     echo '<div class="admin-heading"><h2>Admin settings</h2></div>';
+    echo '<section id="pirep-settings"><h2>PIREPs</h2><div class="settings-toggles">';
+    settingsCheckbox($url, $csrf, 'pireps_enabled', $settings->pirepsEnabled(), 'Show PIREPs management');
+    settingsCheckbox($url, $csrf, 'pireps_admins_only', $settings->pirepsAdminsOnly(), 'Allow only admins to manage PIREPs');
+    echo '</div></section>';
     renderTemplateSettings($url, $csrf, $settings->templates());
     echo '<section><h2>Pilot requests</h2><p>Choose which commands receive a reply. ARRINFO and DEPINFO remarks also apply to automatic messages.</p>',
         '<div class="telex-settings">';
     foreach (Settings::TELEX_REPLIES as $name => $description) {
-        if (isset($disabledPilotRequests[$name])) {
-            $reason = escape($disabledPilotRequests[$name]);
-            echo '<label class="filter-toggle"><input type="checkbox" disabled title="', $reason,
-                '" data-disabled-reason="', $reason, '"> ', escape($description), '</label>';
+        if (isset($unavailable[$name])) {
+            renderDisabledSetting($description, $unavailable[$name], command: $name);
             continue;
         }
         if ($name === 'METAR') {
-            echo '<label class="filter-toggle"><input type="checkbox" checked disabled aria-label="METAR requests"',
-                ' data-disabled-reason="METAR requests are always available and cannot be disabled.">',
-                escape($description), '</label>';
+            renderDisabledSetting($description, 'METAR requests are always available on configured TELEX routes.', checked: true, command: $name);
             continue;
         }
         $text = match ($name) {
@@ -41,24 +43,34 @@ function renderAdminSettings(
     }
     echo '</div></section>';
     echo '<section><h2>Automatic TELEX</h2>';
-    settingsCheckbox($url, $csrf, 'automatic_acars', $policy['active'], 'Enable automatic TELEX');
+    settingsCheckbox($url, $csrf, 'automatic_acars', $policy['active'], 'Enable automatic TELEX',
+        reason: $unavailable['automatic_acars'] ?? null);
     echo '<div id="automatic-telex-options" class="fleet-options">';
-    renderAutomaticTelexOptions($url, $csrf, $settings, $vamsys, $policy);
+    renderAutomaticTelexOptions($url, $csrf, $settings, $vamsys, $policy, $unavailable);
     echo '</div></section>';
 }
 
-function renderAutomaticTelexOptions(string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy): void
+function renderAutomaticTelexOptions(
+    string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable = [],
+): void
 {
     if (!$policy['active']) {
         return;
     }
     echo '<p>These controls apply to messages initiated by OPS. Pilot requests have their own settings.</p>';
     foreach (Settings::AUTOMATIC_TELEX as $name => $label) {
-        renderTelexSetting($url, $csrf, $settings, $name, 'Send ' . $label);
+        if (isset($unavailable[$name])) {
+            renderDisabledSetting('Send ' . $label, $unavailable[$name]);
+        } else {
+            renderTelexSetting($url, $csrf, $settings, $name, 'Send ' . $label);
+        }
     }
-    settingsCheckbox($url, $csrf, 'fleet_filter', $policy['enabled'], 'Send automated TELEX only to selected vAMSYS aircraft');
+    settingsCheckbox($url, $csrf, 'fleet_filter', $policy['enabled'], 'Send automated TELEX only to selected vAMSYS aircraft',
+        reason: $unavailable['fleet_filter'] ?? null);
     echo '<div id="fleet-eligibility">';
-    renderFleetOptions($url, $csrf, $vamsys, $policy);
+    if (!isset($unavailable['fleet_filter'])) {
+        renderFleetOptions($url, $csrf, $vamsys, $policy);
+    }
     echo '</div>';
 }
 
@@ -111,21 +123,49 @@ function renderFleetOptions(string $url, string $csrf, Vamsys $vamsys, array $po
     echo '</div>';
 }
 
+function settingLabel(string $label, ?string $command = null): string
+{
+    if ($command === null) {
+        return escape($label);
+    }
+    $code = static fn (string $contents): string => '<code class="telex-text">' . $contents . '</code>';
+    $syntax = match ($command) {
+        'LOGON' => $code('LOGON') . ' / ' . $code('START'),
+        'METAR', 'NEXT' => $code(escape($command) . ' <var>ICAO</var>'),
+        'DLY' => $code('DLY <var>m REASON</var>'),
+        default => $code(escape($command)),
+    };
+    return '<span>' . $syntax . ' ' . escape($label) . '</span>';
+}
+
+function renderDisabledSetting(string $label, string $reason, bool $checked = false, ?string $command = null): void
+{
+    $reason = escape($reason);
+    echo '<label class="filter-toggle" title="', $reason, '"><input type="checkbox" disabled',
+        $checked ? ' checked' : '', ' data-disabled-reason="', $reason, '"> ', settingLabel($label, $command), '</label>';
+}
+
 function settingsCheckbox(
     string $url,
     string $csrf,
     string $option,
     bool $checked,
     string $label,
-    string $registration = ''
+    string $registration = '',
+    ?string $reason = null,
 ): void {
+    if ($reason !== null) {
+        renderDisabledSetting($label, $reason);
+        return;
+    }
     $master = $registration === '';
     $target = match ($option) {
         'automatic_acars' => 'automatic-telex-options',
         'fleet_filter' => 'fleet-eligibility',
         default => null,
     };
-    echo '<form method="post" class="setting" data-save="', $target === null ? 'inline' : 'fragment', '"',
+    $mode = $target !== null ? 'fragment' : ($option === 'pireps_enabled' ? 'navigate' : 'inline');
+    echo '<form method="post" class="setting" data-save="', $mode, '"',
         $target === null ? '' : ' data-target="' . $target . '"', ' data-pending="', match ($option) {
             'fleet_filter' => 'Updating filter…',
             default => 'Saving…',
@@ -145,20 +185,36 @@ function settingsCheckbox(
     echo '<noscript><button type="submit">Save</button></noscript></form>';
 }
 
-function renderPersonalSettings(string $url, string $csrf, array $preferences): void
+function renderPersonalSettings(
+    string $url, string $csrf, array $preferences, ?bool $nextConnected = null, bool $nextEnabled = false,
+): void
 {
-    echo '<section><h2>Personal settings</h2><form method="post" class="personal-settings" data-save="inline"',
+    echo '<section><h2>Personal settings</h2>',
+        '<div class="personal-settings"><div class="settings-fields"><div class="settings-toggles">';
+    if ($nextConnected !== null) {
+        $label = 'Allow creation of vAMSYS bookings for me';
+        if (!$nextConnected && !$nextEnabled) {
+            renderDisabledSetting($label, 'Next flight booking is disabled.');
+        } else {
+            echo '<form method="post" class="setting" data-save="navigate" data-pending="Updating booking access…" action="', escape($url), '">',
+                '<input type="hidden" name="csrf" value="', escape($csrf), '">',
+                '<input type="hidden" name="setting" value="booking_access">',
+                '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"', $nextConnected ? ' checked' : '',
+                '> ', escape($label), '</label><noscript><button>Save booking access</button></noscript></form>';
+        }
+    }
+    if (field($_GET, 'notice') === 'booking-access-denied') {
+        echo '<p role="alert">Booking access was not granted. Sign in with the same vAMSYS pilot account and approve the booking permissions.</p>';
+    }
+    settingsCheckbox($url, $csrf, 'alerts', (bool) $preferences['alerts'], 'Show unread message count in the browser tab');
+    settingsCheckbox($url, $csrf, 'system_alerts', (bool) $preferences['system_alerts'], 'Show system notifications for new messages');
+    echo '</div><p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',
+        '<button type="button" data-notification-permission>Allow notifications on this device</button>',
+        '<p class="action-status" data-notification-status role="status"></p></div>',
+        '<form method="post" class="settings-fields" data-save="inline"',
         ' data-pending="Saving preferences…" data-success="Preferences saved." action="', escape($url),
         '"><input type="hidden" name="csrf" value="', escape($csrf),
         '"><input type="hidden" name="setting" value="personal">',
-        '<div class="settings-fields">',
-        '<label class="checkbox-label"><input type="checkbox" name="alerts" value="1"',
-        $preferences['alerts'] ? ' checked' : '', '> Show unread message count in the browser tab</label>',
-        '<label class="checkbox-label"><input type="checkbox" name="system_alerts" value="1"',
-        $preferences['system_alerts'] ? ' checked' : '', '> Show system notifications for new messages</label>',
-        '<p class="muted">System notifications require permission on this device and an open Flights or ACARS page.</p>',
-        '<button type="button" data-notification-permission>Allow notifications on this device</button>',
-        '<p class="action-status" data-notification-status role="status"></p></div><div class="settings-fields">',
         '<fieldset><legend>Quiet hours (local device time)</legend><div class="form-pair">',
         '<label>From<span class="temporal-field"><input type="time" name="quiet_start" value="', escape($preferences['quiet_start']), '"></span></label>',
         '<label>Until<span class="temporal-field"><input type="time" name="quiet_end" value="', escape($preferences['quiet_end']), '"></span></label>',
@@ -175,8 +231,7 @@ function renderPersonalSettings(string $url, string $csrf, array $preferences): 
         $rates[$seconds] = $seconds . ' seconds';
     }
     renderOptions($rates, (string) $preferences['refresh_seconds']);
-    echo '</select></label></div></div><div class="personal-save"><button>Save preferences</button>',
-        '</div></form></section>';
+    echo '</select></label></div><div class="personal-save"><button>Save preferences</button></div></form></div></section>';
 }
 
 function renderTemplateSettings(string $url, string $csrf, array $templates): void
@@ -215,7 +270,7 @@ function renderTelexSetting(string $url, string $csrf, Settings $settings, strin
         $controls, '<input type="hidden" name="setting" value="telex_toggle">',
         '<input type="hidden" name="telex_name" value="', escape($name), '">',
         '<label class="filter-toggle"><input type="checkbox" name="enabled" value="1"',
-        $settings->telexEnabled($name) ? ' checked' : '', '> ', escape($label), '</label>',
+        $settings->telexEnabled($name) ? ' checked' : '', '> ', settingLabel($label, isset(Settings::TELEX_REPLIES[$name]) ? $name : null), '</label>',
         '<noscript><button type="submit">Save</button></noscript></form>';
     if ($text !== null) {
         $caption = match ($text) {

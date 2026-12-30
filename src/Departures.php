@@ -34,6 +34,7 @@ final class Departures
         array $trackerAliases = [],
         array $previousLegs = [],
         ?PegasusReminder $reminder = null,
+        ?Closure $sendWithLogon = null,
     ): array {
         $depInfo = $this->settings->departureInfoEnabled();
         if ($availableStations === [] || (!$depInfo && $reminder === null)) {
@@ -229,8 +230,8 @@ final class Departures
                     }
                     if ($pending['status'] === 'pending' && $pending['station'] === $station
                         && $this->delivery->reserveDeparture($session, $now, $newBooking !== null)) {
-                        $status = retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report,
-                            refreshBody: $buildForSend);
+                        $status = $sendWithLogon?->__invoke($pending, $buildForSend, $singleLine)
+                            ?? retryAutomaticTelex($this->ops, $this->hoppie, $pending, $this->report, refreshBody: $buildForSend);
                         if ($status !== 'unknown') {
                             $this->delivery->finishDeparture($session, $status === 'sent', $now);
                         }

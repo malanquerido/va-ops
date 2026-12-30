@@ -20,14 +20,16 @@ function publicApiResponse(int $status, array $data, string $cacheControl = 'no-
 
 umask(0077);
 ini_set('display_errors', '0');
-require_once dirname(__DIR__) . '/src/WebSecurity.php';
+$root = dirname(__DIR__);
+require_once $root . '/src/WebSecurity.php';
+require_once $root . '/src/Config.php';
 WebSecurity::transportHeaders();
 header('Content-Type: application/json; charset=UTF-8');
 header('X-Content-Type-Options: nosniff');
 header('Access-Control-Allow-Origin: *');
 
 try {
-    $retry = WebSecurity::retryAfter(dirname(__DIR__) . '/db', 'api', $_SERVER['REMOTE_ADDR'] ?? '');
+    $retry = WebSecurity::retryAfter($root . '/' . Config::DATA_DIRECTORY, 'api', $_SERVER['REMOTE_ADDR'] ?? '');
 } catch (Throwable) {
     publicApiResponse(503, ['message' => 'Data temporarily unavailable.']);
     return;
@@ -55,17 +57,18 @@ if ($setting === null) {
 }
 
 try {
-    $root = dirname(__DIR__);
-    require_once $root . '/src/Config.php';
     $config = Config::load($root);
-    if ($config->get($setting) !== '1') {
+    if (!$config->enabled($setting)) {
         publicApiResponse(404, ['message' => 'Resource not found.']);
         return;
     }
-    $available = !is_file($config->databaseDirectory() . '/migration.pending') && !$config->manualMaintenance() && !is_file($root . '/.maintenance');
-    $directory = $config->databaseDirectory();
+    $available = !is_file($config->dataDirectory() . '/migration.pending') && !$config->manualMaintenance() && !is_file($root . '/.maintenance');
+    $directory = $config->dataDirectory();
     require_once $root . '/src/Runtime.php';
     loadRuntime('public-' . $resource);
+    if ($available) {
+        $config->validate();
+    }
     if ($resource === 'flights') {
         $networks = $config->flightNetworks();
         $snapshot = null;
@@ -78,7 +81,8 @@ try {
     } else {
         $clientId = $config->get('VAMSYS_CLIENT_ID');
         $events = new PublicEvents($directory, $clientId);
-        $response = $events->response($available && $clientId !== '' && $config->get('VAMSYS_CLIENT_SECRET') !== '');
+        $response = $events->response($available && $clientId !== '' && $config->get('VAMSYS_CLIENT_SECRET') !== ''
+            && $config->operationsReadScope());
         $cacheControl = 'public, max-age=60, must-revalidate';
     }
     if ($response['status'] === 'unavailable') {

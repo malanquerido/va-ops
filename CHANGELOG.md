@@ -1,11 +1,36 @@
 # Changelog
 
+## v1.1.0
+
+### Before upgrading
+
+- **Back up and move runtime data.** Pause OPS and the worker with `MAINTENANCE=1`. Wait for active requests to finish, back up the installation and rename `db/` to `data/` before uploading the release. Keep the databases, key and backups together. [Upgrade procedure](https://github.com/malanquerido/va-ops/blob/v1.1.0/docs/database-upgrades.md#deploying-a-release)
+- **Check PHP and configuration.** Enable Sodium for web and CLI PHP. Fill in missing or blank required values in `.env`, including both vAMSYS scope lists. Run `php cli.php check` with the new files in place. [Configuration reference](https://github.com/malanquerido/va-ops/blob/v1.1.0/docs/configuration.md)
+- **Review vAMSYS permissions.** The example configuration requests PIREP review and NEXT access. Allow the corresponding scopes in Orwell or reduce the requested scopes for features you leave off. [Scope guide](https://github.com/malanquerido/va-ops/blob/v1.1.0/docs/quick-setup.md#vamsys-scopes-by-feature)
+- **Sign in again.** OPS now encrypts stored vAMSYS tokens and uses new session cookies. Pilots with an older NEXT grant can reconnect at `/vamsys` to authorize the network ID check.
+
+### New
+
+- **PIREP review** — Find reports and manual claims by pilot, callsign, report ID or status. Review flight details and points, request a pilot reply, or accept or reject a report. Review comments include the dispatcher's vAMSYS username. Admins can restrict review access and are the only users who can approve their own reports.
+- **Manual claims** — Award hours, minutes and points. OPS can prefill elapsed time from confirmed VATSIM or IVAO observations for 24 hours after landing.
+- **NEXT by TELEX** — Send `NEXT EDDM` while airborne to book an onward leg with the same aircraft. OPS checks the pilot's VATSIM or IVAO ID for the leg and returns the new callsign. Open the booking from `/vamsys` to prepare the OFP and file the flight plan. Pilots can withdraw booking access there or in Personal settings.
+- **Arrival information** — ARRINFO includes the transition level when the arrival ATIS provides it.
+
+### Changed
+
+- **Flight matching** — Confirmed flights stay together through brief feed outages and missing vAMSYS bookings. Flights and FLT INFO show when each network was last observed. Compatible SayIntentions tracks can appear with scheduled flights before Pegasus reports a position.
+- **Hoppie delivery** — Manual TELEX and ARRINFO can continue after an in-flight ATC disconnect while the established address remains reachable and unclaimed. NEXT also requires a verified network ID for that leg.
+- **Gate departure** — OPS uses the first Pegasus pushback or taxi-out report for AOBT and refines it with nearby confirmed VATSIM or IVAO movement.
+- **Pilot messages** — A pending DEPINFO can include the logon acknowledgement. SLOTINFO refers to TOBT changes. SYSINFO explains how to correct malformed METAR and DLY requests or replace the literal ICAO placeholder.
+- **Dispatch screens** — Open flight details from ACARS callsigns, load earlier TELEX messages in place and use the same sorting and paging controls across Flights and ACARS. Navigation shows unread messages and pending reviews.
+- **Settings** — Notification preferences save immediately. Admins can see which connections or permissions a disabled option requires.
+
 ## v1.0.2
 
 ### Before upgrading
 
 - **Taxi times** — Set both `TAXI_OUT_MIN` and `TAXI_IN_MIN` in `.env` to whole minutes from 0 to 30.
-- **Deployment** — Back up your data and deploy the full release, including `migrations/`. Preserve `.env`, `db/` and `sessions/`.
+- **Deployment** — Back up your data and deploy the full release, including `migrations/`. Preserve `.env`, `data/` and `sessions/`.
 - **SQLite** — The next cron run backs up affected databases and applies pending migrations. See [upgrades and recovery](docs/database-upgrades.md).
 - **Sign-in** — Sign in again after upgrading if your session has no fixed expiry. Sessions now last at most seven days.
 

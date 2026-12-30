@@ -22,7 +22,8 @@ final class SayIntentions
         if (!array_is_list($data)) {
             throw new ApiFailure('SayIntentions tracker: invalid flight list.', service: 'SayIntentions tracker');
         }
-        return array_filter($data, 'is_array');
+        $observedAt = time();
+        return array_map(static fn (array $flight): array => ['observed_at' => $observedAt] + $flight, array_filter($data, 'is_array'));
     }
 
     public function __construct(private Http $http, private string $developerKey, private string $pilotKey)

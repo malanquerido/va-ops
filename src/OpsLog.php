@@ -65,7 +65,7 @@ final class OpsLog
 
     public static function delayMinutes(string $text): ?int
     {
-        return preg_match('/^DLY[ \t]+([1-9][0-9]{0,2})(?:[ \t]+[A-Z0-9][ -~]{0,79})?$/iD', trim($text), $delay)
+        return preg_match('/\ADLY ([1-9][0-9]{0,2})(?: .+)?\z/is', trim($text), $delay)
             ? (int) $delay[1] : null;
     }
 
@@ -81,12 +81,14 @@ final class OpsLog
         ?string $error = null,
         ?string $dispatcherName = null,
         ?int $stamp = null,
+        ?int $expiresAt = null,
+        ?int $flightId = null,
     ): int {
-        $flight = FlightRegistry::resolve($this->board, $aircraft, $network);
+        $flight = $flightId ?? FlightRegistry::resolve($this->board, $aircraft, $network);
         $this->query(
-            'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor, operational_flight_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM operational_flights WHERE id = ?))',
-            [$stamp ?? time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor, $flight]
+            'INSERT INTO messages (stamp, station, aircraft, kind, body, status, actor, operational_flight_id, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM operational_flights WHERE id = ?), ?)',
+            [$stamp ?? time(), $station, $aircraft, $kind, substr($body, 0, 4096), $status, $actor, $flight, $expiresAt]
         );
         $id = $this->db->lastInsertRowID();
         if ($flight !== null && isset(Hoppie::LABELS[$network])) {
@@ -105,6 +107,25 @@ final class OpsLog
         if ($kind === 'manual_in' && $type === 'telex' && $status === 'received'
             && ($minutes = self::delayMinutes($body)) !== null) {
             $this->query('INSERT INTO delay_reports (message_id, minutes) VALUES (?, ?)', [$id, $minutes]);
+        }
+        return $id;
+    }
+
+    public function viffFlightId(string $session, string $address): ?int
+    {
+        if (empty($this->board['sources']['vatsim'])) {
+            return null;
+        }
+        $id = null;
+        foreach ($this->board['flights'] as $key => $row) {
+            if (($row['vatsim']['viff_session'] ?? null) !== $session || RecipientResolver::address($key, $row) !== $address) {
+                continue;
+            }
+            $flight = FlightRegistry::rowId($row, $this->board['sources']);
+            if ($id !== null || $flight === null) {
+                return null;
+            }
+            $id = $flight;
         }
         return $id;
     }
@@ -179,10 +200,16 @@ final class OpsLog
         )]));
     }
 
+    /** @param array{stamp: int, id: int}|null $before */
     public function history(string $aircraft, array $stations, int $limit = Settings::DEFAULT_PAGE_SIZE, int $offset = 0, ?int $through = null,
-        ?string $network = null, ?int $flightId = null): array
+        ?string $network = null, ?int $flightId = null, ?array $before = null): array
     {
         [$where, $parameters] = self::historyCriteria($aircraft, $stations, $through, $network, $flightId);
+        if ($before !== null) {
+            $where .= ' AND (COALESCE(m.changed_at, m.stamp), m.id) < (?, ?)';
+            $parameters[] = $before['stamp'];
+            $parameters[] = $before['id'];
+        }
         return $this->rows('SELECT ' . self::MESSAGE_FIELDS . ' FROM ' . self::MESSAGE_TABLES
             . $where . ' ORDER BY COALESCE(m.changed_at, m.stamp) DESC, m.id DESC LIMIT ? OFFSET ?', [...$parameters, $limit, $offset]);
     }
@@ -340,11 +367,11 @@ final class OpsLog
     }
 
     public function deferAutomatic(?string $key, string $station, string $aircraft, string $kind, string $text, string $reason,
-        string $network = Hoppie::VATSIM, ?int $departureStd = null): void
+        string $network = Hoppie::VATSIM, ?int $departureStd = null, ?int $flightId = null): void
     {
         $this->db->exec('BEGIN IMMEDIATE');
         try {
-            $id = $this->record($station, $aircraft, $kind, $text, 'pending', network: $network, error: $reason);
+            $id = $this->record($station, $aircraft, $kind, $text, 'pending', network: $network, error: $reason, flightId: $flightId);
             if ($key !== null) {
                 $this->query('INSERT INTO automatic_messages (delivery_key, message_id, departure_std) VALUES (?, ?, ?)
                     ON CONFLICT(delivery_key) DO UPDATE SET message_id = excluded.message_id, departure_std = excluded.departure_std',
@@ -370,6 +397,19 @@ final class OpsLog
                 WHERE queued.message_id = m.id AND queued.delivery_key GLOB '" . self::LOGON_KEY_PREFIX . "*') AS logon_reply
             FROM " . self::MESSAGE_TABLES . " WHERE m.kind = 'automatic_reply_out' AND m.status = 'pending' AND m.station = ?
                 AND COALESCE(d.network, 'hoppie') = ? ORDER BY m.id", [$station, $network]);
+    }
+
+    /** @return array<string, array<string, true>> Stations and recipients with queued DEPINFO on this network. */
+    public function pendingDepartureRecipients(string $network): array
+    {
+        $recipients = [];
+        foreach ($this->rows('SELECT m.station, m.aircraft FROM ' . self::MESSAGE_TABLES . "
+            JOIN automatic_messages queued ON queued.message_id = m.id
+            WHERE m.status = 'pending' AND queued.delivery_key GLOB ? AND COALESCE(d.network, 'hoppie') = ?",
+            [self::DEPARTURE_KEY_PREFIX . '*', $network]) as $row) {
+            $recipients[$row['station']][$row['aircraft']] = true;
+        }
+        return $recipients;
     }
 
     public function expirePendingDeparture(array $message, int $now): bool
@@ -412,6 +452,11 @@ final class OpsLog
         $this->query('DELETE FROM arrival_contacts WHERE landed_at <= ?', [$now - 86400]);
     }
 
+    public function pruneExpiredMessages(int $now): void
+    {
+        $this->query('DELETE FROM messages WHERE expires_at <= ?', [$now]);
+    }
+
     public function pruneHistory(int $cutoff): void
     {
         $this->query('DELETE FROM messages WHERE stamp < ?', [$cutoff]);
@@ -452,18 +497,19 @@ final class OpsLog
 
     public static function canResend(array $message, array $stations): bool
     {
-        return in_array($message['kind'], ['automatic_out', 'automatic_reply_out'], true)
+        return ($message['expires_at'] ?? PHP_INT_MAX) > time()
+            && in_array($message['kind'], ['automatic_out', 'automatic_reply_out'], true)
             && isset(Hoppie::LABELS[$message['network']]) && $message['type'] === 'telex'
             && in_array($message['status'], ['sent', 'rejected', 'unknown', 'expired'], true)
             && in_array($message['station'], $stations, true)
             && preg_match(Hoppie::STATION_PATTERN, $message['aircraft']) === 1 && trim($message['body']) !== '';
     }
 
-    public function belongsToAnotherFlight(array $message): bool
+    public function belongsToAnotherFlight(array $message, ?int $flightId = null): bool
     {
         $id = $message['operational_flight_id'] ?? null;
         return $id !== null
-            && FlightRegistry::resolve($this->board, $message['aircraft'], $message['network']) !== $id;
+            && ($flightId ?? FlightRegistry::resolve($this->board, $message['aircraft'], $message['network'])) !== $id;
     }
 
     public function prepareResend(
@@ -488,7 +534,7 @@ final class OpsLog
                 throw new InvalidArgumentException('Set the Hoppie logon for this TELEX route in .env to resend.');
             }
             $id = $this->record($original['station'], $original['aircraft'], 'manual_out', $original['body'], 'unknown', $actor,
-                network: $original['network'], dispatcherName: $dispatcherName);
+                network: $original['network'], dispatcherName: $dispatcherName, expiresAt: $original['expires_at']);
             $this->query('INSERT INTO message_dispatches VALUES (?, ?)', [$id, $submission]);
         });
     }

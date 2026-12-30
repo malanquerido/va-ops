@@ -35,11 +35,19 @@ final class ActiveFlights
                     $aliases[strtoupper($source)] = $this->cache->cached('ops-recipients:' . $source) ?? [];
                 }
             }
-            foreach ($snapshot['flights'] as &$row) {
+            foreach ($snapshot['flights'] as $key => &$row) {
                 RecipientResolver::apply($row, $aliases[$row['vamsys']['network'] ?? ''] ?? []);
+                if (!isset($row['vamsys'])) {
+                    foreach (['vatsim', 'ivao'] as $source) {
+                        if (isset($row[$source], $snapshot['previous_legs'][$source][self::callsign($key)])) {
+                            $row[$source]['no_live_telex'] = true;
+                        }
+                    }
+                }
             }
             unset($row);
         }
+        $reportedSources = $snapshot['sources'];
         $snapshot['sources'] += array_fill_keys(array_keys(array_filter($enabledNetworks)), false);
         foreach ($snapshot['sources'] as $source => $available) {
             $checkedAt = $checked[$source] ?? ($available ? $snapshot['updated'] : 0);
@@ -108,7 +116,7 @@ final class ActiveFlights
                 }
                 $online = $booking['vatsim'] ?? $booking['ivao'] ?? $booking['sayintentions'] ?? null;
                 if (isset($booking['sayintentions']) && !isset($booking['vatsim']) && !isset($booking['ivao'])
-                    && !isset($booking['sayintentions']['arrival'])) {
+                    && (!isset($online['arrival']) || !isset($online['sample']['phase']))) {
                     continue;
                 }
                 if ($online !== null) {
@@ -123,19 +131,33 @@ final class ActiveFlights
             $snapshot['flights'] = array_filter($snapshot['flights']) + ($snapshot['bookings'] ?? []);
         }
         if ($includeBookings) {
-            // Decorate badges only. Keep both identities available for history and dispatch.
+            // Decorate badges and tracker links. Keep both identities available for history and dispatch.
             foreach ($snapshot['previews'] ?? [] as $target => $owners) {
                 foreach ($owners as $owner => $pending) {
                     if (empty($snapshot['sources'][$owner]) || !isset($snapshot['flights'][$target][$owner])) {
                         continue;
                     }
-                    foreach ($pending as $source => $call) {
-                        $child = isset($snapshot['flights'][$call][$source]) ? $call : $call . ':' . $source;
-                        if (!empty($snapshot['sources'][$source]) && $child !== $target
-                            && isset($snapshot['flights'][$child][$source]) && count($snapshot['flights'][$child]) === 1
-                            && !isset($snapshot['previews'][$child]) && !isset($snapshot['flights'][$target][$source])) {
-                            $snapshot['flights'][$target][$owner]['preview_sources'][$source] = $child;
+                    foreach ($pending as $source => $preview) {
+                        $confirmed = is_array($preview);
+                        if (!array_key_exists($source, $snapshot['sources']) || isset($snapshot['flights'][$target][$source])) {
+                            continue;
                         }
+                        $call = $confirmed ? $preview['callsign'] : $preview;
+                        $child = self::sourceRowKey($snapshot['flights'], $call, $source);
+                        $track = $snapshot['flights'][$child][$source] ?? null;
+                        if (!$confirmed && ($track === null || empty($snapshot['sources'][$source]))) {
+                            continue;
+                        }
+                        if ($track !== null && ($child === $target || count($snapshot['flights'][$child]) !== 1
+                            || isset($snapshot['previews'][$child]) || ($confirmed && ($track['session'] ?? null) !== $preview['session']))) {
+                            continue;
+                        }
+                        $snapshot['flights'][$target][$owner]['preview_sources'][$source] = [
+                            'key' => $track === null ? null : $child, 'cid' => $track['cid'] ?? null,
+                            'observed_at' => $track['observed_at'] ?? null,
+                            'live' => $track !== null && !empty($reportedSources[$source]),
+                            'confirmed' => $confirmed, 'waiting' => $confirmed && ($preview['waiting'] || $track === null),
+                        ];
                     }
                 }
             }
@@ -151,7 +173,11 @@ final class ActiveFlights
         $snapshot['hidden_planless_callsigns'] = [];
         foreach ($snapshot['flights'] as $row) {
             foreach ($row as $data) {
-                foreach ($data['preview_sources'] ?? [] as $child) {
+                foreach ($data['preview_sources'] ?? [] as $preview) {
+                    $child = $preview['key'] ?? null;
+                    if ($child === null) {
+                        continue;
+                    }
                     unset($snapshot['flights'][$child]);
                     $snapshot['hidden_planless_callsigns'][self::callsign($child)] = true;
                 }
@@ -210,6 +236,7 @@ final class ActiveFlights
         ?Ukcp $ukcp = null,
         ?Connections $connections = null,
         ?FlightRegistry $registry = null,
+        ?FlightObservations $observations = null,
     ): array {
         $now ??= time();
         $previousSnapshot = $this->cache->cached(self::CACHE_KEY);
@@ -226,9 +253,10 @@ final class ActiveFlights
         $tracks = $feeds->tracks;
         [$matches, $si, $crews, $history, $previousLegs] = self::matchBookings($feeds, $matchState, $now);
         $bookings = $feeds->bookings;
+        $observations?->record($sources, $tracks, $matches, $history, $bookings, $now);
         $checked = $this->restoreUnavailable($feeds, $previousSnapshot, $now);
         $previews = [];
-        $rows = self::project($feeds, $matches, $si, $previews, $airports, $now);
+        $rows = $this->project($feeds, $matches, $si, $previews, $airports, $now);
         $this->applyObservations($rows, $feeds->prior, $now);
         unset($feeds);
 
@@ -300,7 +328,8 @@ final class ActiveFlights
         }
         unset($booking);
         $previousLegs = FlightMatching::previousLegs($history, $bookings, $tracks, []);
-        $matches = FlightMatching::correlate($bookings, $tracks, $previousMatches, $now, $previousLegs, $sources, $matchState['si'] ?? []);
+        $matches = FlightMatching::correlate($bookings, $tracks, $previousMatches, $now, $previousLegs, $sources,
+            $matchState['si'] ?? [], $feeds->vatsimUpdatedAt);
         $si = FlightMatching::trackers($bookings, $tracks, $matches,
             ($previousMatches['sayintentions'] ?? []) + ($matchState['si'] ?? []), $now);
         // A namesake on a different stand is not a fallback TELEX recipient.
@@ -318,10 +347,12 @@ final class ActiveFlights
         foreach (array_intersect_key($si, $bookings) as $id => $match) {
             $matches['sayintentions'][$id] = $match;
         }
-        if (!$sources['vamsys']) {
-            foreach ($previousMatches as $source => $pending) {
-                if (isset($sources[$source])) {
-                    $matches[$source] = FlightMatching::retainUnverified($pending, $now);
+        foreach ($previousMatches as $source => $pending) {
+            if (isset($sources[$source])) {
+                $missing = $sources['vamsys'] ? array_diff_key($pending, $bookings) : $pending;
+                $retained = FlightMatching::retainUnverified($missing, $now);
+                if ($retained) {
+                    $matches[$source] = ($matches[$source] ?? []) + $retained;
                 }
             }
         }
@@ -353,7 +384,7 @@ final class ActiveFlights
             $checked[$source] = $checkedAt;
             foreach ($feeds->prior[$source] ?? [] as $call => $details) {
                 // Older tracks cannot provide time-sensitive advice.
-                unset($details['ukcp'], $details['connections']);
+                unset($details['ukcp'], $details['connections'], $details['hoppie_hold']);
                 $feeds->rows[$call . ($source === 'ivao' ? ':ivao' : '')][$source] = $details;
             }
         }
@@ -363,9 +394,11 @@ final class ActiveFlights
     private static function pendingLinks(array $bookings, array $tracks, array $matches, array &$scheduledChecks, int $now): array
     {
         $pendingLinks = [];
+        $callsignCounts = array_count_values(array_column($bookings, 'callsign'));
         foreach ($bookings as $id => $booking) {
             $callsign = $booking['callsign'];
             $positioned = is_numeric($booking['position'][0]) && is_numeric($booking['position'][1]);
+            $continuing = $callsignCounts[$callsign] === 1 && empty($booking['airborne']) && empty($booking['landed']);
             foreach ($booking['scheduled_checks'] as $source => $session) {
                 $networkKey = $source === 'ivao' ? $callsign . ':ivao' : $callsign;
                 $track = $tracks[$source][$networkKey] ?? null;
@@ -373,7 +406,8 @@ final class ActiveFlights
                     if ($track !== null && empty($matches[$source][$id]['ready'])) {
                         $scheduledChecks[$id][$source] = '';
                     }
-                } elseif (($track['session'] ?? null) === $session && FlightMatching::canPreviewScheduled($booking, $track, $now, $source)) {
+                } elseif (($track['session'] ?? null) === $session
+                    && FlightMatching::canPreviewScheduled($booking, $track, $now, $source, continuing: $continuing)) {
                     $pendingLinks[$callsign][$source] = $callsign . ':' . $source;
                 }
             }
@@ -404,14 +438,19 @@ final class ActiveFlights
                 if (!isset($row[$source]['sample']) || !empty($row[$source]['provisional'])) {
                     continue;
                 }
-                foreach (['off_blocks_at' => 'off_source', 'takeoff_at' => 'takeoff_source', 'landing_at' => 'landing_source'] as $field => $origin) {
-                    $stamp = $row[$source]['sample'][$field] ?? null;
+                $sample = $row[$source]['sample'];
+                foreach (['takeoff_at' => 'takeoff_source', 'landing_at' => 'landing_source'] as $field => $origin) {
+                    $stamp = $sample[$field] ?? null;
                     if ($stamp !== null && $stamp < ($row['vamsys'][$field] ?? PHP_INT_MAX)) {
                         $row['vamsys'][$field] = $stamp;
                         $row['vamsys'][$origin] = $name;
                     }
                 }
             }
+            $offBlocks = FlightForecast::offBlocksObservation($row);
+            $row['vamsys']['off_blocks_at'] = $offBlocks['stamp'] ?? null;
+            $row['vamsys']['off_source'] = $offBlocks['source'] ?? null;
+            $row['vamsys']['off_blocks_confirmed'] = $offBlocks !== null && $offBlocks['source'] !== 'vAMSYS';
         }
     }
 
@@ -438,7 +477,7 @@ final class ActiveFlights
         return [$arrivedLinks, $arrivedSessions];
     }
 
-    private static function project(FlightFeeds $input, array &$matches, array $si, array &$previews,
+    private function project(FlightFeeds $input, array &$matches, array $si, array &$previews,
         ?Airports $airports, int $now): array
     {
         $result = $feeds = [];
@@ -467,6 +506,9 @@ final class ActiveFlights
                     $b['no_live_telex'] = true;
                     if (!empty($m['confirmed'])) {
                         $b['network'] = strtoupper($source);
+                        if (isset($m['missing_since']) && !empty($b['airborne']) && empty($b['landed']) && empty($b['crew'])) {
+                            $b['hoppie_hold'] = $m['session'];
+                        }
                     }
                     continue;
                 }
@@ -510,7 +552,9 @@ final class ActiveFlights
             $result[$key] = ['vamsys' => $b] + $row;
             foreach ($matches as $source => $entries) {
                 $m = $entries[$id] ?? null;
-                if (isset($m['key']) && !$m['ready'] && empty($m['confirmed']) && empty($m['interrupted'])
+                if (!empty($m['waiting_for_position'])) {
+                    $previews[$key]['vamsys'][$source] = self::confirmedPreview($m);
+                } elseif (isset($m['key']) && !$m['ready'] && empty($m['confirmed']) && empty($m['interrupted'])
                     && ($source === 'sayintentions' || in_array($m['mode'] ?? '', ['taxi', 'check', 'airborne'], true))) {
                     $previews[$key]['vamsys'][$source] = self::callsign($m['key']);
                 }
@@ -518,9 +562,9 @@ final class ActiveFlights
         }
         $linked = $pending = [];
         foreach ($si as $m) {
-            if (!$m['ready'] && isset($m['standalone']) && empty($m['interrupted'])) {
+            if (!$m['ready'] && isset($m['standalone']) && (empty($m['interrupted']) || !empty($m['waiting_for_position']))) {
                 [$source, $key] = $m['standalone'];
-                $pending[$source][$key] = self::callsign($m['key']);
+                $pending[$source][$key] = empty($m['waiting_for_position']) ? self::callsign($m['key']) : self::confirmedPreview($m);
             }
             if ($m['ready'] && isset($m['standalone'])) {
                 [$source, $key] = $m['standalone'];
@@ -544,7 +588,77 @@ final class ActiveFlights
                 }
             }
         }
+        $this->holdUnavailableBookings($input, $matches, $result, $previews, $now);
+        // Keep a held track out of the history registry while its operational match is unavailable.
+        foreach ($previews as $owners) {
+            foreach ($owners as $pending) {
+                foreach ($pending as $source => $preview) {
+                    if (!is_array($preview)) {
+                        continue;
+                    }
+                    $child = self::sourceRowKey($result, $preview['callsign'], $source);
+                    if (($result[$child][$source]['session'] ?? null) === $preview['session']
+                        && count($result[$child]) === 1 && !isset($previews[$child])) {
+                        $result[$child][$source]['provisional'] = true;
+                    }
+                }
+            }
+        }
         return $result;
+    }
+
+    private static function sourceRowKey(array $rows, string $callsign, string $source): string
+    {
+        return isset($rows[$callsign][$source]) ? $callsign : $callsign . ':' . $source;
+    }
+
+    private static function confirmedPreview(array $match, bool $waiting = true): array
+    {
+        return ['callsign' => self::callsign($match['key']), 'session' => $match['session'], 'waiting' => $waiting];
+    }
+
+    private function holdUnavailableBookings(FlightFeeds $input, array $matches, array $rows, array &$previews, int $now): void
+    {
+        $anchors = [];
+        foreach (['vatsim', 'ivao', 'sayintentions'] as $source) {
+            if (empty($input->sources[$source])) {
+                continue;
+            }
+            foreach ($matches[$source] ?? [] as $id => $match) {
+                if (empty($match['confirmed']) || !empty($match['ready']) || isset($input->bookings[$id])) {
+                    continue;
+                }
+                $track = $input->tracks[$source][$match['key']] ?? null;
+                if ($track === null || !FlightMatching::fresh($track, $now)) {
+                    continue;
+                }
+                $booking = $rows[$match['booked']]['vamsys'] ?? [];
+                if ($booking === []) {
+                    if (($match['last_seen'] ?? 0) <= $now - 2 * $this->liveDataMaxAgeSeconds) {
+                        continue;
+                    }
+                    $booking = $input->prior['vamsys'][$match['booked']] ?? ['airborne' => MatchRules::airborne($track)];
+                }
+                if (($booking['session'] ?? (string) $id) !== (string) $id
+                    || !FlightMatching::sameTrackedLeg($match, $track, $booking)) {
+                    continue;
+                }
+                $call = self::callsign($match['key']);
+                $target = self::sourceRowKey($rows, $call, $source);
+                if (!isset($rows[$target][$source]) || isset($rows[$target]['vamsys'])) {
+                    continue;
+                }
+                if (!isset($anchors[$id])) {
+                    $anchors[$id] = [$target, $source];
+                    $previews[$target][$source]['vamsys'] = ['callsign' => $match['booked'], 'session' => (string) $id, 'waiting' => true];
+                    continue;
+                }
+                [$anchor, $owner] = $anchors[$id];
+                if ($anchor !== $target) {
+                    $previews[$anchor][$owner][$source] = self::confirmedPreview($match, waiting: false);
+                }
+            }
+        }
     }
 
     public static function callsign(string $flightKey): string

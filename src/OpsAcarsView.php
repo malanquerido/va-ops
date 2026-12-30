@@ -68,14 +68,15 @@ function messageTimeBound(string $value, bool $isEnd): ?int
 }
 
 function messagePage(OpsLog $log, array $filters, array $actor, array $routes, int $size, int $page, ?array $flights = null,
-    array $hoppieNetworks = [Hoppie::VATSIM]): array
+    array $hoppie = []): array
 {
     $total = $log->countMessages($filters, $actor['id']);
     $lastPage = max(1, (int) ceil($total / $size));
     $page = min($page, $lastPage);
     $rows = $log->latest($filters, $actor['id'], $size, ($page - 1) * $size);
     ob_start();
-    renderMessageRows($rows, $routes, $actor['admin'], $flights, $hoppieNetworks, $actor['id']);
+    $online = array_map(static fn (Hoppie $client): array => $client->recentOnline(), $hoppie);
+    renderMessageRows($rows, $routes, $actor['admin'], $flights, array_keys($hoppie), $actor['id'], $online);
     $messages = ob_get_clean();
 
     $query = messageFilterQuery();
@@ -87,13 +88,22 @@ function messagePage(OpsLog $log, array $filters, array $actor, array $routes, i
         foreach ($query as $name => $value) {
             echo '<input type="hidden" name="', escape($name), '" value="', escape($value), '">';
         }
-        renderPageSelect($page, $lastPage, 'message_page', $url, 'Message page', showSinglePageSelect: true);
+        renderPageSelect($page, $lastPage, 'message_page', $url, 'Message page');
         if ($lastPage > 1) {
             echo '<noscript><button type="submit">Go</button></noscript>';
         }
         echo '</form>';
     }
-    return ['rows' => $messages, 'pagination' => ob_get_clean()];
+    $pagination = ob_get_clean();
+    $order = ($filters['order'] ?? '') === 'asc' ? 'asc' : 'desc';
+    $sort = ($filters['sort'] ?? '') === 'callsign' ? 'callsign' : 'time';
+    $columns = ['time' => 'Time', 'callsign' => 'Callsign'];
+    ob_start();
+    renderMobileSort('acars', $columns, $sort, $order, $query);
+    $mobileSort = ob_get_clean();
+    ob_start();
+    renderMessageSortHeadings($columns, $sort, $order, $query);
+    return ['rows' => $messages, 'pagination' => $pagination, 'mobileSort' => $mobileSort, 'headings' => ob_get_clean()];
 }
 
 function renderAcarsTable(
@@ -108,29 +118,26 @@ function renderAcarsTable(
     array $unread,
 ): void {
     $stations = array_values(array_unique($routes));
-    echo '<section id="messages-dashboard" data-csrf="', escape($csrf), '" data-alerts="',
+    echo '<section id="messages-dashboard" data-filter-panel data-csrf="', escape($csrf), '" data-alerts="',
         (int) $preferences['alerts'], '" data-latest="', $unread['latest'], '" data-unread="', $unread['count'],
         '" data-latest-message="', $log->latestMessageId(),
-        '" data-refresh-seconds="', $preferences['refresh_seconds'],
-        '" data-flight-update="', (int) ($flights['updated'] ?? 0), '"><h2 tabindex="-1">ACARS</h2>',
-        '<p class="muted" data-acars-updated>Updated ', gmdate('H:i'), ' UTC</p>',
-        '<div class="message-summary" role="status">',
+        '" data-flight-update="', (int) ($flights['updated'] ?? 0), '">';
+    renderDashboardHeading('ACARS', time());
+    echo '<div class="message-summary" role="status">',
         '<a data-message-notice href="./acars?type=unread#messages-dashboard" hidden></a>',
         '</div><div class="mobile-message-actions">',
         '<button type="button" class="message-filter-toggle" data-message-filter-toggle',
         ' aria-expanded="false" aria-controls="message-filter-row" hidden>Show filters</button>',
         '<a class="button" data-unread-toggle href="./acars?type=unread#messages-dashboard" hidden>Show unread</a></div>';
-    $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], opsPageNumber('message_page'), $flights, array_keys($hoppie));
-    $order = ($filters['order'] ?? '') === 'asc' ? 'asc' : 'desc';
-    $sort = ($filters['sort'] ?? '') === 'callsign' ? 'callsign' : 'time';
+    $listing = messagePage($log, $filters, $actor, $routes, $preferences['page_size'], opsPageNumber('message_page'), $flights, $hoppie);
     echo '<form method="get" data-message-filters action="./acars">',
-        '<input type="hidden" name="order" value="', $order, '">',
-        '<input type="hidden" name="message_sort" value="', $sort, '">',
+        '<input type="hidden" name="order" value="', ($filters['order'] ?? '') === 'asc' ? 'asc' : 'desc', '">',
+        '<input type="hidden" name="message_sort" value="', ($filters['sort'] ?? '') === 'callsign' ? 'callsign' : 'time', '">',
         '<div class="table-wrap"><table class="responsive-table messages" role="table"><thead>';
     renderMessageFilters($stations, $log->types());
-    echo '<tr class="mobile-sort-label" aria-hidden="true"><td colspan="5">Sort by</td></tr>';
-    renderMessageHeadings(true, $order, $sort);
-    echo '</thead><tbody id="message-rows" data-messages>', $listing['rows'], '</tbody></table></div></form>',
+    echo '<tr class="message-mobile-sort"><td colspan="5" data-message-mobile-sort>', $listing['mobileSort'], '</td></tr>',
+        '<tr class="message-column-headings" data-message-headings>', $listing['headings'], '</tr>',
+        '</thead><tbody id="message-rows" data-messages>', $listing['rows'], '</tbody></table></div></form>',
         '<div data-pagination>', $listing['pagination'], '</div></section>';
 }
 
@@ -147,11 +154,9 @@ function renderMessageFilters(array $stations, array $types): void
     renderMessageFilter('type', 'Type', $values, options: ['' => 'All types', 'unread' => 'Unread messages', 'delays' => 'Open delays', ...array_combine($types, array_map('strtoupper', $types))]);
     echo '</div></td><td><div class="message-filter-controls">';
     renderMessageFilter('message', 'Search messages', $values, 'maxlength="120" placeholder="At least 3 characters" autocomplete="off"');
-    echo '</div></td><td class="message-filter-actions"><a class="filter-icon" data-clear-filters href="./acars#messages-dashboard"',
-        ' aria-label="Clear filters" title="Clear filters">',
-        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"',
-        ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">',
-        '<path d="M4 5v5h5M4.5 10a8 8 0 1 1 1 7"/></svg></a></td></tr>';
+    echo '</div></td><td class="message-filter-actions">';
+    renderClearFiltersLink('./acars#messages-dashboard');
+    echo '</td></tr>';
 }
 
 function renderMessageFilter(string $name, string $label, array $values, string $attributes = '', ?array $options = null): void
@@ -173,59 +178,32 @@ function renderMessageFilter(string $name, string $label, array $values, string 
         '><span aria-hidden="true">×</span></button></div></div>';
 }
 
-function renderMessageSortHeading(string $field, string $label, string $sort, string $order): void
+function renderMessageSortHeadings(array $columns, string $sort, string $order, array $query): void
 {
-    $selected = $sort === $field;
-    $next = $selected ? ($order === 'asc' ? 'desc' : 'asc') : ($field === 'time' ? 'desc' : 'asc');
-    $hint = 'Sort messages by ' . $label . ', ' . ($next === 'asc' ? 'ascending' : 'descending');
-    echo '<th scope="col" data-message-sort-heading="', $field, '"',
-        $selected ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
-        '><div class="message-heading-tools"><span class="message-sort-full">',
-        $field === 'callsign' ? 'Station ↔ ' : '', escape($label),
-        '</span><button type="button" class="message-header-icon" data-message-sort="', $field,
-        '" data-sort-label="', escape($label), '" data-sort-direction="', $selected ? $order : '',
-        '" aria-label="', escape($hint), '" title="', escape($hint), '">';
-    echo '<span class="message-sort-short">', mobileSortLabel($field), '</span>';
-    renderSortArrows();
-    echo '</button></div></th>';
+    foreach ($columns as $field => $label) {
+        echo '<th scope="col"', $sort === $field ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
+            '><div class="message-heading-tools">', $field === 'callsign' ? 'OPS ↔ C/S' : escape($label);
+        renderSortLink('acars', $field, $label, $sort, $order, $query);
+        echo '</div></th>';
+    }
+    echo '<th scope="col">Status</th><th scope="col"><div class="message-heading-tools">Message';
+    renderExpandMessages();
+    echo '</div></th><th scope="col" class="actions-heading">Actions</th>';
 }
 
-function renderMessageHeadings(bool $actions, ?string $order = null, string $sort = 'time'): void
+function renderExpandMessages(): void
 {
-    echo '<tr class="message-column-headings">';
-    if ($order === null) {
-        echo '<th>Time</th><th>Station ↔ Callsign</th>';
-    } else {
-        renderMessageSortHeading('time', 'Time', $sort, $order);
-        renderMessageSortHeading('callsign', 'Callsign', $sort, $order);
-    }
-    echo '<th>Status</th>';
-    if ($actions) {
-        echo '<th data-message-heading><div class="message-heading-tools"><span class="message-heading-label">Message</span>',
-            '<button type="button" class="message-header-icon" data-expand-all aria-controls="message-rows"',
-            ' aria-expanded="false" aria-label="Expand all messages" title="Expand all messages" hidden>',
-            '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
-            ' stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M3 8h10"/>',
-            '<path class="expand-vertical" d="M8 3v10"/></svg></button></div></th><th scope="col" class="actions-heading">Actions</th>';
-    } else {
-        echo '<th>Message</th>';
-    }
-    echo '</tr>';
-}
-
-function renderMessages(array $messages): void
-{
-    echo '<div class="table-wrap"><table class="responsive-table messages" role="table"><thead>';
-    renderMessageHeadings(false);
-    echo '</thead><tbody>';
-    renderMessageRows($messages);
-    echo '</tbody></table></div>';
+    echo '<button type="button" class="message-header-icon" data-expand-all aria-controls="message-rows"',
+        ' aria-expanded="false" aria-label="Expand all messages" title="Expand all messages" hidden>',
+        '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"',
+        ' stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M3 8h10"/>',
+        '<path class="expand-vertical" d="M8 3v10"/></svg></button>';
 }
 
 function compactTelexPreview(string $message): ?string
 {
     if (preg_match(
-        '~\A((?:(?:TELEX|ARRINFO|DEPINFO|FLTINFO|SYSINFO|SLOTINFO|METAR) FROM |COMPANY MSG FROM(?: |\r?\n))[A-Z0-9][A-Z0-9_-]{0,15})(\r?\n)\2(.*)\2\2END\z~s',
+        '~\A((?:(?:TELEX|ARRINFO|DEPINFO|FLTINFO|SLOTINFO|METAR) FROM |(?:COMPANY MSG|SYSINFO) FROM(?: |\r?\n))[A-Z0-9][A-Z0-9_-]{0,15})(\r?\n)\2(.*)\2\2END\z~s',
         $message,
         $parts
     )) {
@@ -234,18 +212,49 @@ function compactTelexPreview(string $message): ?string
     return null;
 }
 
-function messageFlight(array $message, ?array $snapshot): ?array
+function messageFlight(array $message, ?array $snapshot, array $online = []): ?array
 {
     $id = $message['operational_flight_id'] ?? null;
-    if (!$id) {
+    $key = $id ? FlightRegistry::activeKey($snapshot, $id, forMessage: true) : null;
+    $rows = $snapshot['flights'] ?? [];
+    $sources = array_filter($snapshot['sources'] ?? []);
+    if ($key !== null) {
+        $fresh = array_intersect_key($rows[$key], $sources);
+        if ($fresh && (count($fresh) > 1 || empty($fresh['vamsys']['booking_only']))) {
+            return ['key' => $key, 'tooltip' => messageFlightTooltip($fresh)];
+        }
+    }
+
+    // Looking up the current callsign is only for the briefing. It never changes message ownership.
+    $network = $message['network'] ?? null;
+    $source = match ($network) {
+        Hoppie::VATSIM => 'vatsim', Hoppie::IVAO => 'ivao', 'sayintentions' => 'sayintentions', default => null,
+    };
+    if ($source === null) {
         return null;
     }
-    $key = FlightRegistry::activeKey($snapshot, $id, forMessage: true);
-    if ($key === null) {
-        return null;
+    $callsign = $message['aircraft'];
+    $matches = [];
+    foreach ($rows as $candidate => $row) {
+        $fresh = array_intersect_key($row, $sources);
+        if (ActiveFlights::callsign($candidate) !== $callsign && RecipientResolver::address($candidate, $fresh) !== $callsign) {
+            continue;
+        }
+        if (isset($fresh[$source])) {
+            $matches[$source][$candidate] = $fresh;
+        } elseif (!empty($fresh['vamsys']) && empty($fresh['vamsys']['booking_only']) && ActiveFlights::hoppieRoute($fresh) === $network) {
+            $matches['vamsys'][$candidate] = $fresh;
+        }
     }
-    $fresh = array_intersect_key($snapshot['flights'][$key], array_filter($snapshot['sources']));
-    return ['key' => $key, 'tooltip' => messageFlightTooltip($fresh)];
+    $current = $matches[$source] ?? $matches['vamsys'] ?? [];
+    $label = 'Open current FLT INFO';
+    if (count($current) === 1) {
+        $tooltip = messageFlightTooltip(reset($current));
+        return ['key' => array_key_first($current), 'label' => $label,
+            'tooltip' => $tooltip === null ? $label : $label . "\n" . $tooltip];
+    }
+    return $current === [] && !isset($rows[$callsign]) && isset($online[$network][$callsign])
+        ? ['key' => $callsign, 'label' => $label] : null;
 }
 
 function messageFlightTooltip(array $flight): ?string
@@ -266,7 +275,7 @@ function messageFlightTooltip(array $flight): ?string
 }
 
 function renderMessageRows(array $messages, ?array $routes = null, bool $canDelete = false, ?array $flights = null,
-    array $hoppieNetworks = [Hoppie::VATSIM], string $actorId = ''): void
+    array $hoppieNetworks = [Hoppie::VATSIM], string $actorId = '', array $online = []): void
 {
     if ($messages === []) {
         echo '<tr><td class="empty-messages" colspan="', $routes === null ? 4 : 5, '">No messages found.</td></tr>';
@@ -274,7 +283,7 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
     }
     foreach ($messages as $row) {
         $incoming = str_ends_with($row['kind'], '_in');
-        $match = messageFlight($row, $flights);
+        $match = $routes === null ? null : messageFlight($row, $flights, $online);
         $incomingTelex = $incoming && $row['type'] === 'telex';
         $dispatcher = ($row['kind'] === 'manual_out') ? ($row['dispatcher_name'] ?? null) : null;
         $unread = !empty($row['unread']);
@@ -324,12 +333,13 @@ function renderMessageRows(array $messages, ?array $routes = null, bool $canDele
             escape(gmdate('Y-m-d', $stamp)), '</span> <span class="message-token">',
             escape(gmdate('Hi\Z', $stamp)), '</span></time>',
             '<span class="unread-label"', $unread ? '' : ' hidden', '>New</span></td>',
-            '<td data-label="Station ↔ Callsign"><span class="message-token">', escape($row['station']),
+            '<td data-label="OPS ↔ C/S"><span class="message-token">', escape($row['station']),
             $incoming ? ' ←' : ' →', '</span> ';
         if ($match) {
+            $flightLabel = $match['label'] ?? 'Open FLT INFO';
             echo '<button type="button" class="message-token message-callsign" aria-haspopup="dialog" data-flight-info="',
                 escape($match['key']), '" data-flight-message="', (int) $row['id'], '" title="',
-                escape($match['tooltip'] ?? 'Open FLT INFO'), '" aria-label="Open FLT INFO for ', escape($row['aircraft']),
+                escape($match['tooltip'] ?? $flightLabel), '" aria-label="', escape($flightLabel . ' for ' . $row['aircraft']),
                 '">', escape($row['aircraft']), '</button>';
         } else {
             echo '<span class="message-token message-callsign">', escape($row['aircraft']), '</span>';

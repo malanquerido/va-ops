@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
+function vamsysPilotProfileUrl(mixed $username): ?string
+{
+    return is_string($username) && Vamsys::validPilotUsername($username)
+        ? 'https://vamsys.io/orwell/pilots/pilots/' . rawurlencode($username) : null;
+}
+
 /** @return array{string, ?string} Pilot label and optional profile URL */
 function activeFlightPilot(array $flight, array $sources, string $callsign): array
 {
@@ -11,9 +17,7 @@ function activeFlightPilot(array $flight, array $sources, string $callsign): arr
     if (isset($live['vamsys'])) {
         $username = $live['vamsys']['username'] ?? '';
         $label = ($live['vamsys']['name'] ?? '') ?: ($username ?: '—');
-        $url = preg_match('/^(?![0-9]+$)[A-Z0-9_-]{1,32}$/iD', $username)
-            ? 'https://vamsys.io/orwell/pilots/pilots/' . rawurlencode($username) : null;
-        return [$label, $url];
+        return [$label, vamsysPilotProfileUrl($username)];
     }
     if (isset($live['vatsim'])) {
         $cid = (int) ($live['vatsim']['cid'] ?? 0);
@@ -78,7 +82,7 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
         $rows[] = [
             'flightKey' => $flightKey, 'flight' => $flight, 'callsign' => $callsign, 'pilot' => $pilot, 'profile' => $profile,
             'origin' => $model->departure, 'destination' => $model->arrival, 'designator' => $model->designator(),
-            'actual' => $leg['phase'] ?? null, 'estimated' => $model->estimatedPhase,
+            'actual' => $model->actualPhase, 'estimated' => $model->estimatedPhase,
             'phaseSource' => isset($model->atc['sample']['phase']) ? (isset($model->row['vatsim']) ? 'VATSIM' : 'IVAO') : 'SayIntentions',
             'timing' => $timing, 'times' => array_filter([$times->departure, $times->arrival]), 'airborne' => $times->airborne,
             'delay' => flightWatchDelay($leg, $timing),
@@ -102,37 +106,17 @@ function activeFlightRows(array $snapshot, string $column, string $order): array
     return $rows;
 }
 
-function renderActiveFlightSortLink(string $field, string $label, string $column, string $order, array $query, bool $mobile = false): void
-{
-    $selected = $field === $column;
-    $next = $selected && $order === 'asc' ? 'desc' : 'asc';
-    $direction = $next === 'asc' ? 'ascending' : 'descending';
-    $url = './flights?' . http_build_query([...$query, 'flight_sort' => $field, 'flight_order' => $next]) . '#active-flights';
-    echo '<a class="message-header-icon flight-sort-icon" href="', escape($url), '" data-flight-sort-link="', escape($field),
-        '" data-sort-direction="', $selected ? $order : '', '" aria-label="Sort flights by ', escape($label), ', ', $direction,
-        '" title="Sort by ', escape($label), ', ', $direction, '">';
-    if ($mobile) {
-        echo mobileSortLabel($field);
-    }
-    renderSortArrows();
-    echo '</a>';
-}
-
 function renderActiveFlightSortHeading(string $field, string $label, string $column, string $order, array $query): void
 {
+    $heading = match ($field) {
+        'origin' => 'Orig.',
+        'destination' => 'Dest.',
+        default => $label,
+    };
     echo '<th scope="col"', $field === $column ? ' aria-sort="' . ($order === 'asc' ? 'ascending' : 'descending') . '"' : '',
-        '><div class="message-heading-tools">', escape($label);
-    renderActiveFlightSortLink($field, $label, $column, $order, $query);
+        '><div class="message-heading-tools">', escape($heading);
+    renderSortLink('flights', $field, $label, $column, $order, $query);
     echo '</div></th>';
-}
-
-function renderMobileFlightSort(string $column, string $order, array $query): void
-{
-    echo '<div class="flight-sort-mobile" role="group" aria-label="Sort active flights"><strong class="mobile-sort-label">Sort by</strong>';
-    foreach (activeFlightSortColumns() as $field => $label) {
-        renderActiveFlightSortLink($field, $label, $column, $order, $query, mobile: true);
-    }
-    echo '</div>';
 }
 
 function activeFlightsPanel(
@@ -181,14 +165,15 @@ function renderActiveFlights(
     int $pageSize = Settings::DEFAULT_PAGE_SIZE,
     ?OpsLog $log = null,
 ): void {
-    echo '<section><h2 tabindex="-1">Company flights</h2>';
+    echo '<section>';
+    renderDashboardHeading('Company flights', $snapshot['updated'] ?? null);
     if ($snapshot === null) {
         echo '<p>No recent flight data. Check that the worker is running.</p></section>';
         return;
     }
-    $sources = array_intersect_key(['vamsys' => 'vAMSYS', 'vatsim' => 'VATSIM', 'ivao' => 'IVAO', 'hoppie' => 'Hoppie', 'sayintentions' => 'SI'],
+    $sources = array_intersect_key(['vamsys' => 'vAMSYS', 'vatsim' => 'VATSIM', 'ivao' => 'IVAO', 'hoppie' => 'Hoppie',
+        'sayintentions' => 'SayIntentions'],
         $snapshot['sources'] + ['hoppie' => true]);
-    echo '<p class="muted">Updated ', escape(gmdate('H:i', $snapshot['updated'])), ' UTC</p>';
     foreach ($sources as $key => $label) {
         if (!($snapshot['sources'][$key] ?? true)) {
             echo '<p role="status">', escape($label), ' data is unavailable.</p>';
@@ -252,7 +237,7 @@ function renderActiveFlights(
     $lastPage = (int) ceil(count($rows) / $pageSize);
     $page = min(opsPageNumber('flight_page'), $lastPage);
     $rows = array_slice($rows, ($page - 1) * $pageSize, $pageSize);
-    renderMobileFlightSort($column, $order, $query);
+    renderMobileSort('flights', activeFlightSortColumns(), $column, $order, $query);
     echo '<div class="table-wrap"><table class="responsive-table" role="table"><thead><tr>';
     foreach (activeFlightSortColumns() as $field => $label) {
         if ($field === 'status') {
@@ -271,8 +256,9 @@ function renderActiveFlights(
         $station = Config::stationForCallsign($recipient, $routes);
         $only = ActiveFlights::hoppieRoute($flight);
         $blockedReason = flightTelexBlockedReason($flight);
-        $presence = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
+        $presenceInfo = $station === null || $blockedReason !== null || ($ambiguous && $only === null)
             ? null : hoppiePresence($hoppie, $station, $recipient, $only);
+        $presence = $presenceInfo['status'] ?? null;
         $bookedCallsign = $flight['vamsys']['callsign'] ?? $callsign;
         echo '<tr><th scope="row">';
         if ($bookedCallsign !== $callsign) {
@@ -316,13 +302,11 @@ function renderActiveFlights(
             echo ' <small class="tight-conx">CONX ', (int) $row['firstConnection']['minutes'], ' min</small>';
         }
         echo '</td>';
-        echo '<td data-label="Networks"><div class="flight-networks">';
+        echo '<td data-label="Networks" class="flight-networks-cell">';
         $networkRow = isset($flight['vamsys']) ? ($snapshot['networkRows'][$flightKey] ?? $flight) : $flight;
-        foreach (flightNetworks($networkRow, $snapshot['sources'], $presence, $showTelex && $blockedReason === null) as $network) {
-            renderFlightNetwork(...$network);
-        }
+        renderFlightNetworks(flightNetworks($networkRow, $snapshot['sources'], $presence, $presenceInfo['observed_at'] ?? null));
         $flightId = FlightRegistry::briefingId($snapshot['networkRows'][$flightKey] ?? $flight, $snapshot['sources']);
-        echo '</div></td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
+        echo '</td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
             '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '"',
             $flightId === null ? '' : ' data-flight-id="' . $flightId . '"', '>FLT INFO</button>';
         if (!$showTelex) {
@@ -349,8 +333,7 @@ function renderActiveFlights(
     foreach ($query as $name => $value) {
         echo '<input type="hidden" name="', escape($name), '" value="', escape($value), '">';
     }
-    renderPageSelect($page, $lastPage, 'flight_page', './flights?' . http_build_query($query) . '#active-flights',
-        'Flight page', showSinglePageSelect: true);
+    renderPageSelect($page, $lastPage, 'flight_page', './flights?' . http_build_query($query) . '#active-flights', 'Flight page');
     if ($lastPage > 1) {
         echo '<noscript><button type="submit">Go</button></noscript>';
     }

@@ -18,7 +18,8 @@ runCli(static function (): int {
     if ($config->manualMaintenance()) {
         return 0;
     }
-    $directory = $config->databaseDirectory();
+    $config->validate();
+    $directory = $config->dataDirectory();
     $lock = openWorkerLock($directory);
     if ($lock === null) {
         return 0;
@@ -49,6 +50,9 @@ runCli(static function (): int {
         $settings = new Settings($directory);
         $delivery = new DeliveryState($directory);
         $log = new OpsLog($directory);
+        $now = time();
+        $worker->pruneExpiredState($now);
+        $log->pruneExpiredMessages($now);
         $http = new CronHealth(new CurlHttp(), $worker);
         $report = $http->report(...);
         $cache = new Cache($directory);
@@ -61,6 +65,7 @@ runCli(static function (): int {
         $ukcp = $networks['vatsim'] ? new Ukcp($http, $cache, $report) : null;
         $vamsys = configuredVamsys($config, $http, $cache);
         $ops = $config->opsReady() ? $log : null;
+        $pirepsEnabled = $ops !== null && $settings->pirepsEnabled();
         $viff = $networks['vatsim'] ? new Viff($http, $cache, $config->get('VIFF_API_KEY')) : null;
         $flightMapSnapshot = $mapChecked = null;
         $vamsysFlights = $vamsys === null ? null : static function () use ($vamsys, &$flightMapSnapshot, &$mapChecked): array {
@@ -102,6 +107,8 @@ runCli(static function (): int {
         }
         $log->expireAutomatic(time());
         $limits = new TelexLimits($cache);
+        $nextLeg = $vamsys !== null && NextLeg::enabled($config, $settings)
+            ? new NextLeg($config, $http, $vamsys, $settings, $report) : null;
         $dispatchers = [];
         $lastPollStarted = null;
         foreach ($hoppie as $network => $client) {
@@ -121,8 +128,9 @@ runCli(static function (): int {
                 $isVatsim ? $ukcp : null, $report, $log, $airports, $ivao, $cache);
             $departures = new Departures($vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log,
                 $isVatsim ? $viff : null, $ivao);
+            $nextForNetwork = $networks[$isVatsim ? 'vatsim' : 'ivao'] ? $nextLeg : null;
             $requests = new Requests($client, $vatsim, array_keys($routes), $report, $settings, $cache, $log,
-                $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao, $limits);
+                $vamsysFlights, $sayFlights, $arrivals, $departures, $ivao, $limits, $nextForNetwork);
             $batches = [];
             foreach ($stations as $station) {
                 $lastPollStarted = hrtime(true);
@@ -173,7 +181,8 @@ runCli(static function (): int {
                 ukcp: $ops !== null || $settings->telexEnabled('stand_updates') ? $ukcp : null,
                 connections: $ops !== null ? new Connections($config, $delivery,
                     new Timetable($vamsys, $cache, $config->get('VAMSYS_CLIENT_ID'), $report)) : null,
-                registry: $log->registry());
+                registry: $log->registry(),
+                observations: $pirepsEnabled ? new FlightObservations($cache) : null);
             $boardSnapshot = $board->snapshot();
             $boardFlights = $boardSnapshot['flights'] ?? [];
             if (!empty($boardSnapshot['sources']['vatsim'])) {
@@ -195,11 +204,12 @@ runCli(static function (): int {
             $arrivals->useBoardFlights($tracks);
             $source = $network === Hoppie::IVAO ? 'ivao' : 'vatsim';
             $networkMatches = $matches[$source] ?? [];
+            $presence = [];
             if ($ops !== null || $pegasus || $networkMatches !== []) {
-                $opsWorker->refreshOnline($availableStations,
+                $presence = $opsWorker->refreshOnline($availableStations,
                     RecipientResolver::knownCallsigns($boardFlights, $networkMatches, $network));
             }
-            [$networkMatches, $decisions] = $opsWorker->recipients($networkMatches, $boardFlights, $cache, $settings, time());
+            [$networkMatches, $decisions] = $opsWorker->recipients($networkMatches, $boardFlights, $cache, $settings, time(), $presence);
             $matchedBookings = FlightMatching::dispatchBookings($departureFlightMap, $networkMatches);
             $requestBoard = RecipientResolver::requestBoard($boardSnapshot, $source, $decisions);
             if ($vamsys === null) {
@@ -209,15 +219,18 @@ runCli(static function (): int {
                 $log->useFlights($requestBoard, $network);
             }
             $previousLegs = $requestBoard['previous_legs'][$source] ?? [];
-            $requests->respond($batches, $requestBoard);
+            $reminder = $pegasus && $boardSnapshot !== null
+                ? new PegasusReminder($cache, $client, $log, $report, $boardSnapshot, $mapChecked) : null;
+            $sendDepartures = static fn (?\Closure $sendWithLogon = null): array => $departures->run(
+                $availableStations, $departureFlightMap, $sayFlights,
+                matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs,
+                reminder: $reminder, sendWithLogon: $sendWithLogon);
+            $departureNotices = $requests->respond($batches, $requestBoard, $networkMatches, $sendDepartures);
+            $nextForNetwork?->verifyLiveContacts($network, $requestBoard['flights'] ?? [], $networkMatches, $presence, time());
             if (is_array($flightMap)) {
                 $arrivals->run($availableStations, $departureFlightMap, $networkMatches, $previousLegs, $boardFlights);
             }
-            $reminder = $pegasus && $boardSnapshot !== null
-                ? new PegasusReminder($cache, $client, $log, $report, $boardSnapshot, $mapChecked) : null;
-            $departureNotices = $departures->run($availableStations, $departureFlightMap, $sayFlights,
-                matchedBookings: $matchedBookings, trackerAliases: $trackerAliases, previousLegs: $previousLegs,
-                reminder: $reminder);
+            $departureNotices ??= $sendDepartures();
             if ($network === Hoppie::VATSIM && $viff !== null) {
                 (new ViffUpdates($viff, $vatsim, $airports, $client, $settings, $delivery, $routes, $report, $log))
                     ->run($availableStations, $departureFlightMap, departureNotices: $departureNotices,
@@ -239,7 +252,7 @@ runCli(static function (): int {
                 $report($error->getMessage(), $error);
             }
         }
-        if ($vamsys !== null && $config->get('OPS_PUBLIC_EVENTS') === '1') {
+        if ($config->enabled('OPS_PUBLIC_EVENTS') && $vamsys !== null) {
             try {
                 (new PublicEvents($directory, $config->get('VAMSYS_CLIENT_ID')))->refresh($vamsys);
             } catch (ApiFailure $error) {
@@ -247,7 +260,29 @@ runCli(static function (): int {
             }
         }
         pruneHistory($worker, $delivery, $log, new DateTimeImmutable('now', new DateTimeZone('UTC')));
-        if ($config->opsReady()) {
+        if ($pirepsEnabled && $vamsys !== null) {
+            $pirepLists = [
+                'vAMSYS PIREP list' => static fn (): array => $vamsys->pireps(Settings::DEFAULT_PAGE_SIZE, '', []),
+                'vAMSYS PIREP queue' => $vamsys->refreshPirepQueue(...),
+            ];
+            foreach ($pirepLists as $service => $refresh) {
+                try {
+                    if (isset($refresh()['fallback'])) {
+                        $report('Using the last successful PIREP results while waiting for a refresh.', service: $service);
+                    } else {
+                        $http->success($service);
+                    }
+                } catch (ApiFailure $error) {
+                    $report($error->getMessage(), $error, $service);
+                }
+            }
+            try {
+                $vamsys->refreshPirepPilotDirectory();
+            } catch (ApiFailure $error) {
+                $report($error->getMessage(), $error, 'vAMSYS PIREP pilot directory');
+            }
+        }
+        if ($ops !== null) {
             (new ReleaseUpdates($cache))->refresh(new CurlHttp());
         }
         $http->success('Cron worker');

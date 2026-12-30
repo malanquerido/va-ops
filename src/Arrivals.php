@@ -33,8 +33,8 @@ final class Arrivals
         private ?Ivao $ivao = null,
         private ?Cache $cache = null,
     ) {
-        $this->minAltitude = $config->number('ARRIVAL_MIN_ALTITUDE_FT', 10000, 0, 60000);
-        $this->maxDistance = $config->number('ARRIVAL_MAX_DISTANCE_NM', 150, 1, 2000);
+        $this->minAltitude = $config->arrivalMinAltitudeFt();
+        $this->maxDistance = $config->arrivalMaxDistanceNm();
         $this->etaBuffer = $config->taxiInMinutes();
     }
 
@@ -86,7 +86,8 @@ final class Arrivals
             $id = (string) $id;
             $booked = $callsign;
             $match = $matches[$id] ?? null;
-            if ($match === null ? isset($previousLegs[$callsign]) : (!$match['ready'] || !empty($match['pending']))) {
+            $canSend = !empty($match['ready']) || !empty($match['hoppie_continuing']);
+            if ($match === null ? isset($previousLegs[$callsign]) : (!$canSend || !empty($match['pending']))) {
                 continue;
             }
             $live = $match === null ? $callsign : ActiveFlights::callsign($match['key']);
@@ -143,7 +144,7 @@ final class Arrivals
                     continue;
                 }
                 if ($match !== null || isset($previousLegs[$callsign])) {
-                    $reason = matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $match['ready'] ?? false, $this->report);
+                    $reason = matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $canSend, $this->report);
                     if ($reason !== null) {
                         $this->ops->setStatus($pending['id'], 'pending', $reason);
                         continue;
@@ -171,7 +172,7 @@ final class Arrivals
             }
             try {
                 $unavailable = $match === null && !isset($previousLegs[$callsign]) ? $this->hoppie->unavailableReason($station, $callsign)
-                    : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $match['ready'] ?? false, $this->report);
+                    : matchedTelexBlock($this->hoppie, $this->routes, $station, $callsign, $booked, $canSend, $this->report);
             } catch (ApiFailure $error) {
                 ($this->report)($error->getMessage(), $error);
                 break;
@@ -243,8 +244,8 @@ final class Arrivals
         if ($old !== null) {
             $lines[] = 'PREVIOUS ' . $old;
         }
-        $lines[] = $stand === null ? 'NO CURRENT ASSIGNMENT' : 'EXPECT ' . $stand;
-        $lines[] = 'SUBJECT TO ATC';
+        $lines[] = telexSentence($stand === null ? 'NO CURRENT ASSIGNMENT' : 'EXPECT ' . $stand);
+        $lines[] = 'SUBJECT TO ATC.';
         $body = frameTelex($station, implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines), 'STAND', $singleLine);
 
         // Reserve before sending. With an uncertain response, never repeat the same update blindly.
@@ -322,7 +323,7 @@ final class Arrivals
         $booking = $flight['booking'] ?? [];
         $progress = $flight['progress'] ?? [];
         $aircraft = $flight['aircraft'] ?? [];
-        $atis = null;
+        $transitionLevel = null;
         $position = 'BY ATC';
         $runways = 'BY ATC';
         try {
@@ -330,8 +331,9 @@ final class Arrivals
                 $atis = $this->vatsim->atis($icao, 'arr');
                 $position = $atis === null ? 'Y/D' : 'BY ATC';
                 $runways = $atis === null ? 'ADVS 122.800' : atisRunways($atis, 'arr');
+                $transitionLevel = $atis === null ? null : atisTransitionLevel($atis);
             } elseif ($this->ivao !== null) {
-                $runways = $this->ivao->runways($icao, 'arr');
+                ['runways' => $runways, 'transitionLevel' => $transitionLevel] = $this->ivao->atisInfo($icao, 'arr');
             }
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
@@ -388,13 +390,8 @@ final class Arrivals
             $lines[] = 'BELT  ' . random_int(1, 9);
         }
         return telexWithWeather($station, 'ARRINFO', $lines, telexField($metar, "{$icao} N/A"),
-            $this->settings->telexText('arr_remark'), $singleLine);
+            $this->settings->telexText('arr_remark'), $singleLine, $transitionLevel);
     }
-}
-
-function validBookingId(mixed $id): bool
-{
-    return (is_int($id) || is_string($id)) && preg_match('/^[1-9][0-9]{0,19}$/D', (string) $id) === 1;
 }
 
 function telexField(mixed $value, string $fallback = 'N/A'): string
@@ -408,24 +405,29 @@ function telexLabelLines(string $label, string $text): array
     if ($text === '') {
         return [];
     }
-    $lines = explode("\n", wordwrap($text, 18, "\n", true));
+    $lines = explode("\n", wrapTelexText($text, 18));
     foreach ($lines as $index => &$line) {
         $line = ($index === 0 ? str_pad($label, 6) : '      ') . $line;
     }
     return $lines;
 }
 
-function telexWithWeather(string $station, string $type, array $lines, string $weather, string $remark, bool $singleLine): string
-{
+function telexWithWeather(
+    string $station, string $type, array $lines, string $weather, string $remark, bool $singleLine, ?string $transitionLevel = null,
+): string {
     $separator = $singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n";
     $wrapField = static fn (string $field): string => $singleLine ? $field
-        : implode("\n", array_map('trim', explode("\n", wordwrap($field, 24, "\n", true))));
+        : implode("\n", array_map('trim', explode("\n", wrapTelexText($field, 24))));
     if ($singleLine) {
         $lines = array_map(static fn (string $line): string => preg_replace('/^([A-Z]+) {2,}/', '$1 ', trim($line)), $lines);
     }
     $weatherLabel = $singleLine ? 'WX ' : 'WX    ';
     $remarkLabel = $singleLine ? 'RMK ' : 'RMK   ';
     $body = implode($separator, [...$lines, $wrapField($weatherLabel . $weather)]);
+    if ($transitionLevel !== null) {
+        $label = $singleLine ? 'TRL ' : 'TRL   ';
+        $body .= $separator . $label . $transitionLevel;
+    }
     if ($remark !== '') {
         $withRemark = frameTelex($station, $body . $separator . $wrapField($remarkLabel . $remark), $type, $singleLine);
         if (strlen($withRemark) <= Hoppie::TELEX_MAX_LENGTH) {

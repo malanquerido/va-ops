@@ -21,6 +21,7 @@ final class CronHealth implements Http
         array $query = [],
         ?array $form = null,
         array $headers = [],
+        ?array $json = null,
     ): string {
         $check = match ($service) {
             'Hoppie poll', 'Hoppie ping', 'Hoppie telex', 'Hoppie IVAO poll', 'Hoppie IVAO ping', 'Hoppie IVAO telex' =>
@@ -35,20 +36,20 @@ final class CronHealth implements Http
                 $check, $form['to'] ?? '', Hoppie::TELEX_MAX_LENGTH, strlen($form['packet']));
         }
         try {
-            $body = $this->http->request($service, $url, $query, $form, $headers);
+            $body = $this->http->request($service, $url, $query, $form, $headers, $json);
             $this->success($check);
             if ($hoppie) {
                 $this->success(HoppieThrottle::SERVICE);
             }
             return $body;
         } catch (ApiFailure $error) {
-            if ($service === 'vIFF flight lookup' && $error->status === 404) {
+            if (in_array($service, ['vIFF flight lookup', 'vAMSYS NEXT OFP'], true) && $error->status === 404) {
                 $this->success($check);
             }
             if ($hoppie && $error->status === 429) {
                 $this->report($error->getMessage(), service: HoppieThrottle::SERVICE);
             }
-            throw new ApiFailure($error->getMessage(), $error->status, $check, $error->retryAfter);
+            throw new ApiFailure($error->getMessage(), $error->status, $check, $error->retryAfter, $error->providerCode);
         }
     }
 
@@ -60,6 +61,9 @@ final class CronHealth implements Http
     public function report(string $message, ?ApiFailure $error = null, ?string $service = null): void
     {
         $key = $service ?? $error->service ?? 'Cron worker';
+        if ($error?->providerCode !== null) {
+            $message .= ' Provider code: ' . $error->providerCode . '.';
+        }
         $this->outcomes[$key] ??= trim(preg_replace('/[\r\n\x00]+/', ' ', $message));
     }
 

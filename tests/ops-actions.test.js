@@ -270,7 +270,7 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
         inQuietHours: globals.inQuietHours,
         initTemplateEditor: globals.initTemplateEditor,
         initComposerHistory: globals.initComposerHistory,
-        alerts, status, editor, button, locations,
+        alerts, status, editor, button, locations, document: globals.document,
     };
 }
 
@@ -299,29 +299,39 @@ test('a TELEX prevents duplicate clicks until the network accepts it', async () 
     assert.deepEqual(view.locations, []);
 });
 
-test('conversation history replaces only its own contents when paging', async () => {
-    const url = 'https://ops.example.com/?aircraft=DLH123&action=composer-history&history_through=15';
-    const view = composerHarness(async requested => {
-        assert.equal(requested.href, url + '&history_page=3');
-        return { ok: true, json: async () => ({ history: '<p>Older messages</p>' }) };
+test('conversation history keeps existing messages and appends the next batch once', async () => {
+    const url = 'https://ops.example.com/?aircraft=DLH123&action=composer-history';
+    const next = url + '&history_through=15&history_before_time=123&history_before_id=12';
+    let respond;
+    const view = composerHarness(requested => {
+        assert.equal(requested, next);
+        return new Promise(resolve => { respond = resolve; });
     });
     const status = noticeHarness();
-    let change;
+    let click;
+    let focused;
+    const row = id => ({ dataset: { messageId: id }, focus() { focused = id; } });
+    const rows = [row('15'), row('12')];
+    view.document.createElement = () => ({ rows: [row('12'), row('11'), row('10')] });
+    const list = { querySelectorAll: () => rows, querySelector: () => null, append: (...older) => rows.push(...older) };
+    const more = { dataset: { historyMore: next }, hidden: false, disabled: false, addEventListener(event, listener) { click = listener; } };
     const history = {
-        innerHTML: '<p>Newest messages</p>', dataset: { url }, querySelector: () => null,
-        addEventListener(event, listener) { if (event === 'change') change = listener; },
+        dataset: { url }, querySelector: selector => selector === 'tbody' ? list : more,
         setAttribute() {}, removeAttribute() {},
     };
     view.initComposerHistory({
         isConnected: true,
         querySelector: selector => selector === '[data-composer-history]' ? history : status.notice,
     });
-    const select = { name: 'history_page', value: '3', disabled: false, dataset: { pageUrl: url, currentPage: '1' } };
-    const loading = change({ target: { closest: () => select } });
-    assert.equal(select.disabled, true);
+    const loading = click();
+    assert.equal(more.disabled, true);
+    await click();
+    respond({ ok: true, json: async () => ({ rows: '<tr></tr>', more: null }) });
     await loading;
-    assert.equal(select.disabled, false);
-    assert.equal(history.innerHTML, '<p>Older messages</p>');
+    assert.equal(more.disabled, false);
+    assert.equal(more.hidden, true);
+    assert.deepEqual(rows.map(item => item.dataset.messageId), ['15', '12', '11', '10']);
+    assert.equal(focused, '11');
     assert.equal(view.editor.value, 'CHECK IN WITH OPS');
     assert.deepEqual(view.locations, []);
 });
@@ -638,6 +648,9 @@ test('message filters debounce callsign input and replace the listing without na
     const findPreviews = selector => selector === '[data-telex-message]' ? boxes : [];
     const rows = { innerHTML: '', contains: () => false, querySelectorAll: findPreviews };
     const pages = {};
+    const mobileSort = {};
+    const headings = {};
+    let sortFocus = '';
     const notice = {};
     const actionNotice = noticeHarness();
     const filterToggle = {
@@ -655,25 +668,16 @@ test('message filters debounce callsign input and replace the listing without na
     const elements = Object.assign([field, order, messageSort, from, message], {
         order, message_sort: messageSort, namedItem: name => elements.find(element => element.name === name),
     });
-    function sortControl(field, label, eventName) {
-        const heading = {
-            setAttribute(name, value) { this[name] = value; },
-            removeAttribute(name) { delete this[name]; },
-        };
-        return {
-            heading, dataset: { messageSort: field, sortLabel: label },
-            closest: () => heading,
-            setAttribute(name, value) { this[name] = value; },
-            addEventListener: (event, listener) => { handlers[eventName] = listener; },
-        };
+    function sortMessages(field, direction, activation = { detail: 0 }) {
+        const href = 'https://ops.example.com/?message_sort=' + field + '&order=' + direction + '#messages-dashboard';
+        const link = { href, dataset: { sortLink: field }, closest: selector => selector === '.mobile-sort' ? {} : null };
+        handlers.boardClick({ ...activation, preventDefault() {}, target: { closest: () => link } });
     }
-    const timeSort = sortControl('time', 'Time', 'sort');
-    const callsignSort = sortControl('callsign', 'Callsign', 'sortCallsign');
     const form = {
         action: 'https://ops.example.com/',
         elements,
         querySelector: () => null,
-        querySelectorAll: selector => selector === '[data-clear-filter]' ? [clearMessage] : [timeSort, callsignSort],
+        querySelectorAll: () => [clearMessage],
         setAttribute() {},
         removeAttribute() {},
         addEventListener: (event, listener) => { handlers[event] = listener; },
@@ -691,11 +695,13 @@ test('message filters debounce callsign input and replace the listing without na
         removeAttribute: name => readAttributes.delete(name),
     };
     const board = {
-        dataset: { latest: '0', unread: '0', csrf: 'sample-csrf', refreshSeconds: '240' },
+        dataset: { latest: '0', unread: '0', csrf: 'sample-csrf' },
         addEventListener: (event, listener) => { handlers[event === 'change' ? 'boardChange' : 'boardClick'] = listener; },
-        querySelectorAll: selector => selector === '[data-telex-toggle]:not([hidden])'
-            ? boxes.map(box => box.toggle).filter(button => !button.hidden)
-            : findPreviews(selector),
+        querySelectorAll(selector) {
+            if (selector === '[data-expand-all]') return [expandAll];
+            if (selector === '[data-telex-toggle]:not([hidden])') return boxes.map(box => box.toggle).filter(button => !button.hidden);
+            return findPreviews(selector);
+        },
         scrollIntoView() {},
         querySelector: name => ({
             '[data-message-filters]': form,
@@ -704,6 +710,9 @@ test('message filters debounce callsign input and replace the listing without na
             '[data-message-notice]': notice,
             '[data-message-filter-toggle]': filterToggle,
             '[data-expand-all]': expandAll,
+            '[data-message-mobile-sort]': mobileSort,
+            '[data-message-headings]': headings,
+            '.mobile-sort [data-sort-link="callsign"]': { focus() { sortFocus = 'callsign'; } },
             h2: { focus() {} },
             'tr[data-message-id="24"]': { remove() { deleted = true; } },
             '[data-delete-message="24"]': deleteButton,
@@ -720,7 +729,11 @@ test('message filters debounce callsign input and replace the listing without na
     let response = { listing: { rows: '<tr></tr>', pagination: '' }, latest: 0, latestMessage: 7, unread: 0 };
     const globals = {
         document: {
-            querySelector: selector => ({ '#messages-dashboard': board, '[data-action-notice]': actionNotice.notice })[selector] ?? null,
+            querySelector: selector => ({
+                '#messages-dashboard': board,
+                '[data-action-notice]': actionNotice.notice,
+                '[data-ops-navigation]': { dataset: { refreshSeconds: '240' }, querySelector: () => null },
+            })[selector] ?? null,
             querySelectorAll: findPreviews,
             addEventListener: (event, listener) => { if (event === 'click') handlers.documentClick = listener; },
         },
@@ -737,7 +750,7 @@ test('message filters debounce callsign input and replace the listing without na
             },
             location: new URL('https://ops.example.com/?message_page=2'),
         },
-        URL, URLSearchParams, AbortController,
+        URL, URLSearchParams, AbortController, CSS: { escape: field => field },
         FormData: class { *[Symbol.iterator]() { for (const element of elements) yield [element.name, element.value]; } },
         setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
         clearTimeout: id => timers.delete(id),
@@ -815,11 +828,10 @@ test('message filters debounce callsign input and replace the listing without na
     handlers.change({ target: from });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests[1].searchParams.get('date_from'), '2026-02-20T14:37');
-    handlers.sort();
+    sortMessages('time', 'asc');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests[2].searchParams.get('order'), 'asc');
-    assert.equal(timeSort.heading['aria-sort'], 'ascending');
-    assert.equal(timeSort.dataset.sortDirection, 'asc');
+    assert.equal(order.value, 'asc');
 
     const resendAttributes = new Map();
     const resend = {
@@ -942,17 +954,21 @@ test('message filters debounce callsign input and replace the listing without na
     assert.equal(readRow.dataset.unreadId, '25');
     assert.equal(readToggle.textContent, 'Mark read');
 
-    response = { listing: { rows: '<tr><td>Sorted by callsign</td></tr>', pagination: '' },
+    response = { listing: { rows: '<tr><td>Sorted by callsign</td></tr>', pagination: '',
+        mobileSort: '<a data-sort-direction="asc">C/S</a>', headings: '<th aria-sort="ascending">OPS ↔ C/S</th>' },
         latest: 0, latestMessage: 8, unread: 1 };
-    handlers.sortCallsign();
+    sortMessages('callsign', 'asc');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.at(-1).searchParams.get('message_sort'), 'callsign');
     assert.equal(requests.at(-1).searchParams.get('order'), 'asc');
-    assert.equal(callsignSort.heading['aria-sort'], 'ascending');
-    assert.equal(timeSort.heading['aria-sort'], undefined);
-    handlers.sortCallsign();
+    assert.equal(sortFocus, 'callsign');
+    assert.equal(mobileSort.innerHTML, response.listing.mobileSort);
+    assert.equal(headings.innerHTML, response.listing.headings);
+    sortFocus = '';
+    sortMessages('callsign', 'desc', { detail: 0, pointerType: 'touch' });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(callsignSort.heading['aria-sort'], 'descending');
+    assert.equal(order.value, 'desc');
+    assert.equal(sortFocus, '');
 });
 
 test('flight pagination and sorting share the URL and ignore a refresh started before the page change', async () => {

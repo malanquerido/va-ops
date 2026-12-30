@@ -62,23 +62,24 @@ function opsAsset(string $url): string
         . (isset($parts[1]) ? '#' . $parts[1] : '');
 }
 
-function beginPage(): void
+function beginPage(string $base = '', bool $pilotOAuth = false): void
 {
     ['name' => $name, 'images' => $branding] = opsAppearance();
     $sources = array_unique(array_column(array_filter($branding), 'origin'));
     $imageSource = $sources === [] ? "'none'" : implode(' ', $sources);
-    header("Content-Security-Policy: default-src 'none'; img-src {$imageSource}; style-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    $formSources = $pilotOAuth ? "'self' https://vamsys.io" : "'self'";
+    header("Content-Security-Policy: default-src 'none'; img-src {$imageSource}; style-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; form-action {$formSources}; base-uri 'none'; frame-ancestors 'none'");
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        '<title>', escape($name), '</title><link rel="stylesheet" href="', escape(opsAsset('ops.css')), '">',
-        '<link rel="manifest" href="', escape(opsAsset('?action=manifest')), '">';
+        '<title>', escape($name), '</title><link rel="stylesheet" href="', escape($base . opsAsset('ops.css')), '">',
+        '<link rel="manifest" href="', escape($base . opsAsset('?action=manifest')), '">';
     if (isset($branding['icon'])) {
         $icon = escape(opsAsset($branding['icon']['url']));
         echo '<link rel="icon" href="', $icon, '"><link rel="apple-touch-icon" href="', $icon, '">';
     }
-    echo '</head><body data-notification-worker="', escape(opsAsset('ops-notifications.js')), '"><main><header class="branding">';
+    echo '</head><body data-notification-worker="', escape($base . opsAsset('ops-notifications.js')), '"><main><header class="branding">';
     if (isset($branding['logo'])) {
-        echo '<a href="./" aria-label="OPS home"><img src="', escape(opsAsset($branding['logo']['url'])),
+        echo '<a href="', escape($base ?: './'), '" aria-label="OPS home"><img src="', escape(opsAsset($branding['logo']['url'])),
             '" alt="" referrerpolicy="no-referrer"></a>';
     }
     echo '<h1>', escape($name), '</h1></header>';
@@ -105,7 +106,7 @@ function endPage(string ...$scripts): never
 
 function opsManifest(): never
 {
-    $name = opsAppearance()['name'];
+    $name = opsConfig()->opsName();
     header('Content-Type: application/manifest+json; charset=UTF-8');
     echo json_encode([
         'name' => $name,
@@ -125,24 +126,54 @@ function renderActionNotice(string $message = ''): void
         $message === '' ? '' : ' data-initial-success="' . escape($message) . '"', '></div>';
 }
 
-function navigation(string $home, string $csrf, array $actor, bool $dataOutdated, string $current, string $notice = ''): void
+/** @return array{unread: int, pendingPireps: bool} */
+function opsNavigationStatus(Config $config, bool $pirepsEnabled, string $actor, ?int $unread = null): array
+{
+    $networks = $config->flightNetworks();
+    $unread ??= $networks['vatsim'] || $networks['ivao']
+        ? (int) (new OpsLog($config->dataDirectory()))->unread($actor)['count'] : 0;
+    return ['unread' => $unread, 'pendingPireps' => $pirepsEnabled && Vamsys::hasPendingPireps(opsCache(), $config->get('VAMSYS_CLIENT_ID'))];
+}
+
+function navigation(string $home, string $csrf, array $actor, bool $dataOutdated, string $current, string $notice = '',
+    int $refreshSeconds = Settings::DEFAULT_REFRESH_SECONDS, ?int $unread = null): void
 {
     $config = opsConfig();
-    echo '<nav aria-label="Main navigation"><div class="nav-links">';
+    $pirepsEnabled = (new Settings($config->dataDirectory()))->pirepsEnabled();
+    $status = opsNavigationStatus($config, $pirepsEnabled, $actor['id'], $unread);
+    echo '<nav aria-label="Main navigation" data-ops-navigation data-refresh-seconds="', $refreshSeconds, '"><div class="nav-links">';
     $networks = $config->flightNetworks();
     $links = ['Flights' => './flights'];
     if ($networks['vatsim'] || $networks['ivao']) {
         $links['ACARS'] = './acars';
     }
-    $links['Settings'] = './settings';
+    if ($pirepsEnabled) {
+        $links['PIREPs'] = './pireps';
+    }
     foreach ($links as $label => $href) {
+        $description = match ($label) {
+            'ACARS' => $status['unread'] > 0
+                ? 'ACARS, ' . $status['unread'] . ' unread TELEX ' . ($status['unread'] === 1 ? 'message' : 'messages') : '',
+            'PIREPs' => $status['pendingPireps'] ? 'PIREPs, reports awaiting review' : '',
+            default => '',
+        };
         echo '<a class="button nav-button" href="', escape($href), '"',
-            $current === $label ? ' aria-current="page"' : '', '>', $label, '</a>';
+            $current === $label ? ' aria-current="page"' : '',
+            $description !== '' ? ' aria-label="' . escape($description) . '" title="' . escape($description) . '"' : '',
+            '>', $label;
+        if ($label === 'ACARS') {
+            echo '<span class="nav-badge" data-nav-unread aria-hidden="true"', $description === '' ? ' hidden' : '',
+                '>', $status['unread'] > 99 ? '99+' : $status['unread'], '</span>';
+        } elseif ($label === 'PIREPs') {
+            echo '<span class="nav-badge nav-badge-dot" data-nav-pireps aria-hidden="true"', $description === '' ? ' hidden' : '', '></span>';
+        }
+        echo '</a>';
     }
     echo '</div><div class="session-controls"><span class="welcome">Welcome',
         $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
         $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '',
-        '</span><form method="post" action="', escape($home),
+        '</span><a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>',
+        '<form method="post" action="', escape($home),
         '"><input type="hidden" name="csrf" value="', escape($csrf),
         '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></nav>',
         '<div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',

@@ -11,24 +11,25 @@ use SQLite3;
 final class Settings
 {
     public const TELEX_REPLIES = [
-        'LOGON' => 'LOGON/START · ACARS sign-in',
-        'METAR' => 'METAR ICAO · Airport weather',
-        'VATSIM' => 'VATSIM · Company flights list',
-        'IVAO' => 'IVAO · Company flights list',
-        'FRIENDS' => 'FRIENDS · Company flights list',
-        'DEPINFO' => 'DEPINFO · Departure info',
-        'ARRINFO' => 'ARRINFO · Arrival info',
-        'STANDINFO' => 'STANDINFO · Arrival stand info',
-        'DLY' => 'DLY m REASON · Send delay report',
-        'CONX' => 'CONX · Possible conn. flights',
-        'TEST' => 'TEST · Check ACARS link',
-        'HELP' => 'HELP · List of commands',
+        'LOGON' => 'ACARS sign-in',
+        'METAR' => 'Airport weather',
+        'VATSIM' => 'Company flights list',
+        'IVAO' => 'Company flights list',
+        'FRIENDS' => 'Company flights list',
+        'DEPINFO' => 'Departure info',
+        'ARRINFO' => 'Arrival info',
+        'STANDINFO' => 'Arrival stand info',
+        'DLY' => 'Send delay report',
+        'NEXT' => 'Book next flight',
+        'CONX' => 'Possible conn. flights',
+        'TEST' => 'Check ACARS link',
+        'HELP' => 'List of commands',
     ];
     public const TELEX_TEXT = [
         'HELP' => ['text' => '', 'limit' => 24],
         'LOGON' => ['text' => 'LOGON ACCEPTED.', 'limit' => 24],
-        'arr_remark' => ['text' => 'THX FOR YOUR FLT', 'limit' => 48],
-        'dep_remark' => ['text' => 'PLS TRACK FLT', 'limit' => 48],
+        'arr_remark' => ['text' => 'THX FOR YOUR FLT.', 'limit' => 48],
+        'dep_remark' => ['text' => 'PLS TRACK FLT.', 'limit' => 48],
     ];
     public const AUTOMATIC_TELEX = [
         'callsign_notice' => 'callsign mismatch notice',
@@ -72,8 +73,7 @@ final class Settings
         if (!isset(self::TELEX_REPLIES[$name]) && !isset(self::AUTOMATIC_TELEX[$name])) {
             return false;
         }
-        $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
-        return (bool) ($result['enabled'] ?? ($name !== 'stand_updates'));
+        return $this->storedToggle($name, $name !== 'stand_updates');
     }
 
     public function setTelexEnabled(string $name, bool $enabled): void
@@ -85,6 +85,35 @@ final class Settings
             $this->setDepartureInfo($enabled);
             return;
         }
+        $this->saveToggle($name, $enabled);
+    }
+
+    public function pirepsEnabled(): bool
+    {
+        return $this->storedToggle('pireps_enabled', true);
+    }
+
+    public function pirepsAdminsOnly(): bool
+    {
+        return $this->storedToggle('pireps_admins_only', false);
+    }
+
+    public function setPirepOption(string $name, bool $enabled): void
+    {
+        if (!in_array($name, ['pireps_enabled', 'pireps_admins_only'], true)) {
+            throw new InvalidArgumentException('Invalid PIREP setting.');
+        }
+        $this->saveToggle($name, $enabled);
+    }
+
+    private function storedToggle(string $name, bool $default): bool
+    {
+        $result = $this->query('SELECT enabled FROM telex_settings WHERE name = ?', [$name])->fetchArray(SQLITE3_ASSOC);
+        return (bool) ($result['enabled'] ?? $default);
+    }
+
+    private function saveToggle(string $name, bool $enabled): void
+    {
         $this->query('INSERT INTO telex_settings (name, enabled) VALUES (?, ?)
             ON CONFLICT(name) DO UPDATE SET enabled = excluded.enabled', [$name, (int) $enabled]);
     }
@@ -174,10 +203,18 @@ final class Settings
         ];
     }
 
+    public function saveNotificationPreference(string $actor, string $preference, bool $enabled): void
+    {
+        if (!in_array($preference, ['alerts', 'system_alerts'], true)) {
+            throw new InvalidArgumentException('Choose an available notification preference.');
+        }
+        $unread = $preference === 'alerts';
+        $this->query("INSERT INTO notification_preferences VALUES (?, ?, ?, '', '') ON CONFLICT(actor)
+            DO UPDATE SET $preference = excluded.$preference", [$actor, (int) (!$unread || $enabled), (int) (!$unread && $enabled)]);
+    }
+
     public function savePreferences(
         string $actor,
-        bool $alerts,
-        bool $systemAlerts,
         string $quietStart,
         string $quietEnd,
         int $pageSize = self::DEFAULT_PAGE_SIZE,
@@ -196,10 +233,8 @@ final class Settings
         }
         $this->db->exec('BEGIN IMMEDIATE');
         try {
-            $this->query('INSERT INTO notification_preferences VALUES (?, ?, ?, ?, ?) ON CONFLICT(actor)
-                DO UPDATE SET alerts = excluded.alerts, system_alerts = excluded.system_alerts,
-                quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end',
-                [$actor, (int) $alerts, (int) $systemAlerts, $quietStart, $quietEnd]);
+            $this->query('INSERT INTO notification_preferences VALUES (?, 1, 0, ?, ?) ON CONFLICT(actor)
+                DO UPDATE SET quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end', [$actor, $quietStart, $quietEnd]);
             $this->query('INSERT INTO message_view_preferences (actor, page_size, refresh_seconds) VALUES (?, ?, ?)
                 ON CONFLICT(actor) DO UPDATE SET page_size = excluded.page_size, refresh_seconds = excluded.refresh_seconds',
                 [$actor, $pageSize, $refreshSeconds]);

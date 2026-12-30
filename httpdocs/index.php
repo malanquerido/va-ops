@@ -28,7 +28,7 @@ try {
         page(503, 'Maintenance mode active or deployment in progress. Try refreshing in a minute.');
     }
     loadRuntime('ops');
-    $schemaLock = Schema::lock(opsConfig()->databaseDirectory(), false);
+    $schemaLock = Schema::lock(opsConfig()->dataDirectory(), false);
     runOps();
 } catch (Throwable $error) {
     $reference = bin2hex(random_bytes(6));

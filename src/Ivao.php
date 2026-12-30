@@ -20,6 +20,12 @@ final class Ivao
 
     public function runways(string $icao, string $direction): string
     {
+        return $this->atisInfo($icao, $direction)['runways'];
+    }
+
+    /** @return array{runways: string, transitionLevel: ?string} */
+    public function atisInfo(string $icao, string $direction): array
+    {
         $positions = match ($direction) {
             'arr' => ['A_ATIS', 'ATIS', 'TWR', 'APP'],
             'dep' => ['D_ATIS', 'ATIS', 'TWR', 'DEP', 'GND', 'DEL'],
@@ -40,16 +46,26 @@ final class Ivao
             }
             $runways = atisRunways($text, $direction);
             if ($runways !== 'BY ATC') {
-                $available[$position][$runways] = true;
+                $available['runways'][$position][$runways] = true;
+            }
+            if ($direction === 'arr' && ($level = atisTransitionLevel($text)) !== null) {
+                $available['transitionLevel'][$position][$level] = true;
             }
         }
-        foreach ($positions as $position) {
-            if (isset($available[$position])) {
-                // Leave conflicting runway assignments to the controller.
-                return count($available[$position]) === 1 ? (string) array_key_first($available[$position]) : 'BY ATC';
+        $info = ['runways' => 'BY ATC', 'transitionLevel' => null];
+        foreach (array_keys($info) as $field) {
+            foreach ($positions as $position) {
+                if (!isset($available[$field][$position])) {
+                    continue;
+                }
+                // Leave conflicts between controllers of the same priority to ATC.
+                if (count($available[$field][$position]) === 1) {
+                    $info[$field] = (string) array_key_first($available[$field][$position]);
+                }
+                break;
             }
         }
-        return 'BY ATC';
+        return $info;
     }
 
     public function flights(): array
@@ -63,6 +79,7 @@ final class Ivao
         $service = 'IVAO feed';
         try {
             $data = jsonResponse($this->http->request($service, 'https://api.ivao.aero/v2/tracker/whazzup'), $service);
+            $observedAt = time();
             $pilots = $data['clients']['pilots'] ?? null;
             if (!is_array($pilots) || !array_is_list($pilots)) {
                 throw new ApiFailure('IVAO feed: missing pilot list.', service: $service);
@@ -104,6 +121,7 @@ final class Ivao
                     'longitude' => $track['longitude'] ?? null,
                     'logon_time' => is_int($pilot['id'] ?? null) || is_string($pilot['id'] ?? null) ? (string) $pilot['id'] : '',
                     'last_updated' => $track['timestamp'] ?? null,
+                    'observed_at' => $observedAt,
                     'eobt' => is_int($eobt) && $eobt >= 0 && $eobt < 86400 ? gmdate('Hi', $eobt) : null,
                     'enroute_time' => is_int($enroute) && $enroute > 0 && $enroute < 86400 ? gmdate('Hi', $enroute) : null,
                 ];

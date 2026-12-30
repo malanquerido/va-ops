@@ -14,6 +14,8 @@ final class FlightFeeds
     public array $tracks = [];
     public array $sources = [];
     public array $prior = [];
+    public ?int $vatsimUpdatedAt = null;
+    private ?int $vatsimObservedAt = null;
 
     public function __construct(
         array $previous, private array $prefixes, private Closure $report, private int $now,
@@ -101,7 +103,8 @@ final class FlightFeeds
             && ($prior['flight_id'] ?? null) === $flightId;
         // A diversion resets cruise tracking but keeps observed events for the same booking.
         $events = $sameLeg && $session !== '' ? array_intersect_key($prior, array_flip([
-            'assigned_ctot', 'off_source', 'off_blocks_at', 'takeoff_at', 'takeoff_source', 'landing_at', 'landing_source',
+            'assigned_ctot', 'off_source', 'off_blocks_at', 'off_blocks_confirmed', 'vamsys_off_blocks_at',
+            'takeoff_at', 'takeoff_source', 'landing_at', 'landing_source',
         ])) : [];
         if (!$sameLeg || ($prior['original_arrival'] ?? $prior['arrival'] ?? null) !== $arrival
             || !empty($prior['landed']) || ($session === '' && $flightId === null
@@ -115,16 +118,20 @@ final class FlightFeeds
             : null;
         $eobt = $progress['eobt'] ?? $flight['booking']['eobt'] ?? null;
         $rowKey = isset($this->rows[$callsign]['vamsys']) ? $callsign . ':booking-' . $session : $callsign;
+        // Keep the first Pegasus pushback or taxi report separate from ATC movement.
+        $vamsysOffBlocks = $events['vamsys_off_blocks_at']
+            ?? (($events['off_source'] ?? 'vAMSYS') === 'vAMSYS' ? ($events['off_blocks_at'] ?? null) : null)
+            ?? (FlightPhase::taxiOut($phase) ? $this->now : null);
         $row = [
-            'stamp' => $this->now, 'cruise_count' => $cruise,
+            'stamp' => $this->now, 'observed_at' => $flight['observed_at'] ?? null, 'cruise_count' => $cruise,
             'sta_at' => FlightPhase::timestamp($progress['sta'] ?? null),
             ...compact('callsign', 'departure', 'arrival', 'name', 'username'),
             'registration' => strtoupper((string) ($flight['aircraft']['registration'] ?? '')),
             'aircraft' => $flight['aircraft']['code'] ?? null,
             'std' => FlightPhase::utcTime($progress['std'] ?? null),
             'atd' => $atd,
-            'off_blocks_at' => $events['off_blocks_at'] ?? $prior['off_blocks_at']
-                ?? (FlightPhase::taxiOut($phase) && empty($progress['atd']) ? $this->now : null),
+            'off_blocks_at' => $events['off_blocks_at'] ?? $prior['off_blocks_at'] ?? $vamsysOffBlocks,
+            'vamsys_off_blocks_at' => $vamsysOffBlocks,
             'sta' => FlightPhase::utcTime($progress['sta'] ?? null),
             'distance' => $progress['distanceRemaining'] ?? null,
             'groundspeed' => $progress['groundSpeed'] ?? null,
@@ -154,7 +161,16 @@ final class FlightFeeds
     public function readNetworks(Vatsim $vatsim, ?Ivao $ivao, ?Airports $airports, ?Ukcp $ukcp): void
     {
         $networks = [
-            'vatsim' => $vatsim->enabled() ? fn (): array => $vatsim->data()['pilots'] : null,
+            'vatsim' => $vatsim->enabled() ? function () use ($vatsim): array {
+                $data = $vatsim->data();
+                $this->vatsimUpdatedAt = $data['updated_at'] ?? null;
+                $this->vatsimObservedAt = $this->vatsimUpdatedAt ?? $data['received_at'] ?? null;
+                if ($this->vatsimUpdatedAt !== null && ($this->now - $this->vatsimUpdatedAt > FlightMatching::MAX_TRACK_AGE
+                    || $this->vatsimUpdatedAt > $this->now + 15)) {
+                    throw new ApiFailure('VATSIM feed: snapshot timestamp is not current.', service: 'VATSIM feed');
+                }
+                return $data['pilots'];
+            } : null,
             'ivao' => $ivao === null ? null : $ivao->flights(...),
         ];
         foreach (array_filter($networks) as $source => $load) {
@@ -169,6 +185,8 @@ final class FlightFeeds
                     $sample = FlightPhase::vatsim($pilot, $previousSample, null, $this->now);
                 }
                 $row = $this->networkRow($pilot, $callsign, $sample);
+                $stamp = FlightPhase::timestamp($pilot['last_updated'] ?? null);
+                $row['observed_at'] = $stamp ?? ($source === 'vatsim' ? $this->vatsimObservedAt : ($pilot['observed_at'] ?? null));
                 // A new flight plan can reset the phase sample within the same connection.
                 $prior = $this->prior[$source][$callsign] ?? [];
                 if (($row['groundspeed'] ?? 0) > 0 || ($pilot['on_ground'] ?? true) === false
@@ -196,6 +214,7 @@ final class FlightFeeds
                 $pilotId = $source === 'ivao' ? ($pilot['pilot_id'] ?? null) : ($pilot['cid'] ?? null);
                 $speed = $pilot['groundspeed'] ?? null;
                 $taxiSpeed = $ground && is_numeric($speed) && $speed >= 0 && $speed < 45;
+                $position = [$pilot['latitude'] ?? null, $pilot['longitude'] ?? null];
                 $this->tracks[$source][$key] = $row + [
                     'pilot_id' => (is_int($pilotId) || is_string($pilotId)) && ctype_digit((string) $pilotId)
                         && (int) $pilotId > 0 ? (string) $pilotId : null,
@@ -203,8 +222,8 @@ final class FlightFeeds
                     'departure_ground' => $source === 'vatsim' ? !empty($sample['ground_at_origin'])
                         : $ground && (empty($sample['ground_at_destination']) || !empty($sample['ground_at_origin'])),
                     'on_ground' => $taxiSpeed, 'parked' => $taxiSpeed && (float) $speed === 0.0,
-                    'position' => [$pilot['latitude'] ?? null, $pilot['longitude'] ?? null],
-                    'stamp' => FlightPhase::timestamp($pilot['last_updated'] ?? null),
+                    'position' => $position,
+                    'stamp' => FlightPhase::validPosition($position) ? $stamp : null,
                 ];
             });
         }
@@ -247,6 +266,7 @@ final class FlightFeeds
             [$departure, $arrival] = SayIntentions::trackerAirports($flight);
             $row = [
                 ...compact('callsign', 'departure', 'arrival'),
+                'observed_at' => $flight['observed_at'] ?? null,
                 'name' => $flight['displayname'] ?? '',
                 'aircraft' => $flight['aircraft_icao'] ?? null,
                 'registration' => $flight['tail_number'] ?? null,

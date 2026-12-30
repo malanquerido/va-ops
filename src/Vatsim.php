@@ -47,6 +47,8 @@ final class Vatsim
                     throw new ApiFailure('VATSIM feed: pilots or ATIS missing.', service: 'VATSIM feed');
                 }
                 $data = [
+                    'updated_at' => FlightPhase::timestamp($raw['general']['update_timestamp'] ?? null),
+                    'received_at' => time(),
                     'pilots' => array_map(static fn (array $pilot): array => [
                         'callsign' => $pilot['callsign'] ?? '',
                         'cid' => (int) ($pilot['cid'] ?? 0),
@@ -188,6 +190,19 @@ final class Vatsim
         }
         return $body;
     }
+}
+
+function atisTransitionLevel(string $atis): ?string
+{
+    $flightLevel = '(?:(?:FL|FLIGHT[ \t]+LEVEL)[ \t]*)?';
+    preg_match_all('~\b(?:TRL|TL|TRANS(?:ITION)?[ \t]+(?:LEVEL|LVL))\b[\s:=.]*(?:IS[ \t]+)?'
+        . $flightLevel . '(\d{2,3})\b(?![ \t]*(?:FT\b|FEET\b|(?:[/\-]|OR\b)[ \t]*' . $flightLevel . '\d))~i',
+        $atis, $matches);
+    $levels = array_unique(array_map('intval', $matches[1]));
+    if (count($levels) !== 1 || $levels[0] === 0) {
+        return null;
+    }
+    return sprintf('FL%03d', $levels[0]);
 }
 
 function atisRunways(string $atis, string $direction): string

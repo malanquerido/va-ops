@@ -12,6 +12,7 @@ final readonly class Flight
     public array $si;
     public ?string $departure;
     public ?string $arrival;
+    public ?string $actualPhase;
     public ?string $estimatedPhase;
     public ?string $phase;
     public ?string $aircraft;
@@ -24,7 +25,14 @@ final readonly class Flight
         $this->departure = $this->airport('departure');
         $this->arrival = $this->airport('arrival');
         $this->estimatedPhase = $this->atc['sample']['phase'] ?? $this->si['sample']['phase'] ?? null;
-        $this->phase = $this->booking['phase'] ?? $this->estimatedPhase;
+        $actualPhase = $this->booking['phase'] ?? null;
+        // A recorded gate departure outranks a stale pre-departure phase.
+        if (empty($this->booking['booking_only']) && FlightPhase::beforeOffBlocks($actualPhase ?? $this->estimatedPhase)
+            && FlightForecast::actualDeparture($row) !== null) {
+            $actualPhase = FlightPhase::offBlocks($this->estimatedPhase) ? null : 'Off blocks';
+        }
+        $this->actualPhase = $actualPhase;
+        $this->phase = $actualPhase ?? $this->estimatedPhase;
         $this->aircraft = $this->aircraftCode();
     }
 
@@ -76,7 +84,7 @@ final readonly class Flight
         }
         return ['departure' => $this->departure, 'arrival' => $this->arrival, 'aircraft' => $this->aircraft,
             'network_session' => $this->atc['session'] ?? null, 'eobt' => $this->atc['eobt'] ?? null,
-            'booking' => $booking, 'source' => isset($this->row['ivao']) ? 'IVAO' : 'VATSIM'];
+            'booking' => $booking, 'source' => ActiveFlights::hoppieRoute($this->row) === Hoppie::IVAO ? 'IVAO' : 'VATSIM'];
     }
 
     private static function operationalBooking(array $flight, array $leg): array
@@ -115,4 +123,14 @@ final readonly class Flight
         }
         return $map;
     }
+}
+
+function validBookingId(mixed $id): bool
+{
+    return (is_int($id) || is_string($id)) && preg_match('/^[1-9][0-9]{0,19}$/D', (string) $id) === 1;
+}
+
+function icaoCode(mixed $value): ?string
+{
+    return is_string($value) && preg_match('/^[A-Z]{4}$/D', $value) ? $value : null;
 }

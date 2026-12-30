@@ -10,6 +10,10 @@ use Exception;
 
 final class FlightPhase
 {
+    private const TAXI_SPEED_LIMIT = 45;
+    private const MOTION_THRESHOLD_METRES = 3;
+    private const POSITION_TOLERANCE_METRES = 25;
+
     public static function compareOrder(
         ?string $leftPhase,
         ?string $leftTime,
@@ -34,7 +38,7 @@ final class FlightPhase
             'scheduled', 'booked' => 0,
             'preflight', 'pre-flight', 'preparing', 'parked', 'on ground' => 1,
             'pushback', 'push back', 'pushing', 'pushing back' => 2,
-            'taxi', 'taxiing', 'taxi out', 'taxiing out', 'taxiing to runway' => 3,
+            'off blocks', 'taxi', 'taxiing', 'taxi out', 'taxiing out', 'taxiing to runway' => 3,
             'departing', 'takeoff', 'taking off', 'take off' => 4,
             'climb', 'climbing' => 5,
             'airborne', 'cruise', 'cruising', 'enroute', 'en route' => 6,
@@ -66,6 +70,11 @@ final class FlightPhase
     {
         $rank = self::rank($phase);
         return $rank >= 2 && $rank !== PHP_INT_MAX;
+    }
+
+    public static function beforeOffBlocks(?string $phase): bool
+    {
+        return self::rank($phase) < 2;
     }
 
     public static function utcTime(mixed $value): ?string
@@ -174,7 +183,7 @@ final class FlightPhase
             $groundAtDestination && $wasAirborne && $speed < 45 => 'Taxiing to gate',
             $groundAtDestination && $wasAirborne => 'Landing',
             $groundAtOrigin && !$wasAirborne && $speed <= 2 => 'Preflight',
-            $groundAtOrigin && !$wasAirborne && $speed < 45 => 'Taxiing to runway',
+            $groundAtOrigin && !$wasAirborne && $speed < self::TAXI_SPEED_LIMIT => 'Taxiing to runway',
             $groundAtOrigin && !$wasAirborne => 'Departing',
             !$airborne => null,
             $rate !== null && $rate >= 250 => $nearOrigin && $origin['height'] < 1800 ? 'Departing' : 'Climbing',
@@ -198,21 +207,53 @@ final class FlightPhase
             };
         }
         $cruise = $groundAtOrigin ? 0 : FlightForecast::cruiseCount($phase, $previous, $stamp);
+        $offBlocks = [];
+        if (isset($previous['confirmed_off_blocks_at'])) {
+            $offBlocks['confirmed_off_blocks_at'] = $previous['confirmed_off_blocks_at'];
+        } elseif ($groundAtOrigin && !$wasAirborne && $speed < self::TAXI_SPEED_LIMIT) {
+            $offBlocks = self::observeOffBlocks($previous, array_slice($position, 0, 2), (float) $speed, $stamp);
+        }
         return ['phase' => $phase, 'identity' => $identity, 'stamp' => $stamp, 'altitude' => (float) $altitude,
             'cruise_count' => $cruise,
             'off_blocks' => !empty($previous['off_blocks']) || $speed > 2,
-            'off_blocks_at' => $previous['off_blocks_at'] ?? (!$wasAirborne && !$airborne && !$groundAtDestination
-                && $speed > 2 && ($groundAtOrigin || $speed < 45) ? $stamp : null),
             'airborne' => $wasAirborne || $airborne, 'stopped' => $groundAtDestination && $wasAirborne && $speed <= 2,
             'ground_at_origin' => $groundAtOrigin, 'ground_at_destination' => $groundAtDestination,
             'takeoff_at' => $takeoffAt, 'landing_at' => $landingAt,
             'distance' => $destination['distance'] ?? null,
             'route_progress' => $progress,
             'eta' => $airborne && !FlightForecast::initialClimb($phase, $cruise)
-                ? AircraftSpeeds::landing($pilot['aircraft'] ?? null, $destination['distance'] ?? null, $speed, $stamp) : null];
+                ? AircraftSpeeds::landing($pilot['aircraft'] ?? null, $destination['distance'] ?? null, $speed, $stamp) : null] + $offBlocks;
     }
 
-    private static function validPosition(array $position): bool
+    private static function observeOffBlocks(array $previous, array $position, float $speed, int $stamp): array
+    {
+        if (!self::validPosition($position)) {
+            return [];
+        }
+        $fix = ['taxi_position' => $position, 'taxi_speed' => $speed];
+        $candidate = null;
+        $seconds = $stamp - ($previous['stamp'] ?? $stamp);
+        if (isset($previous['taxi_position']) && $seconds <= FlightMatching::MAX_TRACK_AGE) {
+            $reachable = max($speed, $previous['taxi_speed']) * (1852 / 3600) * $seconds + self::POSITION_TOLERANCE_METRES;
+            if (!self::withinMetres($previous['taxi_position'], $position, $reachable)) {
+                return $fix;
+            }
+            $candidate = $previous['off_blocks_candidate'] ?? null;
+            if ($candidate !== null && $stamp - $candidate <= FlightMatching::MAX_TRACK_AGE) {
+                if (!self::withinMetres($previous['taxi_position'], $position, self::MOTION_THRESHOLD_METRES)) {
+                    return ['confirmed_off_blocks_at' => $candidate];
+                }
+            } else {
+                $candidate = null;
+            }
+        }
+        if ($speed > 2) {
+            $fix['off_blocks_candidate'] = $candidate ?? $stamp;
+        }
+        return $fix;
+    }
+
+    public static function validPosition(array $position): bool
     {
         [$lat, $lon] = $position;
         return is_numeric($lat) && abs((float) $lat) < 90 && is_numeric($lon) && abs((float) $lon) <= 180;

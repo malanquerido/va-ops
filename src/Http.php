@@ -13,6 +13,7 @@ final class ApiFailure extends RuntimeException
         public readonly int $status = 0,
         public readonly ?string $service = null,
         public readonly ?string $retryAfter = null,
+        public readonly ?string $providerCode = null,
     )
     {
         parent::__construct($message);
@@ -26,7 +27,8 @@ interface Http
         string $url,
         array $query = [],
         ?array $form = null,
-        array $headers = []
+        array $headers = [],
+        ?array $json = null,
     ): string;
 }
 
@@ -37,7 +39,8 @@ final class CurlHttp implements Http
         string $url,
         array $query = [],
         ?array $form = null,
-        array $headers = []
+        array $headers = [],
+        ?array $json = null,
     ): string {
         $url .= $query ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : '';
         $curl = curl_init($url);
@@ -64,6 +67,10 @@ final class CurlHttp implements Http
             $options[CURLOPT_POST] = true;
             $options[CURLOPT_POSTFIELDS] = http_build_query($form);
             $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+        } elseif ($json !== null) {
+            $options[CURLOPT_POST] = true;
+            $options[CURLOPT_POSTFIELDS] = json_encode($json, JSON_THROW_ON_ERROR);
+            $headers[] = 'Content-Type: application/json';
         }
         $options[CURLOPT_HTTPHEADER] = $headers;
         curl_setopt_array($curl, $options);
@@ -73,7 +80,10 @@ final class CurlHttp implements Http
         }
         $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         if ($status < 200 || $status >= 300) {
-            throw new ApiFailure("{$service}: HTTP {$status}.", $status, retryAfter: $retryAfter);
+            $error = str_starts_with($service, 'vAMSYS ') ? json_decode($body, true) : null;
+            $code = $error['error'] ?? null;
+            throw new ApiFailure("{$service}: HTTP {$status}.", $status, retryAfter: $retryAfter,
+                providerCode: is_string($code) && preg_match('/^[a-z_]{1,60}$/D', $code) ? $code : null);
         }
         return $body;
     }

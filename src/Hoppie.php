@@ -9,12 +9,32 @@ use RuntimeException;
 function telexHeading(string $station, string $type = 'COMPANY MSG'): string
 {
     $heading = "{$type} FROM {$station}";
-    return $type === 'COMPANY MSG' && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
+    return in_array($type, ['COMPANY MSG', 'SYSINFO'], true) && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
 }
 
 function frameTelex(string $station, string $body, string $type = 'COMPANY MSG', bool $singleLine = false): string
 {
     return implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n\n", [telexHeading($station, $type), $body, 'END']);
+}
+
+function telexSentence(string $text, int $width = 24): string
+{
+    $text = rtrim($text);
+    $last = substr(strrchr("\n" . $text, "\n"), 1);
+    if ($last === '') {
+        return $text;
+    }
+    if (str_ends_with($last, '.')) {
+        return strlen($last) <= $width ? $text : substr($text, 0, -1);
+    }
+    return strlen($last) < $width && !preg_match('/[!?]$/D', $last) ? $text . '.' : $text;
+}
+
+/** Preserve report data and omit a period when wrapping would leave it on its own line. */
+function wrapTelexText(string $text, int $width): string
+{
+    $lines = explode("\n", wordwrap($text, $width, "\n", true));
+    return implode("\n", array_filter($lines, static fn (string $line): bool => trim($line) !== '.'));
 }
 
 function normalizeTelex(string $text): string
@@ -311,6 +331,11 @@ final class Hoppie
 
     public function cachedPresence(string $station, string $recipient, ?int $maxAge = null): ?string
     {
+        return $this->cachedPresenceObservation($station, $recipient, $maxAge)['status'] ?? null;
+    }
+
+    public function cachedPresenceObservation(string $station, string $recipient, ?int $maxAge = null): ?array
+    {
         $key = $this->presenceKey($station, $recipient);
         $local = $this->presence[$key] ?? null;
         $now = time();
@@ -318,7 +343,7 @@ final class Hoppie
         if ($maxAge !== null && ($presence['checked_at'] ?? 0) <= $now - $maxAge) {
             return null;
         }
-        return $presence['status'] ?? null;
+        return $presence;
     }
 
     public function unavailableReason(string $station, string $recipient, bool $receivedFromRecipient = false): ?string

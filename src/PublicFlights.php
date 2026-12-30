@@ -39,7 +39,7 @@ final class PublicFlights
                 'arrival' => $model->arrival,
                 'aircraft' => $model->aircraft,
                 'phase' => $model->phase,
-                'departure_time' => self::time($times->departure, $vamsys, FlightForecast::offBlocksAt($flight) !== null),
+                'departure_time' => self::time($times->departure, $vamsys, ($times->departure['label'] ?? null) === 'ATD'),
                 'arrival_time' => self::time($times->arrival, $vamsys),
                 'sources' => array_keys(array_intersect_key($fresh, $flight)),
                 'tracking_links' => [

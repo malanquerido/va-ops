@@ -9,6 +9,7 @@ final class FlightMatching
     public const RECONNECT_SECONDS = 86400;
 
     public const MAX_TRACK_AGE = 180;
+    private const ABSENCE_SECONDS = 120;
     // A band must be wider than the ATC stand radius so adjacent bands cover every candidate.
     private const BANDS_PER_DEGREE = 9000;
 
@@ -60,7 +61,7 @@ final class FlightMatching
     }
 
     public static function correlate(array $bookings, array $tracks, array $previous, int $now,
-        array $previousLegs = [], array $sources = [], array $standalone = []): array
+        array $previousLegs = [], array $sources = [], array $standalone = [], ?int $vatsimUpdatedAt = null): array
     {
         // Index only fresh tracks. Collect both directions of every claim before committing a pair.
         $matches = $index = $options = $claims = $references = [];
@@ -161,17 +162,23 @@ final class FlightMatching
                 if ($known) {
                     $hold = array_replace($old, ['ready' => false, 'provisional' => false, 'interrupted' => true]);
                     unset($hold['candidate'], $hold['switch']);
-                    $other = $source === 'ivao' ? 'vatsim' : 'ivao';
                     $absent = !isset($options[$source][$id]) && ($sources[$source] ?? false)
                         && empty($index[$source]['pilot'][$old['pilot_id'] ?? ''])
-                        && !isset($tracks[$source][$old['key']]) && empty($b['landed']);
-                    $hold['absent'] = $absent ? ($old['absent'] ?? $now) : null;
+                        && !isset($tracks[$source][$old['key']]);
+                    // A replayed VATSIM snapshot cannot advance the absence interval.
+                    $observedAt = $source === 'vatsim' ? ($vatsimUpdatedAt ?? $now) : $now;
+                    $hold['missing_since'] = $absent ? ($old['missing_since'] ?? $observedAt) : null;
+                    $verifiedAbsence = $absent && $observedAt - $hold['missing_since'] >= self::ABSENCE_SECONDS;
+                    $hold['absent'] = $verifiedAbsence ? $hold['missing_since'] : null;
+                    $hold['waiting_for_position'] = !$verifiedAbsence && !isset($options[$source][$id])
+                        && self::waitingForPosition($old, $b, $tracks[$source][$old['key']] ?? null, $now);
+                    $other = $source === 'ivao' ? 'vatsim' : 'ivao';
                     $key = $index[$other]['call'][ActiveFlights::callsign($old['key'])] ?? null;
                     $t = $tracks[$other][$key] ?? null;
-                    if ($absent && $t && self::route($b) !== null && self::route($b) === self::route($t)
+                    if ($absent && empty($b['landed']) && $t && self::route($b) !== null && self::route($b) === self::route($t)
                         && FlightPhase::withinMetres($b['position'], $t['position'], MatchRules::AIR)) {
                         $hold['switch'] = [$t['session'], $t['stamp']];
-                        if ($now - $hold['absent'] >= 120 && ($old['switch'][0] ?? null) === $t['session']
+                        if ($verifiedAbsence && ($old['switch'][0] ?? null) === $t['session']
                             && $old['switch'][1] < $t['stamp']) {
                             $options[$other][$id][$key] = ['switch', null];
                             $claims[$other][$key][] = $id;
@@ -230,6 +237,20 @@ final class FlightMatching
         $age = $now - ($old['last_seen'] ?? $old['fixes']['stamp'] ?? $old['first'] ?? 0);
         $ttl = !empty($old['confirmed']) ? self::RECONNECT_SECONDS : self::MAX_TRACK_AGE;
         return $age <= $ttl && ($old['departure'] ?? null) === $booking['departure'] ? $old : [];
+    }
+
+    public static function sameTrackedLeg(array $match, array $track, array $booking): bool
+    {
+        return $match['session'] === $track['session']
+            && (!isset($match['pilot_id'], $track['pilot_id']) || $track['pilot_id'] === $match['pilot_id'])
+            && ($track['departure'] ?? $match['departure']) === $match['departure']
+            && (MatchRules::airborne($booking) || !empty($booking['landed']) || !isset($track['arrival'])
+                || in_array($track['arrival'], ['ZZZZ', $booking['arrival'] ?? null, $match['destination'] ?? null], true));
+    }
+
+    private static function waitingForPosition(array $match, array $booking, ?array $track, int $now): bool
+    {
+        return $track === null || (!self::fresh($track, $now) && self::sameTrackedLeg($match, $track, $booking));
     }
 
     private static function destination(array $m, array $old, array $b, array $t): array
@@ -344,7 +365,7 @@ final class FlightMatching
     public static function trackers(array $bookings, array $tracks, array $matches, array $previous, int $now): array
     {
         $reserved = $claims = $options = $result = [];
-        if (empty($tracks['sayintentions'])) {
+        if (empty($tracks['sayintentions']) && $previous === []) {
             return [];
         }
         foreach (['ivao', 'vatsim'] as $source) {
@@ -366,10 +387,15 @@ final class FlightMatching
         foreach ($previous as $owner => $link) {
             if (!empty($link['confirmed']) && isset($bookings[$owner])) {
                 $owners[$link['key']] = [$owner, $link['session']];
+                $booking = $bookings[$owner];
+                if ($link['departure'] === $booking['departure'] && $now - $link['last_seen'] <= self::RECONNECT_SECONDS
+                    && self::waitingForPosition($link, $booking, $tracks['sayintentions'][$link['key']] ?? null, $now)) {
+                    $result[$owner] = array_replace($link, ['ready' => false, 'interrupted' => true, 'waiting_for_position' => true]);
+                }
             }
         }
         $bands = [];
-        foreach ($tracks['sayintentions'] as $key => $track) {
+        foreach ($tracks['sayintentions'] ?? [] as $key => $track) {
             if (MatchRules::parked($track) && is_numeric($track['position'][0] ?? null)) {
                 $bands[$track['departure']][(int) floor($track['position'][0] * 4000)][] = $key;
             }
@@ -450,7 +476,8 @@ final class FlightMatching
         return $result;
     }
 
-    public static function canPreviewScheduled(array $booking, ?array $track, int $now, string $source): bool
+    public static function canPreviewScheduled(array $booking, ?array $track, int $now, string $source,
+        bool $continuing = false): bool
     {
         if (!$track || !self::fresh($track, $now) || !isset($booking['departure'], $booking['arrival'])
             || $track['departure'] !== $booking['departure']) {
@@ -465,10 +492,10 @@ final class FlightMatching
             || !empty($track['sample']['airborne']) || isset($track['sample']['landing_at'])) {
             return false;
         }
-        if ($track['arrival'] !== null) {
-            return $track['on_ground'] && $track['arrival'] === $booking['arrival'];
+        if ($track['arrival'] !== null && $track['arrival'] !== $booking['arrival']) {
+            return false;
         }
-        return $track['on_ground'] || (!empty($booking['booking_only']) && !empty($track['ground_unknown']));
+        return $track['on_ground'] || ((!empty($booking['booking_only']) || $continuing) && !empty($track['ground_unknown']));
     }
 
     public static function retainUnverified(array $matches, int $now): array
@@ -567,7 +594,7 @@ final class FlightMatching
             ? $track['departure'] . ':' . $track['arrival'] . ':' . $aircraft : null;
     }
 
-    private static function fresh(array $track, int $now): bool
+    public static function fresh(array $track, int $now): bool
     {
         return $track['session'] !== '' && $track['stamp'] !== null
             && $track['stamp'] >= $now - self::MAX_TRACK_AGE && $track['stamp'] <= $now + 15;

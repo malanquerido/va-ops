@@ -10,7 +10,7 @@ function flightInfoSchedule(array $vamsys, ?array $timing): ?array
     if (in_array($timing['label'] ?? '', ['ELDT', 'ALDT'], true)) {
         return null; // Runway times cannot be compared directly to a gate schedule.
     }
-    $difference = FlightForecast::opsDeviation($vamsys, $timing ?? ['value' => $vamsys['atd'] ?? null]);
+    $difference = FlightForecast::opsDeviation($vamsys, $timing);
     if ($difference === null) {
         return null;
     }
@@ -65,7 +65,7 @@ function renderFlightInfo(
     ?string $flightKey = null,
     ?string $hoppieRoute = null,
     ?string $telexDisabledReason = null,
-    bool $showHoppie = true,
+    ?int $hoppieObservedAt = null,
 ): string {
     $model = Flight::fresh($flight, $sources);
     $fresh = $model->row;
@@ -151,7 +151,7 @@ function renderFlightInfo(
         echo '<div class="flight-info-card"><h3>Shared cockpit</h3>', crewLinks($vamsys), '</div>';
     }
     renderFlightInfoFields('Flight plan', [
-        'PIC' => isset($vamsys['crew']) ? null : $name,
+        'Pilot' => isset($vamsys['crew']) ? null : $name,
         'Booked C/S' => ($vamsys['callsign'] ?? $callsign) !== $callsign ? $vamsys['callsign'] : null,
         'Hoppie C/S' => $vamsys['hoppie_callsign'] ?? null,
         'ATC type' => isset($live['aircraft'], $vamsys['aircraft']) && $live['aircraft'] !== $vamsys['aircraft'] ? $live['aircraft'] : null,
@@ -181,7 +181,7 @@ function renderFlightInfo(
         ]);
     }
     echo '<div class="flight-info-communications">';
-    renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute, $showHoppie);
+    renderFlightConnections($callsign, $flight, $sources, $hoppie, $vamsys, $vatsim, $hoppieRoute, $hoppieObservedAt);
     renderFlightRadio($callsign, $vatsim['frequencies'] ?? [], isset($fresh['sayintentions']));
     echo '</div></div>';
     $flightPlanText = ['Route' => ($live['route'] ?? '') ?: ($si['route'] ?? ''), 'Remarks' => $live['remarks'] ?? null];
@@ -213,39 +213,26 @@ function renderFlightInfo(
 }
 
 function renderFlightConnections(string $callsign, array $flight, array $sources, ?string $hoppie, array $vamsys, array $vatsim,
-    ?string $hoppieRoute = null, bool $showHoppie = true): void
+    ?string $hoppieRoute = null, ?int $hoppieObservedAt = null): void
 {
-    $cid = (int) ($vatsim['cid'] ?? 0);
+    $previews = $vamsys['preview_sources'] ?? [];
+    $cid = (int) ($vatsim['cid'] ?? $previews['vatsim']['cid'] ?? 0);
+    $ivaoCallsign = $flight['ivao']['callsign'] ?? ActiveFlights::callsign($previews['ivao']['key'] ?? $callsign);
     $flightId = filter_var($vamsys['flight_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     $vamsysMap = 'https://vamsys.io/phoenix/flight-center/map';
     $links = [
         'vamsys' => $flightId ? $vamsysMap . '/' . $flightId : $vamsysMap,
         'vatsim' => $cid > 0 ? 'https://vatsim-radar.com/?pilot=' . $cid : null,
-        'ivao' => Ivao::trackingUrl($callsign),
+        'ivao' => Ivao::trackingUrl($ivaoCallsign),
         'sayintentions' => 'https://tracker.sayintentions.ai/',
         'hoppie' => $hoppieRoute === null ? null : 'https://www.hoppie.nl/acars/system/callsign.html?' . http_build_query([
             'network' => $hoppieRoute === Hoppie::IVAO ? 'IVAO' : 'VATSIM', 'callsign' => $vamsys['hoppie_callsign'] ?? $callsign,
         ]),
     ];
 
-    echo '<div class="flight-info-card"><h3>Networks</h3><div class="flight-networks">';
-    foreach (flightNetworks($flight, $sources, $hoppie, $showHoppie, combineAtcNetworks: false) as $key => $network) {
-        $status = $network['status'];
-        $url = $status === 'Online' ? ($links[$key] ?? null) : null;
-        $tag = $url === null ? 'button' : 'a';
-        echo '<', $tag, ' class="flight-connection button" data-state="', escape(strtolower($status)), '"';
-        if ($url !== null) {
-            echo ' href="', escape($url), '" target="_blank" rel="noopener noreferrer"';
-        } else {
-            $reason = $status === 'Online' ? ($network['tooltip'] ?? $network['label'] . ': Online') . '. Tracking link unavailable.'
-                : ($network['tooltip'] ?? ($network['label'] . ': ' . $status));
-            echo ' type="button" disabled title="', escape($reason), '" data-disabled-reason="', escape($reason), '"';
-        }
-        echo '>';
-        renderFlightNetwork(...$network);
-        echo '</', $tag, '>';
-    }
-    echo '</div></div>';
+    echo '<div class="flight-info-card"><h3>Networks</h3>';
+    renderFlightNetworks(flightNetworks($flight, $sources, $hoppie, $hoppieObservedAt), $links);
+    echo '</div>';
 }
 
 function renderFlightRadio(string $callsign, array $frequencies, bool $sayIntentionsOnline): void
@@ -278,7 +265,7 @@ function renderFlightInfoFields(string $heading, array $fields, array $hints = [
     foreach ($fields as $label => $value) {
         $hint = $hints[$label] ?? null;
         echo '<dt>', $hint === null ? escape($label) : '<span title="' . escape($hint) . '">' . escape($label) . '</span>',
-            '</dt>', $label === 'PIC' ? '<dd class="flight-text">' : '<dd>',
+            '</dt>', $label === 'Pilot' ? '<dd class="flight-text">' : '<dd>',
             escape($value), '</dd>';
     }
     echo '</dl></div>';

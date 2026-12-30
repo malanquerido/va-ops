@@ -89,13 +89,14 @@ final class TelexLimits
     }
 
     /** Every enabled command gets a cooldown, including future commands. */
-    public function claimCommand(string $sender, string $command, string $argument = ''): bool
+    public function claimCommand(string $sender, string $command, string $argument = '', ?string $formatIssue = null): bool
     {
         $seconds = match ($command) {
             'LOGON', 'METAR', 'DLY', 'STANDINFO', 'TEST' => 60,
             default => 120,
         };
-        $scope = match ($command) {
+        // A correction can be sent immediately after a format hint.
+        $scope = $formatIssue ?? match ($command) {
             'METAR' => $argument,
             'DLY' => hash('sha256', preg_replace('/[ \t]+/', ' ', $argument)),
             default => '',

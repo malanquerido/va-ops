@@ -29,18 +29,26 @@ function hoppieOptions(array $clients, string $station, string $callsign, ?strin
     return $options;
 }
 
-function hoppiePresence(array $clients, string $station, string $callsign, ?string $only = null): ?string
+/** @return array{status: string, observed_at: ?int}|null */
+function hoppiePresence(array $clients, string $station, string $callsign, ?string $only = null): ?array
 {
     $statuses = [];
+    $observedAt = null;
     foreach (Hoppie::forRoute($clients, $only) as $client) {
-        $statuses[] = $client->cachedPresence($station, $callsign);
+        $observation = $client->cachedPresenceObservation($station, $callsign);
+        $status = $observation['status'] ?? null;
+        $statuses[] = $status;
+        if ($status === 'online' && isset($observation['checked_at'])) {
+            $observedAt = max($observedAt, $observation['checked_at']);
+        }
     }
-    return match (true) {
+    $status = match (true) {
         in_array('online', $statuses, true) => 'online',
         $statuses === [] || in_array(null, $statuses, true) => null,
         in_array('offline', $statuses, true) => 'offline',
         default => 'station_offline',
     };
+    return $status === null ? null : ['status' => $status, 'observed_at' => $observedAt];
 }
 
 function opsSayRecipient(Config $config, array $flight): ?array
@@ -53,6 +61,9 @@ function opsSayRecipient(Config $config, array $flight): ?array
 
 function flightTelexBlockedReason(array $flight): ?string
 {
+    if (!empty($flight['vatsim']['no_live_telex']) || !empty($flight['ivao']['no_live_telex'])) {
+        return 'This callsign is still associated with a different flight.';
+    }
     if (empty($flight['vamsys']['no_live_telex'])) {
         return null;
     }
@@ -67,54 +78,27 @@ function canOpenFlightTelex(Config $config, array $flight, array $sources, ?stri
         || (!empty($sources['sayintentions']) && opsSayRecipient($config, $flight) !== null);
 }
 
-function flightNetworks(array $flight, array $sources, ?string $presence, bool $showHoppie = true,
-    bool $combineAtcNetworks = true): array
+function flightNetworks(array $flight, array $sources, ?string $presence, ?int $hoppieObservedAt = null): array
 {
     foreach ($flight as $data) {
-        foreach ($data['preview_sources'] ?? [] as $source => $child) {
-            $flight[$source] ??= ['provisional' => true, 'position_pending' => true];
+        foreach ($data['preview_sources'] ?? [] as $source => $preview) {
+            $flight[$source] ??= ['provisional' => empty($preview['confirmed']), 'position_pending' => true,
+                'waiting' => !empty($preview['waiting']), 'listed' => !empty($preview['live']),
+                'observed_at' => $preview['observed_at'] ?? null];
         }
     }
-    $atcSources = array_intersect_key(['vatsim' => 'VATSIM', 'ivao' => 'IVAO'], $sources);
-    $bookedNetwork = strtolower($flight['vamsys']['network'] ?? '');
     $atcNetwork = match (true) {
-        $combineAtcNetworks && count($atcSources) === 1 => array_key_first($atcSources),
-        !empty($sources['vatsim']) && isset($flight['vatsim']) => 'vatsim',
-        !empty($sources['ivao']) && isset($flight['ivao']) => 'ivao',
-        in_array($bookedNetwork, ['vatsim', 'ivao'], true) => $bookedNetwork,
-        isset($flight['vatsim']) => 'vatsim',
-        isset($flight['ivao']) => 'ivao',
+        isset($flight['vatsim']) && (!empty($sources['vatsim']) || !empty($flight['vatsim']['waiting'])) => 'vatsim',
+        isset($flight['ivao']) && (!empty($sources['ivao']) || !empty($flight['ivao']['waiting'])) => 'ivao',
         default => null,
     };
-    $dual = $combineAtcNetworks && count($atcSources) === 2;
-    $noPlan = $atcNetwork !== null && !empty($sources[$atcNetwork])
-        && ($flight[$atcNetwork]['has_flight_plan'] ?? null) === false;
-    $planHint = $noPlan ? ' – No flight plan available' : '';
-    $tooltip = [];
-    if ($dual) {
-        foreach ($atcSources as $source => $name) {
-            $state = !$sources[$source] ? 'Unknown' : (isset($flight[$source]) ? 'Online' : 'Offline');
-            $tooltip[] = $name . ': ' . $state . ($source === $atcNetwork ? $planHint : '');
-        }
-    }
     $networks = [];
-    foreach (['vamsys' => 'vAMSYS', 'vatsim' => 'VATSIM', 'ivao' => 'IVAO', 'vatsim-ivao' => 'VATSIM/IVAO',
-        'hoppie' => 'Hoppie', 'sayintentions' => 'SI'] as $key => $label) {
-        if ($key === 'vatsim-ivao') {
-            if ($dual && !isset($atcSources[$atcNetwork ?? ''])) {
-                $networks[$key] = ['label' => $label, 'status' => $sources['vatsim'] && $sources['ivao'] ? 'Offline' : 'Unknown',
-                    'tooltip' => implode(' · ', $tooltip)];
-            }
-            continue;
-        }
-        $otherAtcNetwork = in_array($key, ['vatsim', 'ivao'], true) && $key !== $atcNetwork;
-        if ($combineAtcNetworks && $otherAtcNetwork) {
+    foreach (['vamsys' => 'vAMSYS', 'vatsim' => 'VATSIM', 'ivao' => 'IVAO',
+        'hoppie' => 'Hoppie', 'sayintentions' => 'SayIntentions'] as $key => $label) {
+        if ($atcNetwork !== null && in_array($key, ['vatsim', 'ivao'], true) && $key !== $atcNetwork) {
             continue;
         }
         if ($key === 'hoppie') {
-            if (!$showHoppie) {
-                continue;
-            }
             $status = match ($presence) {
                 'online' => 'Online',
                 'offline' => 'Offline',
@@ -128,18 +112,26 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
                 continue;
             }
             $status = !$sources[$key] ? 'Unknown'
-                : (isset($flight[$key]) && empty($flight[$key]['booking_only']) && !$otherAtcNetwork ? 'Online' : 'Offline');
+                : (isset($flight[$key]) && empty($flight[$key]['booking_only']) ? 'Online' : 'Offline');
         } else {
             continue;
         }
         $networks[$key] = ['label' => $label, 'status' => $status];
-        if ($dual && isset($atcSources[$key])) {
-            $networks[$key] = ['label' => 'VATSIM/IVAO', 'status' => $status, 'tooltip' => implode(' · ', $tooltip),
-                'active' => $status === 'Online' ? $key : null];
+        $observedAt = $key === 'hoppie' ? $hoppieObservedAt : ($flight[$key]['observed_at'] ?? null);
+        $online = $label . ': Online' . (is_int($observedAt) ? ' at ' . gmdate('H:i:s', $observedAt) . ' UTC' : '');
+        if ($status === 'Online') {
+            $networks[$key]['tooltip'] = $online;
         }
-        if ($key === $atcNetwork && $status === 'Online' && $noPlan) {
+        if (!empty($flight[$key]['waiting'])) {
+            $listed = $flight[$key]['listed'] && $status === 'Online';
+            $networks[$key] = ['label' => $label, 'status' => $listed ? 'Online' : 'Unknown', 'provisional' => true,
+                'tooltip' => ($listed ? $online . ' – ' : $label . ': ')
+                    . 'Waiting for a fresh position update. Flight match remains confirmed.'];
+            continue;
+        }
+        if ($key === $atcNetwork && $status === 'Online' && ($flight[$key]['has_flight_plan'] ?? null) === false) {
             $networks[$key]['noPlan'] = true;
-            $networks[$key]['tooltip'] ??= $label . ': Online' . $planHint;
+            $networks[$key]['tooltip'] .= ' – No flight plan available';
             if (!empty($flight[$key]['provisional'])) {
                 $networks[$key]['tooltip'] .= ' – Possible match – waiting for flight plan.';
                 continue;
@@ -147,24 +139,59 @@ function flightNetworks(array $flight, array $sources, ?string $presence, bool $
         }
         if ($status === 'Online' && !empty($flight[$key]['position_warning'])) {
             $networks[$key]['provisional'] = true;
-            $networks[$key]['tooltip'] = ($networks[$key]['tooltip'] ?? $label . ': Online')
-                . ' – Positions differ by more than 10 NM. Flight match remains confirmed.';
+            $networks[$key]['tooltip'] .= ' – Positions differ by more than 10 NM. Flight match remains confirmed.';
         } elseif ($status === 'Online' && !empty($flight[$key]['provisional'])) {
-            $reason = $key === 'sayintentions' && !isset($flight[$key]['arrival'])
-                ? 'SI has not reported a destination. Showing the booked destination.'
-                : 'Waiting for flight confirmation.';
-            if (!empty($flight[$key]['position_pending'])) {
-                $reason = 'Waiting for another position update.';
-            }
+            $reason = match (true) {
+                !empty($flight[$key]['position_pending']) => 'Waiting for another position update.',
+                $key === 'sayintentions' && !isset($flight[$key]['arrival']) =>
+                    'SayIntentions has not reported a destination. Showing the booked destination.',
+                $key === 'sayintentions' && (!isset($flight[$key]['sample']['phase']) || !empty($flight['vamsys']['booking_only'])) =>
+                    'Waiting for Pegasus position and flight confirmation.',
+                default => 'Waiting for flight confirmation.',
+            };
             $networks[$key]['provisional'] = true;
-            $networks[$key]['tooltip'] = ($networks[$key]['tooltip'] ?? $label . ': Online')
-                . ' – Provisional match. ' . $reason;
+            $networks[$key]['tooltip'] .= ' – Provisional match. ' . $reason;
         }
     }
     return $networks;
 }
 
-function renderFlightNetwork(string $label, string $status, ?string $tooltip = null, ?string $active = null, bool $noPlan = false, bool $provisional = false): void
+/** @param array<string, string|null>|null $links Tracker links for FLT INFO. */
+function renderFlightNetworks(array $networks, ?array $links = null): void
+{
+    $secondary = array_intersect_key($networks, ['hoppie' => true, 'sayintentions' => true]);
+    echo '<div class="flight-networks">';
+    foreach (array_filter([array_diff_key($networks, $secondary), $secondary]) as $group) {
+        echo '<div>';
+        foreach ($group as $key => $network) {
+            if ($links === null) {
+                renderFlightNetwork(...$network);
+                continue;
+            }
+            $status = $network['status'];
+            $url = $status === 'Online' ? ($links[$key] ?? null) : null;
+            $tag = $url === null ? 'button' : 'a';
+            echo '<', $tag, ' class="flight-connection button" data-state="', strtolower($status), '"';
+            if ($url !== null) {
+                echo ' href="', escape($url), '" target="_blank" rel="noopener noreferrer"';
+            } else {
+                $reason = $network['tooltip'] ?? ($network['label'] . ': ' . $status);
+                if ($status === 'Online') {
+                    $reason = rtrim($reason, '.') . '. Tracking link unavailable.';
+                }
+                $reason = escape($reason);
+                echo ' type="button" disabled title="', $reason, '" data-disabled-reason="', $reason, '"';
+            }
+            echo '>';
+            renderFlightNetwork(...$network);
+            echo '</', $tag, '>';
+        }
+        echo '</div>';
+    }
+    echo '</div>';
+}
+
+function renderFlightNetwork(string $label, string $status, ?string $tooltip = null, bool $noPlan = false, bool $provisional = false): void
 {
     $question = $noPlan || $provisional;
     $icon = match ($question ? 'Unconfirmed' : $status) {
@@ -172,14 +199,9 @@ function renderFlightNetwork(string $label, string $status, ?string $tooltip = n
         'Offline' => '<path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8"/>',
         default => '<path d="M6.3 6.3a1.7 1.7 0 1 1 2.6 1.4c-.6.4-.9.7-.9 1.4m0 1.9v.1"/>',
     };
-    echo '<span class="flight-network" data-state="', strtolower($status), '" title="', escape($tooltip ?? ($label . ': ' . $status)), '">';
-    if ($label === 'VATSIM/IVAO') {
-        echo '<span class="flight-network-pair"><span', $active === 'vatsim' ? ' class="is-active"' : '', '>VATSIM</span>/',
-            '<span', $active === 'ivao' ? ' class="is-active"' : '', '>IVAO</span></span>';
-    } else {
-        echo escape($label);
-    }
-    echo '<svg', $noPlan ? ' class="missing-plan"' : ($provisional ? ' class="provisional-match"' : ''), ' viewBox="0 0 16 16" role="img" aria-label="',
+    echo '<span class="flight-network" data-state="', strtolower($status), '" title="', escape($tooltip ?? ($label . ': ' . $status)), '">',
+        escape($label), '<svg', $noPlan ? ' class="missing-plan"' : ($provisional ? ' class="provisional-match"' : ''),
+        ' viewBox="0 0 16 16" role="img" aria-label="',
         escape($question ? ($tooltip ?? $status) : $status),
         '" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">',
         '<circle cx="8" cy="8" r="7"/>', $icon, '</svg></span>';

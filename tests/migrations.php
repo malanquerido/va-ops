@@ -47,7 +47,8 @@ function exerciseMigrations(string $root): void
         expect($runner->versions() === Schema::TARGETS && !$backups->available(), 'Fresh install without backups.');
         $settings = new Settings($directory);
         $settings->setAutomaticAcars(false);
-        $settings->savePreferences('sample', true, true, '', '', 40, 120);
+        $settings->savePreferences('sample', '', '', 40, 120);
+        $settings->saveNotificationPreference('sample', 'system_alerts', true);
         $settings->saveTemplate(0, 'Fixture', 'EXISTING TEMPLATE');
         unset($settings);
         $log = new OpsLog($directory);
@@ -55,6 +56,15 @@ function exerciseMigrations(string $root): void
         unset($log);
         $db = openDatabase($directory, 'acars.sqlite3');
         $db->exec('PRAGMA user_version = 1');
+        $db->close();
+        $db = openDatabase($directory, 'worker.sqlite3');
+        $db->exec('ALTER TABLE vamsys_pilot_connections RENAME TO next_leg_connections');
+        $db->exec('ALTER TABLE vamsys_booking_opt_outs RENAME TO next_leg_opt_outs');
+        $db->exec('DROP INDEX vamsys_pilot_refresh_expires');
+        $db->exec('CREATE INDEX next_leg_refresh_expires ON next_leg_connections (refresh_expires_at)');
+        $db->exec("INSERT INTO next_leg_connections VALUES ('12','34','fixture','fixture',unixepoch() + 3600)");
+        $db->exec("INSERT INTO next_leg_opt_outs VALUES ('56', '34')");
+        $db->exec('PRAGMA user_version = 3');
         $db->close();
         $path = $directory . '/settings.sqlite3';
         $db = openDatabase($directory, 'settings.sqlite3');
@@ -68,8 +78,17 @@ function exerciseMigrations(string $root): void
         expectMigrationFailure($runner->migrate(...), 'lock unavailable');
         fclose($reader);
         $snapshot = $runner->migrate();
-        expect($backups->available()[$snapshot] === ['settings' => 0, 'acars' => 1], 'Only pending files are backed up.');
+        expect($backups->available()[$snapshot] === ['settings' => 0, 'acars' => 1, 'worker' => 3], 'Only pending files are backed up.');
         expect($runner->migrate() === null && count($backups->available()) === 1, 'Repeat runs do nothing.');
+        $db = openDatabase($directory, 'worker.sqlite3');
+        expect($db->querySingle("SELECT tokens FROM vamsys_pilot_connections WHERE pilot = '12' AND airline = '34'") === 'fixture'
+            && $db->querySingle("SELECT count(*) FROM vamsys_booking_opt_outs WHERE pilot = '56' AND airline = '34'") === 1,
+            'Rename the tables without losing a pilot grant or a booking opt-out.');
+        $db->close();
+        $archived = DatabaseBackups::read("$directory/backups/$snapshot/worker.sqlite3");
+        expect($archived->querySingle('SELECT count(*) FROM next_leg_connections') === 0,
+            'Omit pilot grants even in the backup taken before the rename.');
+        $archived->close();
         $settings = new Settings($directory);
         expect(!$settings->aircraftPolicy()['active'] && count($settings->templates()) === 4
             && $settings->preferences('sample')['page_size'] === 40
@@ -117,6 +136,13 @@ function exerciseMigrations(string $root): void
         expect($backups->createMigration([]) === null && $backups->available() === $kept,
             'No rotation without a completed snapshot.');
 
+        $log = new OpsLog($directory);
+        $log->record('EXV', 'EXV123', 'automatic_in', 'NEXT EDDM', 'received',
+            expiresAt: time() + NextLegStore::BOOKING_TTL);
+        $db = openDatabase($directory, 'worker.sqlite3');
+        $db->exec("INSERT INTO next_leg_bookings (source_booking, destination, request, requested_at)
+            VALUES ('123','EDDM','{}',unixepoch())");
+        $db->close();
         $full = $backups->create(['settings', 'acars']);
         $copies = $manuals = [];
         for ($i = 0; $i < 4; ++$i) {
@@ -130,6 +156,19 @@ function exerciseMigrations(string $root): void
             'Rotate manual and restore copies independently without losing other databases or migration sets.');
         expect($backups->create([]) === null && $backups->available() === $kept,
             'No deletion without a new validated backup.');
+        $nextBackup = $backups->create(['worker']);
+        $archived = DatabaseBackups::read("$directory/backups/$nextBackup/worker.sqlite3");
+        expect($archived->querySingle('SELECT count(*) FROM next_leg_bookings') === 0
+            && $archived->querySingle('SELECT count(*) FROM vamsys_pilot_connections') === 0
+            && $archived->querySingle("SELECT count(*) FROM vamsys_booking_opt_outs WHERE pilot = '56' AND airline = '34'") === 1,
+            'Preserve personal opt-outs in worker snapshots and omit booking attempts and tokens.');
+        $archived->close();
+        $archived = DatabaseBackups::read("$directory/backups/$full/acars.sqlite3");
+        expect($archived->querySingle("SELECT count(*) FROM messages WHERE body='NEXT EDDM'") === 0
+            && $archived->querySingle("SELECT count(*) FROM messages WHERE body='PRESERVE ME'") === 1,
+            'Exclude expiring NEXT TELEX while preserving ordinary ACARS backup data.');
+        $archived->close();
+        $kept = $backups->available();
 
         $db = openDatabase($directory, 'settings.sqlite3');
         $db->exec('PRAGMA user_version = 9999');
