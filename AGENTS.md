@@ -6,7 +6,7 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 
 - Check the branch and working tree first. Preserve existing edits and keep commits focused. Follow [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests) for branches, reviews and approvals.
 - Agree on substantial changes before implementation. Verify that Git uses the intended contributor identity. Obtain authorization before pushing, merging, tagging or publishing.
-- Write public documentation in concise English. Keep the overview in [README.md](README.md) and route readers from there to the setup, user, admin, and technical guides. Keep development guidance here or in [CONTRIBUTING.md](CONTRIBUTING.md). Keep personal instructions and deployment-specific details outside the repository.
+- Write public documentation in concise English. Keep the overview in [README.md](README.md) and route readers from there to the Quick Setup Guide, User Guide (including admin settings), and Technical Documentation. Keep development guidance here or in [CONTRIBUTING.md](CONTRIBUTING.md). Keep personal instructions and deployment-specific details outside the repository.
 - Record user-facing changes under the upcoming version marked `(Unreleased)` in [CHANGELOG.md](CHANGELOG.md). Use short bullets with a bold topic and one clear outcome. Put required upgrade steps first and link to detailed instructions.
 
 ## Releases

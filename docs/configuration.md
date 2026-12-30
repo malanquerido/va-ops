@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Use the [Quick Setup Guide](quick-setup.md) for a first installation and the [Admin Guide](admin-guide.md) for airline-wide features and permissions.
+Use the [Quick Setup Guide](quick-setup.md) for a first installation and the [User Guide](ops-guide.md#airline-settings) for airline-wide features and permissions.
 
 ## Sign-in and token storage
 
@@ -10,10 +10,12 @@ OPS requires PHP Sodium and generates the private key at `data/vamsys.key` the f
 
 OPS sign-in uses the `vaops_login` cookie and stores browser sessions in `sessions/`. The `/vamsys` connection uses `vaops_vamsys` and `sessions/vamsys/`. Sign in to OPS again or reconnect at `/vamsys` if you still have a session from before the cookie rename. Saved vAMSYS grants can be used by the worker after the browser closes.
 
+An OPS sign-in lasts 24 hours initially. Active use extends the remaining time to at least 12 hours, up to seven days after sign-in. Background Flights and ACARS refreshes leave the deadline alone. Signing out ends the browser session.
+
 ## Provider credentials
 
 - **Hoppie.** Request a separate logon code for each subnetwork you want to use. Check the network affiliation in your Hoppie account. [Hoppie registration](https://www.hoppie.nl/acars/system/register.html) · [Hoppie ACARS FAQ](https://www.hoppie.nl/acars/system/faq.html)
-- **vAMSYS Operations API.** In **Orwell → Settings → API → API v3**, create a **Client Credentials** client with `ops:read`. Set `VAMSYS_CLIENT_ID` and `VAMSYS_CLIENT_SECRET` for OPS, Arrival Info or public events. Use `VAMSYS_SCOPE="ops:read"` to read scheduled flights and company routes. [vAMSYS API setup](https://vamsys.co.uk/docs/orwell/api)
+- **vAMSYS Operations API.** In **Orwell → Settings → API → API v3**, create a **Client Credentials** client and allow the scopes requested in `VAMSYS_SCOPE`. Set `VAMSYS_CLIENT_ID` and `VAMSYS_CLIENT_SECRET` for OPS, Arrival Info or public events. [vAMSYS API setup](https://vamsys.co.uk/docs/orwell/api) · [Scopes by feature](quick-setup.md#vamsys-scopes-by-feature)
 - **SayIntentions.AI.** Set `SAYINTENTIONS_ENABLED=1` and `SAYINTENTIONS_API_KEY` to include its live flights. Manual `say-send` also uses `SAYINTENTIONS_DEVELOPER_KEY`. [Active Flights API](https://kb.sayintentions.ai/article/active-flights-api) · [SAPI authentication](https://p2.sayintentions.ai/p2/docs/#authentication)
 
 ## Integrations
@@ -32,7 +34,7 @@ OPS sign-in uses the `vaops_login` cookie and stores browser sessions in `sessio
 | --- | --- | --- | --- |
 | `MAINTENANCE` | Yes | `0` | Set to `1` to pause the OPS site and worker, including automatic deployment smoke tests. |
 | `OPS_ENABLED` | Yes | `0` | Set to `1` to enable OPS and message history. |
-| `CALLSIGN_PREFIXES` | Yes | `"DLH"` | Comma-separated prefixes that identify company callsigns in flight feeds and dispatch. OPS ignores incoming Hoppie messages from other callsigns. |
+| `CALLSIGN_PREFIXES` | Yes | `"EXV"` | Comma-separated prefixes that identify company callsigns in flight feeds and dispatch. OPS ignores incoming Hoppie messages from other callsigns. |
 | `LIVE_DATA_MAX_AGE_SECONDS` | Yes | `300` | Seconds since the last successful check before a network status becomes **Unknown**. Minimum `150` to cover two worker intervals with the default jitter. Flight details are retained for twice this duration during an outage. |
 | `OPS_NAME` | Yes | `"ACARS & OPS"` | Display name for the OPS web app. |
 | `OPS_LOGO_URL` | Optional | `"https://cdn.example.com/airline-logo.png"` | Direct HTTPS URL for a horizontal header logo. |
@@ -40,8 +42,8 @@ OPS sign-in uses the `vaops_login` cookie and stores browser sessions in `sessio
 | `OPS_TERMS_URL` | Optional | `"#"` | Terms link. Use a public HTTP(S) URL or leave empty to hide it. |
 | `OPS_PRIVACY_URL` | Optional | `"#"` | Privacy link. Use a public HTTP(S) URL or leave empty to hide it. |
 | `OPS_IMPRINT_URL` | Optional | `"#"` | Imprint link. Use a public HTTP(S) URL or leave empty to hide it. |
-| `OPS_ADMINS` | At least one OPS list | `"DLH0001"` | Comma-separated vAMSYS usernames or numeric pilot IDs with dispatch and admin settings access. |
-| `OPS_DISPATCHERS` | At least one OPS list | `"DLH0003,DLH0017,12345"` | Comma-separated vAMSYS usernames or numeric pilot IDs with dispatch access. |
+| `OPS_ADMINS` | At least one OPS list | `"EXV0001"` | Comma-separated vAMSYS usernames or numeric pilot IDs with dispatch and admin settings access. |
+| `OPS_DISPATCHERS` | At least one OPS list | `"EXV0003,EXV0017,12345"` | Comma-separated vAMSYS usernames or numeric pilot IDs with dispatch access. |
 | `OPS_PUBLIC_FLIGHTS` | Yes | `0` | Set to `1` to publish company flights, including current Scheduled and Arrived bookings, for public website widgets. Requires a configured OPS installation and a running worker. |
 | `OPS_PUBLIC_EVENTS` | Yes | `0` | Set to `1` to publish visible vAMSYS activities for public website widgets. Requires a vAMSYS Operations API client with read access and a running worker. |
 | `VATSIM_ENABLED` | Yes | `1` | Set to `0` to disable the VATSIM live feed, UKCP stands and vIFF lookups. |
@@ -56,10 +58,10 @@ OPS sign-in uses the `vaops_login` cookie and stores browser sessions in `sessio
 | `CALLSIGN_STATION_ROUTES` | Optional | `""` | Override the ACARS ground station used for both sending and receiving. Use `PREFIX=STATION` and separate multiple overrides with commas. By default, the station name is the prefix followed by `OPS`. |
 | `VAMSYS_CLIENT_ID` | For Arrival Info or OPS | `"123"` | vAMSYS Operations API client ID. |
 | `VAMSYS_CLIENT_SECRET` | For Arrival Info or OPS | `"<Operations client secret>"` | Secret for the Operations API client. |
-| `VAMSYS_SCOPE` | Yes | `"ops:read"` | Space-separated [scopes requested for the Operations client](#vamsys-oauth-scopes). |
+| `VAMSYS_SCOPE` | Yes | `"ops:read ops:flights:write ops:moderation:write"` | Space-separated [scopes requested for the Operations client](#vamsys-oauth-scopes). |
 | `OPS_REDIRECT_URI` | For OPS | `"https://ops.example.com/"` | Exact HTTPS callback URL registered with the Pilot API client. |
 | `VAMSYS_PILOT_CLIENT_ID` | For OPS | `"456"` | Pilot API client ID for OPS and optional NEXT consent. |
-| `VAMSYS_PILOT_SCOPE` | Yes | `"identity:basic pilot:read"` | Space-separated [scopes requested at OPS sign-in](#vamsys-oauth-scopes). See [NEXT setup](admin-guide.md#configure-next-bookings) for the full list. |
+| `VAMSYS_PILOT_SCOPE` | Yes | `"identity:basic identity:networks pilot:read flights:read flights:write"` | Space-separated [scopes requested at OPS sign-in](#vamsys-oauth-scopes). |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Yes | `10000` | Initially trigger Arrival Info above this altitude in feet (0–60,000). |
 | `ARRIVAL_MAX_DISTANCE_NM` | Yes | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles (1–2,000). |
 | `TAXI_OUT_MIN` | Yes | `10` | Whole minutes from gate departure to take-off (0–30). |
@@ -81,4 +83,4 @@ The OAuth client in Orwell defines which scopes vAMSYS may grant. `.env` specifi
 | Pilot | `flights:read` | Read pilot booking data, including any linked SimBrief OFP for NEXT. |
 | Pilot | `flights:write` | Create the follow-on booking for NEXT. |
 
-OPS sign-in requires `ops:read`, `identity:basic` and `pilot:read`. NEXT additionally requires `identity:networks`, `flights:read` and `flights:write` in both `.env` and Orwell. Pilots who previously authorized NEXT need to grant the network identity scope. [Orwell API setup](https://vamsys.co.uk/docs/orwell/api) · [Pilot API reference](https://vamsys.io/docs/pilot)
+The example configuration requests the full scope lists. For read-only Operations access, set `VAMSYS_SCOPE="ops:read"`. For OPS sign-in without NEXT, set `VAMSYS_PILOT_SCOPE="identity:basic pilot:read"`. NEXT requires `identity:networks`, `flights:read` and `flights:write` in both `.env` and Orwell. Pilots who authorized NEXT before the network ID check was introduced need to grant `identity:networks` as well. [Orwell API setup](https://vamsys.co.uk/docs/orwell/api) · [Pilot API reference](https://vamsys.io/docs/pilot)

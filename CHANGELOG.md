@@ -6,7 +6,7 @@
 
 - **Runtime data** — Move an existing `db/` directory to `data/` before deploying. Keep its databases, key, and backups together. [Upgrade procedure](docs/database-upgrades.md#deploying-a-release)
 - **Required configuration** — Add missing settings and replace blank required values using [.env.example](.env.example). Run `php cli.php check` before deployment. [Configuration reference](docs/configuration.md#environment-variables)
-- **NEXT configuration** — Allow `identity:networks`, `flights:read` and `flights:write` in `VAMSYS_PILOT_SCOPE` and Orwell. Renew existing NEXT grants to allow the network ID check. [NEXT setup](docs/admin-guide.md#configure-next-bookings)
+- **NEXT configuration** — Allow `identity:networks`, `flights:read` and `flights:write` in `VAMSYS_PILOT_SCOPE` and Orwell. Renew existing NEXT grants to allow the network ID check. [NEXT setup](docs/quick-setup.md#vamsys-scopes-by-feature)
 - **OPS sign-in** — Enable PHP Sodium to protect session tokens. [Deployment guide](docs/quick-setup.md#prepare-the-host)
 
 ### New
@@ -19,6 +19,8 @@
 
 ### Changed
 
+- **Guides** — Follow the full setup and OAuth scope checklist, or find staff workflows, admin settings and cockpit commands in the User Guide. [Quick Setup Guide](docs/quick-setup.md) · [User Guide](docs/ops-guide.md)
+- **Example configuration** — Request the vAMSYS scopes for PIREP review and NEXT by default in `.env.example`. [Scopes by feature](docs/quick-setup.md#vamsys-scopes-by-feature)
 - **TELEX punctuation** — End built-in statements with a period when it fits on the same line.
 - **ACARS logon** — Include the configured acknowledgement in waiting DEPINFO when both can be sent together.
 - **ARRINFO** — Show the transition level from VATSIM or IVAO ATIS below the weather when available.

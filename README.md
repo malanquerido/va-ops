@@ -8,16 +8,15 @@ ACARS & OPS is a self-hosted dispatch app for virtual airlines using vAMSYS. It 
 
 - **Monitor flights.** Follow company traffic from vAMSYS, VATSIM, IVAO and SayIntentions. Open **FLT INFO** for flight details, delays and onward options.
 - **Dispatch over ACARS.** Exchange TELEX with pilots, manage delay reports and automate departure, slot and arrival updates.
-- **Review pilot reports.** Find PIREPs and manual claims, check points and flight details, and accept, reject or request a reply with review access. [PIREP guide](docs/ops-guide.md#review-pireps) · [PIREP setup](docs/admin-guide.md#configure-pirep-review)
-- **Request the next leg in flight.** Pilots can send `NEXT EDDM` by TELEX after OPS matches their VATSIM or IVAO ID. [Pilot booking guide](docs/ops-guide.md#book-the-next-flight-by-telex) · [NEXT setup](docs/admin-guide.md#configure-next-bookings)
+- **Review pilot reports.** Find PIREPs and manual claims, check points and flight details, and accept, reject or request a reply with review access. [PIREP guide](docs/ops-guide.md#review-pireps) · [PIREP setup](docs/ops-guide.md#configure-pirep-review)
+- **Request the next leg in flight.** Pilots can send `NEXT EDDM` by TELEX after OPS matches their VATSIM or IVAO ID. [Pilot booking guide](docs/ops-guide.md#book-the-next-flight-by-telex) · [NEXT setup](docs/ops-guide.md#configure-next-bookings)
 - **Publish on your airline website.** Add optional widgets for live company flights and vAMSYS events. [Widget guide](docs/widgets.md)
 
 ## Guides
 
-- Install on PHP 8.2 or newer, connect vAMSYS, and schedule the worker. [Quick Setup Guide](docs/quick-setup.md)
-- Work with flights, TELEX, PIREPs, and pilot requests. [User Guide](docs/ops-guide.md)
-- Configure airline-wide settings, PIREP permissions, NEXT bookings, and automatic messages. [Admin Guide](docs/admin-guide.md)
-- Look up environment variables, integrations, the public API, security limits, and upgrade procedures. [Technical Documentation](docs/technical-documentation.md)
+- **Dispatchers, pilots and airline admins** can learn what to do on each page and which commands to send from the cockpit. [User Guide](docs/ops-guide.md)
+- **Airlines getting started** can install OPS and connect the services they want to use. [Quick Setup Guide](docs/quick-setup.md)
+- **People hosting OPS** can look up all server settings, maintain an installation and troubleshoot integrations. [Technical Documentation](docs/technical-documentation.md)
 
 [Release notes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
