@@ -52,9 +52,9 @@ Normalize aliases and arguments before claiming a command. Only vary the cooldow
 
 ## Pull requests
 
-Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the relevant setup, user, admin, or technical guide and keep the README overview current. Reuse shared code and document constraints in the code where they matter.
+Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the relevant setup, user or technical guide and keep the README overview current. Reuse shared code and document constraints in the code where they matter.
 
-Read the [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) and confirm your acceptance in the pull request. Each contributor must accept before their contribution can be merged. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
+You retain ownership of your contribution. The [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) allows the maintainer to sublicense it under different terms, including commercial terms. Each contributor must accept version 1.0 on the pull request. The author can check the agreement box. Additional contributors should post their own acceptance in a comment. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
 
 Run the local checks before publishing your changes. The GitHub **Merge checks** job must pass. The repository owner gives final approval for merging each pull request. Use `develop` for integration testing. After testing, propose a release from `develop` to `main` by pull request. Keep `main` stable. Direct pushes to `main` require explicit approval for that change.
 

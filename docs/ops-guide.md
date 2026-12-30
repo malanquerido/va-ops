@@ -40,7 +40,7 @@ Dispatchers use **Flights** to follow company traffic and **ACARS** to talk to c
 - **Reply or resend.** Replies stay on the incoming Hoppie route. If a callsign appears on both routes, select the correct flight or reply to a received message. If the route changes while you draft, reopen the composer to review it before sending. Verify sensitive requests independently. [TELEX security](technical-documentation.md#security-and-privacy)
 - **Handle delays.** Under **Type → Open delays**, use **Claim** to take responsibility, **Release** to hand a report back and **Resolve** to close it. **Admin only** · Release another dispatcher's report. Reading or closing a report leaves its original TELEX available for a separate reply. A delay report does not change the schedule or ETA.
 
-When either inbox or Flights warns that incoming messages were dropped, ask the pilot to resend. [Message limits and cooldowns](technical-documentation.md#incoming-message-limits)
+When ACARS or Flights warns that incoming messages were dropped, ask the pilot to resend. [Message limits and cooldowns](technical-documentation.md#incoming-message-limits)
 
 ## Review PIREPs
 
@@ -134,8 +134,10 @@ Depending on the airline's settings, OPS can also send DEPINFO at the stand, SLO
 
 1. Connect to Hoppie and fly on VATSIM or IVAO with the matching network ID in your vAMSYS profile. Send `NEXT EDDM` while airborne, using your intended destination. If OPS sends a link, select **Allow** on the airline's `/vamsys` page, authorize the app and resend the same command before landing.
 2. Once OPS has verified your network ID on this leg, you can send NEXT after logging off ATC while still airborne. Keep Hoppie online on the same route. The network feed must be available and the callsign must remain unclaimed. If verification is missing, log on to VATSIM or IVAO and retry. If your ID is missing or differs, use **Set network ID** at `/vamsys`. [vAMSYS network settings](https://vamsys.io/user/social)
-3. Check the TELEX confirmation for the new callsign. OPS can book one flight per active leg. It uses the same aircraft and network, starting from your current destination 45 minutes after estimated gate arrival. OPS uses the callsign assigned by vAMSYS to the selected company route. After touchdown, if no compatible route can be selected, or if you receive `PLS BOOK MANUALLY.`, manage the onward leg in vAMSYS. After a timeout, check for an existing booking before creating one manually.
+3. Check the TELEX confirmation for the new callsign. OPS can book one flight per active leg. It uses the same aircraft and network, starting from your current destination 45 minutes after estimated gate arrival. OPS uses the callsign assigned by vAMSYS to the selected company route. If the request times out, check your bookings in vAMSYS before trying again.
 4. Open `/vamsys` in the same browser to see the booking summary. During preflight, select **Open VAMSYS booking** to generate your SimBrief OFP and submit the flight plan for VATSIM or IVAO. You can also cancel the booking in vAMSYS. Log on with the new callsign for the next departure.
+
+**When to book manually.** Use vAMSYS after touchdown or if OPS replies `PLS BOOK MANUALLY.` If there is no company route, try another destination.
 
 ### Manage your booking access
 

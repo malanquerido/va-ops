@@ -73,6 +73,6 @@ For a host managed through crontab, use your PHP binary and script paths.
 1. Keep the supplied `.maintenance` marker in the application root and set `MAINTENANCE=0` when ready. The next worker run clears the marker after its checks pass.
 2. Sign in with an approved vAMSYS account. In **Flights**, check your configured networks when company traffic is online. For TELEX, connect a configured aircraft client and send `TEST` to the ground station.
 3. As an admin, check **Settings → Admin settings**. PIREPs management and NEXT start enabled when their prerequisites are met and no preference has been saved. Check that the **PIREPs** page opens and that **Book next flight** is available under **Pilot requests**.
-4. To try NEXT, connect with a vAMSYS pilot who has a VATSIM or IVAO ID in their profile and a matched leg. Authorize the app through `/vamsys` if needed and send `NEXT` with a company destination while airborne. [Pilot booking walkthrough](ops-guide.md#book-the-next-flight-by-telex)
+4. To book an onward flight, use a pilot account with a matching VATSIM or IVAO ID in its vAMSYS profile. Authorize the app at `/vamsys` if needed. While airborne, send `NEXT` followed by the destination code. A successful request creates a booking in vAMSYS. [Pilot booking walkthrough](ops-guide.md#book-the-next-flight-by-telex)
 
 For airline-wide settings and everyday use, see the [User Guide](ops-guide.md#settings). For server options and troubleshooting, see the [Technical Documentation](technical-documentation.md).

@@ -8,7 +8,7 @@ ACARS & OPS is a self-hosted dispatch app for virtual airlines using vAMSYS. It 
 
 - **Monitor flights.** Follow company traffic from vAMSYS, VATSIM, IVAO and SayIntentions. Open **FLT INFO** for flight details, delays and onward options.
 - **Dispatch over ACARS.** Exchange TELEX with pilots, manage delay reports and automate departure, slot and arrival updates.
-- **Review pilot reports.** Find PIREPs and manual claims, check points and flight details, and accept, reject or request a reply with review access. [PIREP guide](docs/ops-guide.md#review-pireps) · [PIREP setup](docs/ops-guide.md#configure-pirep-review)
+- **Review pilot reports.** Search PIREPs and manual claims, then check points and flight details. Reviewers can accept or reject a report or ask the pilot for more information. [PIREP guide](docs/ops-guide.md#review-pireps) · [PIREP setup](docs/ops-guide.md#configure-pirep-review)
 - **Request the next leg in flight.** Pilots can send `NEXT EDDM` by TELEX after OPS matches their VATSIM or IVAO ID. [Pilot booking guide](docs/ops-guide.md#book-the-next-flight-by-telex) · [NEXT setup](docs/ops-guide.md#configure-next-bookings)
 - **Publish on your airline website.** Add optional widgets for live company flights and vAMSYS events. [Widget guide](docs/widgets.md)
 
@@ -22,4 +22,4 @@ ACARS & OPS is a self-hosted dispatch app for virtual airlines using vAMSYS. It 
 
 ## License
 
-ACARS & OPS is available for non-commercial use under its [license](LICENSE.md), which permits genuine virtual airline cost-sharing and requires the linked credit in the OPS footer.
+You can host, modify and share ACARS & OPS for non-commercial use. Virtual airlines may share reasonable operating costs. Keep the linked footer credit in every deployment, including rebranded copies. Commercial use requires prior written permission. [License](LICENSE.md)
