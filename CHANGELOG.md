@@ -1,21 +1,22 @@
 # Changelog
 
-## v1.1.1 (Unreleased)
+## v1.1.1
 
 ### Before upgrading
 
-- **Check ground stations.** OPS now requires 3–6 characters for every configured station. Set a shorter `CALLSIGN_STATION_ROUTES` override if needed. [Configuration reference](docs/configuration.md#environment-variables)
+- **Check ground stations.** OPS now requires 3–6 characters for every configured station. Set a valid `CALLSIGN_STATION_ROUTES` override if needed and run `php cli.php check`. [Configuration reference](https://github.com/malanquerido/va-ops/blob/v1.1.1/docs/configuration.md#environment-variables)
 
 ### Changed
 
-- **TELEX wording** — Highlight referenced commands, include a help hint in standalone logon acknowledgements and refresh default briefing remarks.
-- **Automatic TELEX** — Omit unavailable weather and times in `ARRINFO`, use one `STANDINFO` heading for stand updates and replies, and list `HELP` commands alphabetically.
-- **Sign-in page** — Separate dispatcher sign-in and pilot identity verification. `NEXT` verification messages now point to the shorter OPS home address.
-- **Documentation** — Separate guides for pilots, dispatchers, automated operations and administrators; keep website-only tutorials out of the installation ZIP.
+- **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a compact panel.
+- **Pilot messages** — Standalone logon acknowledgements include a `HELP` hint when enabled. Command references use asterisks. Departure and arrival remarks have shorter defaults.
+- **Arrival information** — `ARRINFO` omits unavailable weather and times. Automatic stand updates and pilot requests use the same `STANDINFO` heading.
+- **Pilot commands** — `HELP` lists commands alphabetically. `NEXT` identity verification points to the OPS home page, and booking confirmations identify the ground station for the next flight.
+- **Documentation** — Separate guides for pilots, dispatchers, automation and administrators. Website-only tutorials stay out of the installation ZIP.
 
 ### Fixed
 
-- **Personal booking access** — Disable next-flight booking without signing out of the current dispatcher session. Re-enabling requires explicit consent.
+- **Personal booking access** — Withdrawing next-flight booking access no longer signs the dispatcher out. Re-enabling requires explicit consent.
 
 ## v1.1.0
 

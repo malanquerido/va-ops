@@ -1,4 +1,4 @@
-// ACARS & OPS Events Widget v1.1.0
+// ACARS & OPS Events Widget v1.1.1
 (() => {
     'use strict';
 

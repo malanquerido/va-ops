@@ -206,6 +206,7 @@ mv "$dir/configured.env" "$dir/.env"
 [[ $(request 'index.php') == 403 ]]
 [[ $(request 'index.php?secure&action=settings') == 401 ]]
 grep -qF '>Sign in to dispatch</a>' "$dir/body"
+[[ $(grep -oF 'class="access-option"' "$dir/body" | wc -l) == 1 ]]
 if grep -qF '>Verify pilot identity</a>' "$dir/body"; then exit 1; fi
 grep -q 'https://github.com/malanquerido' "$dir/body"
 grep -q "ops.css?v=$(stat -c %Y "$dir/httpdocs/ops.css")" "$dir/body"
@@ -532,6 +533,11 @@ printf '\nVAMSYS_PILOT_SCOPE="identity:basic identity:networks pilot:read flight
 [[ $(request '?secure') == 401 ]]
 grep -qF 'href="https://ops.example.com/?action=login">Sign in to dispatch</a>' "$dir/body"
 grep -qF 'href="https://ops.example.com/vamsys">Verify pilot identity</a>' "$dir/body"
+[[ $(grep -oF 'class="access-option"' "$dir/body" | wc -l) == 2 ]]
+grep -qF '<h3>Dispatch</h3>' "$dir/body"
+grep -qF '<h3>Pilot</h3>' "$dir/body"
+grep -qF 'For authorized dispatchers and administrators.' "$dir/body"
+grep -qF 'No staff access needed.' "$dir/body"
 if grep -qi '^Set-Cookie:' "$dir/headers"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
 grep -qF 'href="https://ops.example.com/vamsys">Pilot access</a>' "$dir/body"

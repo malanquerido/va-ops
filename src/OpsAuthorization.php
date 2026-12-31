@@ -21,23 +21,23 @@ function opsSignInPage(OpsAccess $access, string $message, int $status = 401): n
     $pilotAccess = pilotAccessMode($config);
     http_response_code($status);
     beginPage('/');
-    echo '<div class="access-portal"><h2>Connect with vAMSYS</h2>';
+    echo '<section class="access-portal" aria-labelledby="access-title"><h2 id="access-title">Connect with vAMSYS</h2>';
     if ($message !== 'Sign in with vAMSYS to use OPS.') {
         echo '<p class="access-notice" role="alert">', escape($message), '</p>';
     }
     echo '<div class="access-options', $pilotAccess !== null ? '' : ' access-options-single', '">',
-        '<section class="access-card"><h3>Dispatch</h3>',
+        '<div class="access-option"><h3>Dispatch</h3>',
         '<p>Monitor flights, exchange company TELEX and manage operations. For authorized dispatchers and administrators.</p>',
-        '<a class="button access-button" href="', escape($access->redirectUri . '?action=login'), '">Sign in to dispatch</a></section>';
+        '<a class="button access-button" href="', escape($access->redirectUri . '?action=login'), '">Sign in to dispatch</a></div>';
     if ($pilotAccess !== null) {
-        echo '<section class="access-card access-card-pilot"><h3>Pilot</h3>',
+        echo '<div class="access-option"><h3>Pilot</h3>',
             $pilotAccess === 'verify'
                 ? '<p>Verify your vAMSYS identity, allow next-flight bookings by TELEX and manage your booking access. No staff access needed.</p>'
                 : '<p>Next-flight booking is currently disabled. You can still manage your existing booking access.</p>',
             '<a class="button access-button" href="', escape($config->vamsysConnectionUrl()), '">',
-            $pilotAccess === 'verify' ? 'Verify pilot identity' : 'Manage pilot access', '</a></section>';
+            $pilotAccess === 'verify' ? 'Verify pilot identity' : 'Manage pilot access', '</a></div>';
     }
-    echo '</div></div>';
+    echo '</div></section>';
     endPage();
 }
 
