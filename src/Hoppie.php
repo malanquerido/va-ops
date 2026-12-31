@@ -51,6 +51,7 @@ final class Hoppie
 {
     private const URL = 'https://www.hoppie.nl/acars/system/connect.html';
     public const STATION_PATTERN = '/^[A-Z0-9][A-Z0-9_-]{0,15}$/D';
+    public const GROUND_STATION_PATTERN = '/^[A-Z0-9][A-Z0-9_-]{2,5}$/D';
     public const TELEX_MAX_LENGTH = 220;
     public const SINGLE_LINE_SEPARATOR = ' / ';
     public const VATSIM = 'hoppie';

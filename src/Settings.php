@@ -27,9 +27,9 @@ final class Settings
     ];
     public const TELEX_TEXT = [
         'HELP' => ['text' => '', 'limit' => 24],
-        'LOGON' => ['text' => 'LOGON ACCEPTED.', 'limit' => 24],
-        'arr_remark' => ['text' => 'THX FOR YOUR FLT.', 'limit' => 48],
-        'dep_remark' => ['text' => 'PLS TRACK FLT.', 'limit' => 48],
+        'LOGON' => ['text' => 'LOGON OK.', 'limit' => 24],
+        'arr_remark' => ['text' => 'THANKS FOR FLYING.', 'limit' => 48],
+        'dep_remark' => ['text' => 'CHECK TRACKING.', 'limit' => 48],
     ];
     public const AUTOMATIC_TELEX = [
         'callsign_notice' => 'callsign mismatch notice',

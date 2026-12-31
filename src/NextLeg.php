@@ -85,10 +85,10 @@ final class NextLeg
                 }
                 $networkName = strtoupper($network);
                 if (!$live) {
-                    return frameTelex($station, "UNABLE TO VERIFY YOUR\n{$networkName} ID FOR NEXT.\nLOG ON TO {$networkName}\nAND RESEND NEXT {$destination}.", 'SYSINFO');
+                    return frameTelex($station, "UNABLE TO VERIFY YOUR\n{$networkName} ID FOR NEXT.\nLOG ON TO {$networkName}\nAND RESEND *NEXT {$destination}*.", 'SYSINFO');
                 }
                 if ($ids[$network] !== (string) $match['pilot_id']) {
-                    return frameTelex($station, "{$networkName} ID DOES NOT MATCH\nYOUR VAMSYS PROFILE.\nCHECK ID AND RESEND\nNEXT {$destination}.", 'SYSINFO');
+                    return frameTelex($station, "{$networkName} ID DOES NOT MATCH\nYOUR VAMSYS PROFILE.\nCHECK ID AND RESEND\n*NEXT {$destination}*.", 'SYSINFO');
                 }
                 $this->rememberVerification($key, $connection);
                 // Reading the identity may have refreshed the access token.
@@ -419,9 +419,9 @@ final class NextLeg
 
     private function connectionNotice(string $station, string $destination): string
     {
-        $link = substr($this->config->vamsysConnectionUrl(), strlen('https://'));
+        $link = substr($this->config->opsOrigin(), strlen('https://'));
         return frameTelex($station, "PLS VERIFY IDENTITY AT\n" . implode("\n", str_split($link, 23))
-            . "\n\nAFT VERIFY PLS RESEND\nNEXT {$destination}");
+            . "\n\nAFT VERIFY PLS RESEND\n*NEXT {$destination}*");
     }
 
     private static function notice(string $station, string $destination, string $message): string
@@ -453,9 +453,10 @@ final class NextLeg
             $lines[] = telexSentence('CREATE OFP IN VAMSYS');
         }
         $lines[] = telexSentence('ATCFP NEEDS SUBMISSION');
-        if ($policy['active'] && $this->settings->departureInfoEnabled()
+        $nextStation = Config::stationForCallsign($callsign, $this->config->routes());
+        if ($nextStation !== null && $policy['active'] && $this->settings->departureInfoEnabled()
             && (!$policy['enabled'] || !empty($policy['aircraft'][$registration]['selected']))) {
-            $lines[] = telexSentence('EXPECT DEPINFO AFT LOGON');
+            $lines[] = "EXPECT DEPINFO AFT\n*LOGON* TO {$nextStation}";
         }
         return frameTelex($station, implode("\n", $lines));
     }

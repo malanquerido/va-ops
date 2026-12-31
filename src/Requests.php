@@ -212,7 +212,12 @@ final class Requests
     {
         $station = $logon['station'];
         $aircraft = $logon['aircraft'];
-        $body = frameTelex($station, $this->settings->telexText('LOGON'), 'SYSINFO');
+        $text = $this->settings->telexText('LOGON');
+        if ($this->settings->telexEnabled('HELP')) {
+            $hint = 'SEND *HELP*';
+            $text .= (strlen($text . ' ' . $hint) <= 24 ? ' ' : "\n") . $hint . "\nFOR AVAIL COMMANDS.";
+        }
+        $body = frameTelex($station, $text, 'SYSINFO');
         if (isset($logon['id'])) {
             if ($this->ops !== null) {
                 retryAutomaticTelex($this->ops, $this->hoppie, $logon, $this->report, isReply: true, refreshBody: static fn () => $body);
@@ -256,7 +261,7 @@ final class Requests
         }
         if ($message['format_issue'] !== null) {
             $hint = $message['format_issue'] === 'placeholder'
-                ? "TO USE {$command} ICAO\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND."
+                ? "TO USE *{$command} ICAO*\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND."
                 : self::INVALID_COMMAND_NOTICE;
             $this->sendReplies($station, $from, [frameTelex($station, $hint, 'SYSINFO')],
                 $this->replyUnavailableReason($station, $from), defer: false,
@@ -362,8 +367,8 @@ final class Requests
         $intro = $this->settings->telexText('HELP');
         $lines = $intro === '' ? [] : [$intro];
         $commands = [
-            'CONX' => 'CONX - ONWARD FLIGHTS',
             'ARRINFO' => 'ARRINFO - ARRIVAL INFO',
+            'CONX' => 'CONX - ONWARD FLIGHTS',
             'DEPINFO' => 'DEPINFO - DEPARTURE INFO',
             'DLY' => 'DLY 20 WX - DELAY MIN',
             'FRIENDS' => 'FRIENDS - ALL FLIGHTS',
@@ -376,6 +381,7 @@ final class Requests
             'TEST' => 'TEST - ACARS LINK',
             'VATSIM' => 'VATSIM - VATSIM FLIGHTS',
         ];
+        ksort($commands);
         foreach ($commands as $command => $line) {
             if (!$this->settings->telexEnabled($command) || !$this->flightFeedAvailable($command)) {
                 continue;

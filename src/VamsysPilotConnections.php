@@ -42,12 +42,18 @@ final class VamsysPilotConnections
         });
     }
 
-    public function stopBookings(string $pilot, string $airline): void
+    /** Return the latest credentials only when the current dispatcher session owns this grant. */
+    public function stopBookings(string $pilot, string $airline, ?string $sessionConnection = null): ?array
     {
-        $this->changeConsent(function () use ($pilot, $airline): void {
+        $stop = fn (): ?array => $this->changeConsent(function () use ($pilot, $airline, $sessionConnection): ?array {
+            $grant = $sessionConnection === null ? null : $this->connection($pilot, $airline);
             $this->query('INSERT OR IGNORE INTO vamsys_booking_opt_outs (pilot, airline) VALUES (?, ?)', [$pilot, $airline]);
             $this->query('DELETE FROM vamsys_pilot_connections WHERE pilot = ? AND airline = ?', [$pilot, $airline]);
+            return $grant !== null && $grant['connection'] === $sessionConnection
+                ? array_intersect_key($grant, ['token' => true, 'refresh_token' => true, 'token_expires' => true, 'scope' => true]) : null;
         });
+        // Do not move an outdated refresh token while cron is rotating it.
+        return $sessionConnection === null ? $stop() : $this->withRefreshLock($stop);
     }
 
     /**
@@ -108,15 +114,7 @@ final class VamsysPilotConnections
             return $connection['token'];
         }
         // Cron and the pilot's browser share rotating refresh tokens.
-        $path = $this->config->dataDirectory() . '/vamsys-refresh.lock';
-        $lock = @fopen($path, 'c');
-        if ($lock === false) {
-            throw new ApiFailure('vAMSYS Pilot OAuth: could not open the refresh lock.');
-        }
-        try {
-            if (!flock($lock, LOCK_EX | LOCK_NB)) {
-                throw new ApiFailure('vAMSYS Pilot OAuth: a token refresh is already running.');
-            }
+        return $this->withRefreshLock(function () use ($oauth, $connection, $now, $force): ?string {
             $latest = $this->connectionById($connection['connection'], $now);
             if ($latest === null) {
                 return null;
@@ -141,6 +139,25 @@ final class VamsysPilotConnections
                 ? $now + self::REFRESH_TTL : $latest['refresh_expires_at'];
             $tokens += array_intersect_key($latest, ['scope' => true]);
             return $this->refresh($connection['connection'], $tokens, $expiresAt) ? $tokens['token'] : null;
+        });
+    }
+
+    /**
+     * @template T
+     * @param Closure(): T $operation
+     * @return T
+     */
+    private function withRefreshLock(Closure $operation): mixed
+    {
+        $lock = @fopen($this->config->dataDirectory() . '/vamsys-refresh.lock', 'c');
+        if ($lock === false) {
+            throw new ApiFailure('vAMSYS Pilot OAuth: could not open the refresh lock.');
+        }
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+                throw new ApiFailure('vAMSYS Pilot OAuth: a token refresh is already running.');
+            }
+            return $operation();
         } finally {
             fclose($lock);
         }

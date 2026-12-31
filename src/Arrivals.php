@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace VaAcars;
 
 use Closure;
-use DateTimeImmutable;
-use DateTimeZone;
-use Exception;
 
 final class Arrivals
 {
@@ -246,7 +243,7 @@ final class Arrivals
         }
         $lines[] = telexSentence($stand === null ? 'NO CURRENT ASSIGNMENT' : 'EXPECT ' . $stand);
         $lines[] = 'SUBJECT TO ATC.';
-        $body = frameTelex($station, implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines), 'STAND', $singleLine);
+        $body = frameTelex($station, implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n", $lines), 'STANDINFO', $singleLine);
 
         // Reserve before sending. With an uncertain response, never repeat the same update blindly.
         $this->cache->store($key, ['stand' => $stand], self::WATCH_TTL);
@@ -353,10 +350,10 @@ final class Arrivals
         $track = $row[$source] ?? [];
         if (!isset($flight['bookingId']) && !empty($flight['network_session'])
             && ($track['session'] ?? null) === $flight['network_session'] && ($track['arrival'] ?? null) === $icao) {
-            $eta = FlightForecast::arrival([$source => $track])['eldt'] ?? '----Z';
+            $eta = FlightForecast::arrival([$source => $track])['eldt'] ?? null;
         } elseif (!empty($leg['session']) && $leg['session'] === (string) ($flight['bookingId'] ?? '')
             && ($leg['arrival'] ?? null) === $icao && ActiveFlights::hoppieRoute($row) === $this->hoppie->network()) {
-            $eta = FlightForecast::arrival($row)['eldt'] ?? '----Z';
+            $eta = FlightForecast::arrival($row)['eldt'] ?? null;
         } else {
             // A standalone request has no cruise history. Respect the initial climb guard.
             $phase = FlightPhase::vamsys($flight);
@@ -367,29 +364,24 @@ final class Arrivals
                 'eta' => FlightPhase::utcTime($progress['eta'] ?? null),
                 'std' => FlightPhase::utcTime($progress['std'] ?? null), 'sta' => FlightPhase::utcTime($progress['sta'] ?? null),
                 'atd' => FlightPhase::utcTime($progress['atd'] ?? null), 'eobt' => FlightPhase::utcTime($progress['eobt'] ?? null),
-            ]])['eldt'] ?? '----Z';
+            ]])['eldt'] ?? null;
         }
-        $sta = '----Z';
-        $rawSta = $progress['sta'] ?? '';
-        if (is_string($rawSta) && preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/', $rawSta)) {
-            try {
-                $utc = new DateTimeZone('UTC');
-                $sta = (new DateTimeImmutable($rawSta, $utc))->setTimezone($utc)->format('Hi') . 'Z';
-            } catch (Exception) {
-                // An invalid schedule leaves the STA placeholder in place.
-            }
-        }
-        $label = ($booking['type'] ?? '') === 'cargo' ? 'STAND ' : 'GATE  ';
+        $sta = FlightPhase::utcTime($progress['sta'] ?? null);
+        $label = ($booking['type'] ?? '') === 'cargo' ? 'STAND' : 'GATE';
         $acft = telexField($aircraft['code'] ?? null);
-        $lines = [
-            "FLT   {$callsign}", "ACFT  {$acft}", "STA   {$sta}",
-            "ETA   {$eta}", ...telexLabelLines('RWY', strlen($runways) > 36 ? 'BY ATC' : $runways),
-            ...telexLabelLines(trim($label), telexField($position, 'BY ATC')),
-        ];
+        $lines = ["FLT   {$callsign}", "ACFT  {$acft}"];
+        if ($sta !== null) {
+            $lines[] = "STA   {$sta}";
+        }
+        if ($eta !== null) {
+            $lines[] = "ETA   {$eta}";
+        }
+        $lines = [...$lines, ...telexLabelLines('RWY', strlen($runways) > 36 ? 'BY ATC' : $runways),
+            ...telexLabelLines($label, telexField($position, 'BY ATC'))];
         if (is_numeric($booking['passengers'] ?? null) && $booking['passengers'] > 10) {
             $lines[] = 'BELT  ' . random_int(1, 9);
         }
-        return telexWithWeather($station, 'ARRINFO', $lines, telexField($metar, "{$icao} N/A"),
+        return telexWithWeather($station, 'ARRINFO', $lines, telexField($metar, ''),
             $this->settings->telexText('arr_remark'), $singleLine, $transitionLevel);
     }
 }
@@ -423,7 +415,10 @@ function telexWithWeather(
     }
     $weatherLabel = $singleLine ? 'WX ' : 'WX    ';
     $remarkLabel = $singleLine ? 'RMK ' : 'RMK   ';
-    $body = implode($separator, [...$lines, $wrapField($weatherLabel . $weather)]);
+    if ($weather !== '') {
+        $lines[] = $wrapField($weatherLabel . $weather);
+    }
+    $body = implode($separator, $lines);
     if ($transitionLevel !== null) {
         $label = $singleLine ? 'TRL ' : 'TRL   ';
         $body .= $separator . $label . $transitionLevel;

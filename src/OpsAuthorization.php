@@ -6,15 +6,39 @@ namespace VaAcars;
 
 const OPS_LOGIN_COOKIE = 'vaops_login';
 
-function denyStaff(): never
+function denyStaff(OpsAccess $access): never
 {
     unset($_SESSION['access'], $_SESSION['verified_actor']);
-    page(403, 'This vAMSYS pilot account is not authorized to use OPS.');
+    opsSignInPage($access, 'This vAMSYS pilot account is not authorized to use OPS.', 403);
 }
 
-function opsSignInPage(OpsAccess $access, string $message): never
+function opsSignInPage(OpsAccess $access, string $message, int $status = 401): never
 {
-    page(401, $message, $access->redirectUri . '?action=login');
+    if (wantsJson()) {
+        page($status, $message);
+    }
+    $config = opsConfig();
+    $pilotAccess = pilotAccessMode($config);
+    http_response_code($status);
+    beginPage('/');
+    echo '<div class="access-portal"><h2>Connect with vAMSYS</h2>';
+    if ($message !== 'Sign in with vAMSYS to use OPS.') {
+        echo '<p class="access-notice" role="alert">', escape($message), '</p>';
+    }
+    echo '<div class="access-options', $pilotAccess !== null ? '' : ' access-options-single', '">',
+        '<section class="access-card"><h3>Dispatch</h3>',
+        '<p>Monitor flights, exchange company TELEX and manage operations. For authorized dispatchers and administrators.</p>',
+        '<a class="button access-button" href="', escape($access->redirectUri . '?action=login'), '">Sign in to dispatch</a></section>';
+    if ($pilotAccess !== null) {
+        echo '<section class="access-card access-card-pilot"><h3>Pilot</h3>',
+            $pilotAccess === 'verify'
+                ? '<p>Verify your vAMSYS identity, allow next-flight bookings by TELEX and manage your booking access. No staff access needed.</p>'
+                : '<p>Next-flight booking is currently disabled. You can still manage your existing booking access.</p>',
+            '<a class="button access-button" href="', escape($config->vamsysConnectionUrl()), '">',
+            $pilotAccess === 'verify' ? 'Verify pilot identity' : 'Manage pilot access', '</a></section>';
+    }
+    echo '</div></div>';
+    endPage();
 }
 
 function rejectOpsSession(OpsAccess $access): never
@@ -79,13 +103,13 @@ function handleOpsSignIn(Config $config, OpsAccess $access, string $method, stri
         $code = field($_GET, 'code');
         if (($oauth['expires'] ?? 0) <= time() || $code === '' || strlen($code) > 4096
             || !hash_equals($oauth['state'], field($_GET, 'state')) || isset($_GET['error'])) {
-            page(403, 'The vAMSYS sign-in request is invalid or has expired.', $access->redirectUri . '?action=login');
+            opsSignInPage($access, 'The vAMSYS sign-in request is invalid or has expired.', 403);
         }
         $session = $access->exchange($code, $oauth['verifier'], $oauth['scope'] ?? null);
         $profile = $access->profile($session['token']);
         $actor = $access->actor($session['token'], $profile);
         if ($actor === null) {
-            denyStaff();
+            denyStaff($access);
         }
         if (!session_regenerate_id(true)) {
             throw new \RuntimeException('Could not renew the OPS session ID.');
@@ -154,7 +178,7 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
         throw $error;
     }
     if ($actor === null) {
-        denyStaff();
+        denyStaff($access);
     }
     if (!$canReuseActor) {
         $_SESSION['verified_actor'] = ['actor' => $actor, 'until' => time() + OpsAccess::ACTOR_CACHE_SECONDS];
@@ -163,6 +187,11 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
     if ($expires > $renewed['expires']) {
         $_SESSION['access']['expires'] = $expires;
         writeBrowserSessionCookie(OPS_LOGIN_COOKIE, session_id(), $expires);
+    }
+    // Keep the session locked until a personal booking opt-out has detached its credentials.
+    if ($method === 'POST' && $action === 'settings' && field($_POST, 'setting') === 'booking_access'
+        && field($_POST, 'enabled') !== '1') {
+        disablePersonalBookingAccess($access, $actor);
     }
     session_write_close();
     return [$actor, $csrf];

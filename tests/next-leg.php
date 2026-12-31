@@ -12,7 +12,8 @@ function exerciseNextLeg(string $directory): void
 OPS_ENABLED=1
 OPS_REDIRECT_URI="https://next.ops.example.com/"
 OPS_ADMINS="123"
-CALLSIGN_PREFIXES="EXV"
+CALLSIGN_PREFIXES="EXV,EXV1"
+CALLSIGN_STATION_ROUTES="EXV1=EXVNEW"
 HOPPIE_LOGON_VATSIM="fixture-next"
 VAMSYS_CLIENT_ID="1"
 VAMSYS_CLIENT_SECRET="fixture-secret"
@@ -75,9 +76,9 @@ ENV
         'sources' => ['vamsys' => true, 'vatsim' => true],
     ], ['100' => $match]);
     $notice = end($http->calls)['form']['packet'] ?? null;
-    expect($notice === "COMPANY MSG FROM EXVOPS\n\nPLS VERIFY IDENTITY AT\nnext.ops.example.com/va\nmsys"
-        . "\n\nAFT VERIFY PLS RESEND\nNEXT EDDM\n\nEND",
-        'Wrap the connection URL every 23 characters and show the exact command to resend.');
+    expect($notice === "COMPANY MSG FROM EXVOPS\n\nPLS VERIFY IDENTITY AT\nnext.ops.example.com"
+        . "\n\nAFT VERIFY PLS RESEND\n*NEXT EDDM*\n\nEND",
+        'Use the shorter OPS home address without /vamsys and show the exact command to resend.');
     $messages = $log->latest(['callsign' => 'EXV707']);
     expect(count($messages) === 2 && $messages[0]['expires_at'] > $messages[0]['stamp']
         && $messages[1]['expires_at'] === $messages[1]['stamp'] + NextLegStore::BOOKING_TTL,
@@ -95,7 +96,7 @@ ENV
     expect(is_string($pending) && str_contains($pending, 'PLS CHECK VAMSYS.'), 'Treat a timeout as an uncertain booking.');
     $confirmed = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $held, $now + 120, $heldMatch);
     expect(is_string($confirmed) && str_contains($confirmed, "NEXT EXV1234 TO EDDM.\nCREATE OFP IN VAMSYS.\n"
-        . "ATCFP NEEDS SUBMISSION.\nEXPECT DEPINFO AFT LOGON"), 'Confirm the recovered booking and state that OFP and ATCFP are needed.');
+        . "ATCFP NEEDS SUBMISSION.\nEXPECT DEPINFO AFT\n*LOGON* TO EXVNEW"), 'Confirm the recovered booking, OFP and ATCFP requirements, and the next callsign’s configured ground station.');
     $withOfp = $reply->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $flight, $now + 240, $match);
     expect(is_string($withOfp) && !str_contains($withOfp, 'CREATE OFP') && str_contains($withOfp, 'ATCFP NEEDS SUBMISSION.'),
         'Omit OFP creation when a plan is attached and retain the ATCFP reminder.');
@@ -165,10 +166,10 @@ function exercisePilotCommandFormats(Config $config, Settings $settings, Cache $
 
     $sends = array_values(array_filter($http->calls, static fn (array $call): bool => $call['service'] === 'Hoppie telex'));
     $packets = array_column(array_column($sends, 'form'), 'packet');
-    $placeholder = " ICAO\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND.\n\nEND";
+    $placeholder = " ICAO*\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND.\n\nEND";
     $invalid = "SYSINFO FROM EXVOPS\n\nYOUR LAST MESSAGE COULD\nNOT BE AUTO-PROCESSED.\nPLS RESEND OR WAIT FOR\nMANUAL RPLY BY DISPATCH.\n\nEND";
-    expect($packets[0] === "SYSINFO FROM EXVOPS\n\nTO USE NEXT" . $placeholder
-        && $packets[1] === "SYSINFO FROM EXVOPS\n\nTO USE METAR" . $placeholder
+    expect($packets[0] === "SYSINFO FROM EXVOPS\n\nTO USE *NEXT" . $placeholder
+        && $packets[1] === "SYSINFO FROM EXVOPS\n\nTO USE *METAR" . $placeholder
         && str_starts_with($packets[2], "METAR FROM EXVOPS\n\nMETAR EDDF")
         && array_slice($packets, 3, 2) === [$invalid, $invalid]
         && $packets[5] === "SYSINFO FROM EXVOPS\n\nDLY 999 MIN RECEIVED.\n\nEND"
@@ -253,8 +254,8 @@ function exerciseNextLegOutcomes(Config $config, Settings $settings, Cache $cach
         ['Consent withdrawn', $routes, null, new ApiFailure('Consent withdrawn', 400, providerCode: 'invalid_grant'),
             'PLS VERIFY IDENTITY AT', false],
         ['Missing IVAO ID', $routes, null, null, 'UNABLE TO VERIFY YOUR', false],
-        ['Different IVAO ID', $routes, null, null, 'IVAO ID DOES NOT MATCH', false],
-        ['Unverified after ATC logoff', $routes, null, null, "LOG ON TO IVAO\nAND RESEND NEXT EDDM.", false],
+        ['Different IVAO ID', $routes, null, null, "CHECK ID AND RESEND\n*NEXT EDDM*.", false],
+        ['Unverified after ATC logoff', $routes, null, null, "LOG ON TO IVAO\nAND RESEND *NEXT EDDM*.", false],
         ['Missing feed ID', $routes, null, null, 'NETWORK ID UNAVAILABLE.', false],
         ['Different vAMSYS pilot', $routes, null, null, 'PLS BOOK MANUALLY.', false],
     ];
@@ -417,7 +418,10 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
     $settings->setTelexEnabled('NEXT', true);
     $now = time();
     $http = new FakeHttp([
-        'vAMSYS Pilot OAuth' => [['access_token' => 'renewed-access', 'refresh_token' => 'renewed-refresh', 'expires_in' => 3600]],
+        'vAMSYS Pilot OAuth' => [
+            ['access_token' => 'renewed-access', 'refresh_token' => 'renewed-refresh', 'expires_in' => 3600],
+            ['access_token' => 'dispatch-only-access', 'refresh_token' => 'dispatch-only-refresh', 'expires_in' => 3600],
+        ],
     ]);
     $operations = new Vamsys($http, $cache, '1', 'fixture-secret', 'ops:read');
     $access = new OpsAccess($http, $config, static fn (): Vamsys => $operations);
@@ -431,7 +435,7 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
         'An earlier grant with booking scopes alone cannot enable NEXT.');
     $id = $access->rememberVamsysConsent($tokens, $profile);
     expect(is_string($id), 'Persist the verified dispatcher’s booking grant.');
-    $session = ['pilot_connection' => $id, 'expires' => $now + 1800, 'absolute_expiry' => $now + 3600];
+    $session = ['pilot_connection' => $id, 'expires' => $now + 7200, 'absolute_expiry' => $now + 10800];
     $renewed = $access->maintainSession($session, $now);
     $connection = $connections->connection('321', '22', $now);
     expect(is_array($renewed) && $renewed['token'] === 'renewed-access' && is_array($connection)
@@ -439,8 +443,34 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
         && count($http->calls) === 1,
         'OPS and the worker share the rotated token without making a second refresh request.');
     assert(is_string($id));
-    $connections->stopBookings('321', '22');
-    expect($access->maintainSession($session, $now) === null, 'A disconnected shared grant cannot continue the dispatcher session.');
+    $stored = $access->sealSession($session, 'dispatch-session');
+    // While cron is rotating credentials, do not delete the grant or copy a stale token.
+    $lock = fopen($config->dataDirectory() . '/vamsys-refresh.lock', 'c');
+    assert(is_resource($lock));
+    expect(flock($lock, LOCK_EX | LOCK_NB), 'Hold the shared refresh lock.');
+    try {
+        $access->withdrawBookingAccess($stored, 'dispatch-session', '321', '22');
+        throw new \RuntimeException('Expected an in-progress refresh to defer opt-out.');
+    } catch (ApiFailure) {
+        expect($connections->connected($id, $now), 'Leave the grant intact until the refresh completes.');
+    } finally {
+        fclose($lock);
+    }
+    $detached = $access->withdrawBookingAccess($stored, 'dispatch-session', '321', '22');
+    $dispatch = $access->unsealSession($detached, 'dispatch-session');
+    expect(isset($detached['encrypted_tokens']) && array_intersect_key($detached, ['pilot_connection' => true, 'token' => true, 'refresh_token' => true]) === []
+        && is_array($dispatch) && $dispatch['token'] === 'renewed-access' && $dispatch['refresh_token'] === 'renewed-refresh'
+        && $dispatch['expires'] === $session['expires'] && $dispatch['absolute_expiry'] === $session['absolute_expiry']
+        && $access->maintainSession($dispatch, $now) === $dispatch,
+        'Personal opt-out moves the latest credentials into the current encrypted OPS session without signing out.');
+    assert(is_array($dispatch));
+    $refreshed = $access->maintainSession($dispatch, $now + 3601);
+    expect(is_array($refreshed) && $refreshed['token'] === 'dispatch-only-access'
+        && $http->calls[1]['form']['refresh_token'] === 'renewed-refresh',
+        'The dispatcher can refresh its credentials independently after booking access is withdrawn.');
+    expect($access->maintainSession($session, $now) === null, 'An old shared reference cannot continue after the grant is removed.');
+    expect($access->withdrawBookingAccess($detached, 'dispatch-session', '321', '22') === $detached,
+        'A repeated opt-out leaves independent dispatcher credentials untouched.');
     expect($connections->connection('321', '22', $now) === null && $access->rememberVamsysConsent($tokens, $profile) === null,
         'Personal opt-out deletes the grant and survives a new OPS sign-in.');
     $connections->connect('321', '22', $tokens);
@@ -486,6 +516,11 @@ function exerciseAdminSettingRequirements(string $root, Config $config): void
     $env = $root . '/.env';
     $original = (string) file_get_contents($env);
     try {
+        file_put_contents($env, $original . "\n" . 'OPS_REDIRECT_URI="https://long-airline.example.com:8443/index.php"' . "\n");
+        $callback = Config::load($root, useEnvironment: false);
+        expect($callback->opsOrigin() === 'https://long-airline.example.com:8443'
+            && $callback->vamsysConnectionUrl() === 'https://long-airline.example.com:8443/vamsys',
+            'Preserve the configured HTTPS host and port but omit the OAuth callback path from public links.');
         file_put_contents($env, $original . "\nVAMSYS_PILOT_SCOPE=\"identity:basic pilot:read\"\n");
         $basePilotScope = Config::load($root, useEnvironment: false);
         expect($basePilotScope->opsReady() && $basePilotScope->vamsysConnectionReady()

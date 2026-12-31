@@ -1,24 +1,42 @@
 # ACARS & OPS
 
-ACARS & OPS is a self-hosted dispatch app for virtual airlines using vAMSYS. It brings company flights, PIREP review and Hoppie TELEX into one dashboard and sends automatic flight updates.
-
-![Example Air Flights dashboard with Flight Watch, delays and network status](docs/images/ops-dashboard.png)
+ACARS & OPS connects virtual airline pilots and dispatchers using vAMSYS and Hoppie TELEX. Pilots can communicate with their operations team directly from the cockpit, while dispatchers monitor company flights, coordinate operations and review PIREPs in a self-hosted dashboard.
 
 ## What you can do
 
+### For pilots
+
+- **Send and receive company TELEX.** Contact OPS directly from the cockpit, request departure and arrival briefings (`DEPINFO`, `ARRINFO`), check the weather (`METAR EDDF`), report delays (`DLY 20 WX`) or, where enabled, book your next flight (`NEXT EDDM`).
+- **Stay informed throughout your flight.** Receive automatic departure, slot, arrival and stand updates where available, plus replies from your operations team.
+
+[Explore the Pilot Guide](docs/pilot-guide.md)
+
+### For dispatchers
+
 - **Monitor flights.** Follow company traffic from vAMSYS, VATSIM, IVAO and SayIntentions. Open **FLT INFO** for flight details, delays and onward options.
-- **Dispatch over ACARS.** Exchange TELEX with pilots, manage delay reports and automate departure, slot and arrival updates.
-- **Review pilot reports.** Search PIREPs and manual claims, then check points and flight details. Reviewers can accept or reject a report or ask the pilot for more information. [PIREP guide](docs/ops-guide.md#review-pireps) · [PIREP setup](docs/ops-guide.md#configure-pirep-review)
-- **Request the next leg in flight.** Pilots can send `NEXT EDDM` by TELEX after OPS matches their VATSIM or IVAO ID. [Pilot booking guide](docs/ops-guide.md#book-the-next-flight-by-telex) · [NEXT setup](docs/ops-guide.md#configure-next-bookings)
-- **Publish on your airline website.** Add optional widgets for live company flights and vAMSYS events. [Widget guide](docs/widgets.md)
+- **Coordinate operations over ACARS.** Exchange TELEX with crews, monitor the message history and manage delay reports.
+- **Review pilot reports.** Search PIREPs and manual claims, check points and flight details, and accept or reject reports or request more information.
+
+[Explore the Dispatcher Guide](docs/dispatcher-guide.md)
+
+![Example Air Flights dashboard with Flight Watch, delays and network status](docs/images/ops-dashboard.png)
+
+### For airline owners and administrators
+
+- **Automate routine operations.** Configure automatic departure, slot, arrival and stand updates, pilot commands and onward bookings. [Automated Operations Guide](docs/automation-guide.md)
+- **Tailor OPS to your airline.** Manage staff permissions, aircraft eligibility, shared message templates and available integrations. [Administrator Guide](docs/admin-guide.md)
+- **Publish on your airline website.** Add optional widgets for live company flights and vAMSYS events. [Website Widgets Guide](docs/widgets.md)
 
 ## Guides
 
-- **Dispatchers, pilots and airline admins** can learn what to do on each page and which commands to send from the cockpit. [User Guide](docs/ops-guide.md)
+- [Pilot Guide](docs/pilot-guide.md) — company TELEX, commands and onward bookings.
+- [Dispatcher Guide](docs/dispatcher-guide.md) — flights, communication, delays and PIREPs.
+- [Automated Operations Guide](docs/automation-guide.md) — message triggers and delivery.
+- [Administrator Guide](docs/admin-guide.md) — airline settings, permissions and templates.
 - **Airlines getting started** can install OPS and connect the services they want to use. [Quick Setup Guide](docs/quick-setup.md)
 - **People hosting OPS** can look up all server settings, maintain an installation and troubleshoot integrations. [Technical Documentation](docs/technical-documentation.md)
 
-[Release notes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Release notes](CHANGELOG.md) · [Contributing](https://github.com/malanquerido/va-ops/blob/main/CONTRIBUTING.md)
 
 ## License
 

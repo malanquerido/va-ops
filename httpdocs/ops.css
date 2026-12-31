@@ -72,7 +72,7 @@ nav { justify-content: space-between; }
 }
 .nav-badge-dot { min-width: 0; width: .5rem; height: .5rem; padding: 0; }
 .session-controls { margin-inline-start: auto; }
-.session-controls button { white-space: nowrap; }
+.session-controls :is(button, .nav-button) { white-space: nowrap; }
 .welcome { overflow-wrap: anywhere; }
 .fleet-options { display: grid; gap: .5rem; }
 .fleet-options > p { margin: 0; }
@@ -95,6 +95,27 @@ nav { justify-content: space-between; }
     accent-color: #85dec6;
 }
 section { background: #18262e; border: 1px solid #39515c; margin-top: 1rem; padding: 1rem; border-radius: .65rem; }
+/* Keep the public sign-in choices visually separate from operational views. */
+main:has(.access-portal) { max-width: 52rem; }
+main:has(.access-portal) .branding { justify-content: center; flex-wrap: wrap; }
+.access-portal { margin: clamp(1.5rem, 5vw, 3.5rem) auto; }
+.access-portal > h2 { text-align: center; color: #b6c8ce; font-weight: 500; margin: 0 0 1.5rem; }
+.access-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.access-options-single { grid-template-columns: minmax(0, 25rem); justify-content: center; }
+.access-card { display: flex; flex-direction: column; align-items: flex-start; margin: 0; padding: clamp(1.2rem, 3vw, 2rem); border-top: 3px solid #7698ad; }
+.access-card-pilot { border-top-color: var(--status-success); }
+.access-card h3 { margin: 0; font-size: 1.45rem; line-height: 1.25; }
+.access-card p { margin: .75rem 0 1.5rem; color: #b6c8ce; }
+.access-card .access-button { width: 100%; margin-top: auto; min-height: 3rem; text-align: center; font-weight: 600; }
+.access-card-pilot .access-button { background: #214841; border-color: #85dec6; color: #e7eef0; }
+.access-card-pilot .access-button:hover { background: #2b5b52; }
+.access-notice { padding: .8rem 1rem; border: 1px solid #b75e60; border-radius: .35rem; background: var(--status-error-background); color: var(--status-error); }
+.pilot-connection { max-width: 44rem; margin-inline: auto; }
+.access-back { margin-bottom: 0; }
+@media (width <= 42rem) {
+    .access-options { grid-template-columns: minmax(0, 1fr); }
+    .access-portal { margin-block: 1.5rem; }
+}
 .dashboard-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
 .dashboard-heading h2:focus, .ops-dialog h2[tabindex="-1"]:focus { outline: none; }
 .dashboard-heading time { flex: 0 0 auto; margin-inline-start: auto; font-size: .82rem; font-variant-numeric: tabular-nums; }

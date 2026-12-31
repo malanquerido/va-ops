@@ -16,6 +16,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Check documentation links
+        if: matrix.php == '8.2'
+        run: python3 .github/quality/check-doc-links.py
       - name: Check action pins
         run: |
           if grep -Eh '^[[:space:]-]*uses:' .github/workflows/*.yml | grep -Ev '@[0-9a-f]{40}([[:space:]]|$)'; then

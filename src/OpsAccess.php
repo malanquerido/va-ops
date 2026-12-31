@@ -70,6 +70,17 @@ final class OpsAccess
         return array_intersect_key($credentials, self::TOKEN_FIELDS) + $stored;
     }
 
+    /** Detach an authenticated dispatcher session before deleting background booking consent. */
+    public function withdrawBookingAccess(array $stored, string $sessionId, string $pilot, string $airline): array
+    {
+        $tokens = (new VamsysPilotConnections($this->config))->stopBookings($pilot, $airline, $stored['pilot_connection'] ?? null);
+        if ($tokens === null) {
+            return $stored;
+        }
+        unset($stored['pilot_connection']);
+        return $this->sealSession($tokens + $stored, $sessionId);
+    }
+
     public function maintainSession(array $session, ?int $now = null): ?array
     {
         $now ??= time();

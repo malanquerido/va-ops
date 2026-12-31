@@ -198,8 +198,8 @@ final class Config
         }
         foreach ($prefixes as $prefix) {
             $routes[$prefix] ??= $prefix . 'OPS';
-            if (!preg_match(Hoppie::STATION_PATTERN, $routes[$prefix])) {
-                throw new RuntimeException('A prefix in CALLSIGN_PREFIXES requires a shorter Hoppie station in CALLSIGN_STATION_ROUTES.');
+            if (!preg_match(Hoppie::GROUND_STATION_PATTERN, $routes[$prefix])) {
+                throw new RuntimeException("Hoppie ground station for {$prefix} must have 3 to 6 characters. Set a valid CALLSIGN_STATION_ROUTES override.");
             }
         }
         uksort($routes, static fn (string $left, string $right): int => strlen($right) <=> strlen($left));
@@ -211,10 +211,15 @@ final class Config
         return $this->enabled('OPS_ENABLED') && $this->opsMissingSettings() === [] && $this->routes() !== [];
     }
 
-    public function vamsysConnectionUrl(): string
+    public function opsOrigin(): string
     {
         $parts = parse_url($this->opsRedirectUri());
-        return 'https://' . ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '') . self::VAMSYS_CONNECTION_PATH;
+        return 'https://' . ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '');
+    }
+
+    public function vamsysConnectionUrl(): string
+    {
+        return $this->opsOrigin() . self::VAMSYS_CONNECTION_PATH;
     }
 
     public function opsRedirectUri(): string

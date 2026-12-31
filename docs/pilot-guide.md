@@ -1,0 +1,79 @@
+# Pilot Guide
+
+ACARS & OPS connects virtual airline pilots with their operations team through company TELEX. Communicate with dispatch, receive automatic updates, request information and, where enabled, book your next flight from the cockpit.
+
+## Setup
+
+You need a personal Hoppie logon code, a compatible aircraft or external ACARS client, your current flight callsign and your airline's OPS ground station. The aircraft and OPS station must use the same Hoppie network affiliation.
+
+See [Hoppie registration](https://www.hoppie.nl/acars/system/register.html). Keep the code private. Ask your airline for its OPS ground station (3–6 characters). A client supporting ATC CPDLC does not necessarily support company TELEX.
+
+## First contact
+
+At the departure stand, connect your aircraft to Hoppie using your flight callsign. Send `LOGON` to your airline's OPS station using company free text, not an ATC CPDLC logon. For example:
+
+```text
+TO: EXVOPS
+LOGON
+```
+
+Replace EXVOPS with your airline's station. The acknowledgement may arrive within a pending `DEPINFO`. Send `TEST` to check the link and `HELP` to see the commands enabled on your route. When a reply highlights a command using asterisks, send it without the asterisks.
+
+Free-text company messages go to dispatch. Do not send passwords, account details or Hoppie logon codes.
+
+## Flight workflow
+
+| Phase | What to do |
+| --- | --- |
+| Departure stand | Establish contact with `LOGON`; receive or request `DEPINFO`. |
+| Departure | Receive relevant `SLOTINFO` where supported. |
+| En route | Request information, contact dispatch or report a delay (e.g. `DLY 20 WX`). |
+| Before landing | Receive or request `ARRINFO`, check your stand with `STANDINFO`, request `CONX` or `NEXT ICAO` while airborne. |
+| Turnaround | Send fresh company TELEX, such as `LOGON` or `START`, when ready for the next departure. |
+
+Automatic messages depend on airline settings and eligibility. If requesting clearance from ATC, send a separate company TELEX to OPS. See [Automated Operations](automation-guide.md).
+
+## Commands
+
+| Send | What you get or report |
+| --- | --- |
+| `LOGON`, `START` or `LOGIN` | Establish contact; acknowledgement may appear in `DEPINFO`. |
+| `HELP` | List commands enabled on your route. |
+| `TEST` | Check your ACARS link. |
+| `DEPINFO` | Departure briefing. |
+| `ARRINFO` | Arrival briefing, including TRL when the arrival ATIS gives a clear transition level. |
+| `METAR ICAO` | Airport weather; e.g. `METAR EDDH`. |
+| `STANDINFO` | Check UKCP stand for your VATSIM flight-plan destination on the VATSIM Hoppie route. Retry nearer arrival if needed. |
+| `VATSIM` | Company traffic on VATSIM. |
+| `IVAO` | Company traffic on IVAO. |
+| `FRIENDS` | Company traffic across enabled ATC networks. |
+| `DLY m [reason]` | Report 1–999 whole minutes of delay, with optional reason; e.g. `DLY 20 WX`. OPS acknowledges receipt when enabled and reachable. |
+| `CONX` | Up to five company departures in the three hours after estimated gate arrival. Send while airborne. |
+| `NEXT ICAO` | Book a company flight from your current destination while airborne; e.g. `NEXT EDDM`. |
+
+Replace `ICAO` with a four-letter airport code. Enabled commands provide a `SYSINFO` hint for the literal placeholder or malformed `METAR` or `DLY` requests. `NEXT` is a command when followed by exactly four letters. Text such as `NEXT FLIGHT WILL BE DELAYED` is ordinary TELEX.
+
+A delay acknowledgement confirms receipt, not dispatcher action; the report does not change the schedule or ETA. In a `CONX` result such as `EXV305 EDDM 0015Z 25M!`, 25M is the transfer time and ! flags a tight connection. Stand assignments are advisory: follow ATC instructions. See the [VATSIM UK stand guide](https://www.vatsim.uk/pilots/stand-guide).
+
+## `NEXT` bookings
+
+If enabled:
+
+1. Connect to Hoppie and fly on VATSIM or IVAO with the matching network ID in your vAMSYS profile. Send `NEXT ICAO` with the intended destination while airborne. If OPS asks you to verify your identity, open the airline's OPS home page, select **Verify pilot identity**, then **Allow** and authorize in vAMSYS. Resend the same command before landing.
+2. Once OPS has verified your network ID on this leg, `NEXT` can continue after logging off ATC while still airborne. Keep Hoppie online on the same route; the network feed must be available and the callsign unclaimed. If verification is missing, log on to VATSIM or IVAO and retry. If your ID is missing or differs, use **Set network ID** on the pilot access page. See [vAMSYS network settings](https://vamsys.io/user/social).
+3. Check the TELEX confirmation for the new callsign. OPS can book one flight per active leg. It uses the same aircraft and network, starting from your current destination 45 minutes after estimated gate arrival. vAMSYS assigns the callsign for the selected company route. If a request times out, check your bookings in vAMSYS before retrying.
+4. Open the pilot access page in the same browser to see the booking summary. During preflight, select **Open VAMSYS booking** to generate your SimBrief OFP and submit the flight plan for VATSIM or IVAO. You can cancel the booking in vAMSYS. Log on with the new callsign for the next departure.
+
+Book manually after touchdown or when OPS replies `PLS BOOK MANUALLY.` If there is no company route, try another destination.
+
+## Booking access
+
+OPS saves your grant when `NEXT` is enabled and **Sign in to dispatch** grants the required scopes, unless you previously opted out. Pilots can authorize without staff access: select **Verify pilot identity** on the OPS home page or open `/vamsys` directly. Already signed-in staff can select **Pilot access** in the navigation. Select **Reconnect** there to renew an older grant. Signing out of OPS leaves the booking grant available.
+
+Turn off **Allow creation of vAMSYS bookings for me** in Personal settings, or select **Disconnect** on the pilot access page, to stop future bookings. OPS removes the saved booking grant and remembers the choice across sign-ins. Unchecking the Personal setting keeps your current dispatcher session signed in. Turn the checkbox back on or use **Allow** to authorize again. Disconnecting from the separate pilot access page may end dispatcher sessions that still reference the removed grant.
+
+See [Data retention](database-upgrades.md#live-data-retention).
+
+## Troubleshooting
+
+If a reply is missing, check the Hoppie configuration, network affiliation, exact callsign, OPS station, client support for company TELEX and command availability. Allow time for delivery; do not resend repeatedly. See [Incoming message limits](technical-documentation.md#incoming-message-limits). Contact your airline's staff if the problem persists.

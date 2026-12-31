@@ -1,27 +1,44 @@
 # Changelog
 
+## v1.1.1 (Unreleased)
+
+### Before upgrading
+
+- **Check ground stations.** OPS now requires 3–6 characters for every configured station. Set a shorter `CALLSIGN_STATION_ROUTES` override if needed. [Configuration reference](docs/configuration.md#environment-variables)
+
+### Changed
+
+- **TELEX wording** — Highlight referenced commands, include a help hint in standalone logon acknowledgements and refresh default briefing remarks.
+- **Automatic TELEX** — Omit unavailable weather and times in `ARRINFO`, use one `STANDINFO` heading for stand updates and replies, and list `HELP` commands alphabetically.
+- **Sign-in page** — Separate dispatcher sign-in and pilot identity verification. `NEXT` verification messages now point to the shorter OPS home address.
+- **Documentation** — Separate guides for pilots, dispatchers, automated operations and administrators; keep website-only tutorials out of the installation ZIP.
+
+### Fixed
+
+- **Personal booking access** — Disable next-flight booking without signing out of the current dispatcher session. Re-enabling requires explicit consent.
+
 ## v1.1.0
 
 ### Before upgrading
 
 - **Back up and move runtime data.** Pause OPS and the worker with `MAINTENANCE=1`. Wait for active requests to finish, back up the installation and rename `db/` to `data/` before uploading the release. Keep the databases, key and backups together. [Upgrade procedure](https://github.com/malanquerido/va-ops/blob/v1.1.0/docs/database-upgrades.md#deploying-a-release)
 - **Check PHP and configuration.** Enable Sodium for web and CLI PHP. Fill in missing or blank required values in `.env`, including both vAMSYS scope lists. Run `php cli.php check` with the new files in place. [Configuration reference](https://github.com/malanquerido/va-ops/blob/v1.1.0/docs/configuration.md)
-- **Review vAMSYS permissions.** The example configuration requests PIREP review and NEXT access. Allow the corresponding scopes in Orwell or reduce the requested scopes for features you leave off. [Scope guide](https://github.com/malanquerido/va-ops/blob/v1.1.0/docs/quick-setup.md#vamsys-scopes-by-feature)
-- **Sign in again.** OPS now encrypts stored vAMSYS tokens and uses new session cookies. Pilots with an older NEXT grant can reconnect at `/vamsys` to authorize the network ID check.
+- **Review vAMSYS permissions.** The example configuration requests PIREP review and `NEXT` access. Allow the corresponding scopes in Orwell or reduce the requested scopes for features you leave off. [Scope guide](https://github.com/malanquerido/va-ops/blob/v1.1.0/docs/quick-setup.md#vamsys-scopes-by-feature)
+- **Sign in again.** OPS now encrypts stored vAMSYS tokens and uses new session cookies. Pilots with an older `NEXT` grant can reconnect at `/vamsys` to authorize the network ID check.
 
 ### New
 
 - **PIREP review** — Find reports and manual claims by pilot, callsign, report ID or status. Review flight details and points, request a pilot reply, or accept or reject a report. Review comments include the dispatcher's vAMSYS username. Admins can restrict review access and are the only users who can approve their own reports.
 - **Manual claims** — Award hours, minutes and points. OPS can prefill elapsed time from confirmed VATSIM or IVAO observations for 24 hours after landing.
-- **NEXT by TELEX** — Send `NEXT EDDM` while airborne to book an onward leg with the same aircraft. OPS checks the pilot's VATSIM or IVAO ID for the leg and returns the new callsign. Open the booking from `/vamsys` to prepare the OFP and file the flight plan. Pilots can withdraw booking access there or in Personal settings.
-- **Arrival information** — ARRINFO includes the transition level when the arrival ATIS provides it.
+- **`NEXT` by TELEX** — Send `NEXT EDDM` while airborne to book an onward leg with the same aircraft. OPS checks the pilot's VATSIM or IVAO ID for the leg and returns the new callsign. Open the booking from `/vamsys` to prepare the OFP and file the flight plan. Pilots can withdraw booking access there or in Personal settings.
+- **Arrival information** — `ARRINFO` includes the transition level when the arrival ATIS provides it.
 
 ### Changed
 
 - **Flight matching** — Confirmed flights stay together through brief feed outages and missing vAMSYS bookings. Flights and FLT INFO show when each network was last observed. Compatible SayIntentions tracks can appear with scheduled flights before Pegasus reports a position.
-- **Hoppie delivery** — Manual TELEX and ARRINFO can continue after an in-flight ATC disconnect while the established address remains reachable and unclaimed. NEXT also requires a verified network ID for that leg.
+- **Hoppie delivery** — Manual TELEX and `ARRINFO` can continue after an in-flight ATC disconnect while the established address remains reachable and unclaimed. `NEXT` also requires a verified network ID for that leg.
 - **Gate departure** — OPS uses the first Pegasus pushback or taxi-out report for AOBT and refines it with nearby confirmed VATSIM or IVAO movement.
-- **Pilot messages** — A pending DEPINFO can include the logon acknowledgement. SLOTINFO refers to TOBT changes. SYSINFO explains how to correct malformed METAR and DLY requests or replace the literal ICAO placeholder.
+- **Pilot messages** — A pending `DEPINFO` can include the logon acknowledgement. `SLOTINFO` refers to TOBT changes. `SYSINFO` explains how to correct malformed `METAR` and `DLY` requests or replace the literal ICAO placeholder.
 - **Dispatch screens** — Open flight details from ACARS callsigns, load earlier TELEX messages in place and use the same sorting and paging controls across Flights and ACARS. Navigation shows unread messages and pending reviews.
 - **Settings** — Notification preferences save immediately. Admins can see which connections or permissions a disabled option requires.
 
@@ -41,7 +58,7 @@
 - **Delay reports** — Dispatchers can claim, hand over and resolve `DLY` reports in ACARS.
 - **Connections** — `CONX` and FLT INFO show booked and timetabled departures within three hours of gate arrival.
 - **Short transfers** — Set `CONX_MIN_TRANSFER_MIN` to adjust the warning threshold, which defaults to 45 minutes.
-- **Stand assignments** — Request `STANDINFO` at supported VATSIM airports or enable UKCP updates after ARRINFO.
+- **Stand assignments** — Request `STANDINFO` at supported VATSIM airports or enable UKCP updates after `ARRINFO`.
 - **Weather** — FLT INFO loads both airport METARs separately and marks cached reports up to 30 minutes old.
 - **Shared cockpit** — Flights and FLT INFO show both pilots once the crew is confirmed.
 - **Diversions** — See both destinations and get updated arrival advice and connections after confirmation.
@@ -56,16 +73,16 @@
 - **SayIntentions** — Flights can match without a destination or matching registration. A confirmed ATC destination takes priority.
 - **Scheduled flights** — FLT INFO shows pending Pegasus tracking. Unmatched bookings disappear two hours after off-block time.
 - **Flight times** — Flights and widgets show gate times. Tap or hover over a time in OPS to see its source and calculation.
-- **Arrival estimates** — ARRINFO uses landing time. Connections use gate arrival. In cruise, forecasts use groundspeed and aircraft type.
+- **Arrival estimates** — `ARRINFO` uses landing time. Connections use gate arrival. In cruise, forecasts use groundspeed and aircraft type.
 - **Delay indicators** — Flights and FLT INFO show deviations from five minutes. The public widget shows delays over 15 minutes.
 - **FLT INFO** — Open the briefing immediately, retry failed loads and see time remaining to take-off or landing.
 - **Mobile controls** — Sort by destination and use compact sorting and unread filters.
 - **ACARS timestamps** — See the last refresh, message status changes and actual send and receive times.
-- **Pilot requests** — `LOGON` and `START` share the LOGON switch and reply text.
+- **Pilot requests** — `LOGON` and `START` share the `LOGON` switch and reply text.
 - **TELEX routing** — OPS selects the delivery route automatically and replies on the incoming network.
 - **Callsigns** — Flight Watch flags Hoppie conflicts. OPS can send a reminder and prioritizes sign-in replies.
 - **After landing** — Pending automatic messages expire. Delivery waits for fresh contact or expiry of the 24-hour hold.
-- **Arrival advice** — Queued ARRINFO refreshes weather and runway details. UKCP works without arrival ATIS.
+- **Arrival advice** — Queued `ARRINFO` refreshes weather and runway details. UKCP works without arrival ATIS.
 - **IVAO** — Departure and arrival advice use controller ATIS.
 - **vIFF** — Off-block targets disappear at pushback. The last assigned CTOT remains visible after take-off.
 - **Traffic limits** — OPS limits sign-in attempts, API traffic, incoming Hoppie messages and automated replies.
@@ -73,7 +90,7 @@
 
 ### Removed
 
-- **SLOTINFO** — Removed the generic ATC reminder.
+- **`SLOTINFO`** — Removed the generic ATC reminder.
 
 ### Fixed
 
@@ -124,7 +141,7 @@ First release of ACARS & OPS for virtual airlines using vAMSYS.
 
 - **OPS dashboard** — Monitor flights, network status, briefings, tracking links and radio feeds.
 - **Hoppie TELEX** — Send messages on VATSIM and IVAO with templates, replies and searchable history.
-- **Automatic messages** — Send DEPINFO, ARRINFO and vIFF SLOTINFO. Pilots can request weather and flight information.
+- **Automatic messages** — Send `DEPINFO`, `ARRINFO` and vIFF `SLOTINFO`. Pilots can request weather and flight information.
 - **Flight tracking** — Combine vAMSYS, VATSIM, IVAO and SayIntentions feeds.
 - **Access** — Sign in with vAMSYS and manage dispatcher roles, preferences and aircraft eligibility.
 - **Website widgets** — Embed live flights and upcoming events.

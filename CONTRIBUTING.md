@@ -10,6 +10,8 @@ Agree on the scope of substantial changes in an issue or directly with the repos
 
 ## Checks
 
+Run `python3 .github/quality/check-doc-links.py` after documentation edits. The check validates repository-relative Markdown paths, images and heading fragments. Use descriptive, short headings, and update links when changing a heading.
+
 ```sh
 php tests/regression.php
 node --test tests/ops-actions.test.js
@@ -52,7 +54,7 @@ Normalize aliases and arguments before claiming a command. Only vary the cooldow
 
 ## Pull requests
 
-Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the relevant setup, user or technical guide and keep the README overview current. Reuse shared code and document constraints in the code where they matter.
+Create a feature branch from `develop` and open a pull request into `develop` with a short summary and the checks you ran. Include screenshots for layout changes where useful. Discuss changes to the settings database schema with the repository owner before implementation. Update the relevant pilot, dispatcher, automation, admin, setup or technical guide and keep the README overview current. Keep website-only tutorials in `knowledge-base/`. Reuse shared code and document constraints in the code where they matter.
 
 You retain ownership of your contribution. The [Contributor Agreement](CONTRIBUTOR_AGREEMENT.md) allows the maintainer to sublicense it under different terms, including commercial terms. Each contributor must accept version 1.0 on the pull request. The author can check the agreement box. Additional contributors should post their own acceptance in a comment. Bug reports and feature suggestions that provide no material for inclusion can be submitted without this step.
 

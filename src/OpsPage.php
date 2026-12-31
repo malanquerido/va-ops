@@ -139,7 +139,8 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
     int $refreshSeconds = Settings::DEFAULT_REFRESH_SECONDS, ?int $unread = null): void
 {
     $config = opsConfig();
-    $pirepsEnabled = (new Settings($config->dataDirectory()))->pirepsEnabled();
+    $settings = new Settings($config->dataDirectory());
+    $pirepsEnabled = $settings->pirepsEnabled();
     $status = opsNavigationStatus($config, $pirepsEnabled, $actor['id'], $unread);
     echo '<nav aria-label="Main navigation" data-ops-navigation data-refresh-seconds="', $refreshSeconds, '"><div class="nav-links">';
     $networks = $config->flightNetworks();
@@ -171,8 +172,11 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
     }
     echo '</div><div class="session-controls"><span class="welcome">Welcome',
         $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
-        $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '',
-        '</span><a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>',
+        $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '', '</span>';
+    if (pilotAccessMode($config, $settings) !== null) {
+        echo '<a class="button nav-button" href="', escape($config->vamsysConnectionUrl()), '">Pilot access</a>';
+    }
+    echo '<a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>',
         '<form method="post" action="', escape($home),
         '"><input type="hidden" name="csrf" value="', escape($csrf),
         '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></nav>',

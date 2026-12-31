@@ -14,7 +14,7 @@ Reference for people installing, operating, or troubleshooting an ACARS & OPS de
 
 Serve only `httpdocs/` over HTTPS. Store `.env`, `data/`, and `sessions/` outside the document root. OPS checks the signed-in pilot's staff access and protects browser form submissions with session-specific tokens. OPS encrypts saved vAMSYS tokens using the private key in `data/vamsys.key`. Preserve the key when moving an installation. Keep Operations and Pilot API credentials private and grant the scopes that each enabled feature needs. [Hosting protections](deployment.md#protect-private-files) · [Session and OAuth reference](configuration.md#sign-in-and-token-storage)
 
-Hoppie does not authenticate sender callsigns. Verify sensitive requests independently. For NEXT booking, OPS also verifies the pilot's VATSIM or IVAO ID on the current leg. The public API serves the enabled flight and event snapshots. It excludes TELEX, pilot account details, and PIREPs. [Flight matching](flight-matching.md) · [Public API](widgets.md#public-api)
+Hoppie does not authenticate sender callsigns. Verify sensitive requests independently. For `NEXT` booking, OPS also verifies the pilot's VATSIM or IVAO ID on the current leg. The public API serves the enabled flight and event snapshots. It excludes TELEX, pilot account details, and PIREPs. [Flight matching](flight-matching.md) · [Public API](widgets.md#public-api)
 
 ## Incoming message limits
 
@@ -36,7 +36,7 @@ Pilots can request different information in one batch. Repeated commands from th
 | 60 seconds each | `STANDINFO`, `TEST` |
 | 120 seconds each | Other commands, including `HELP`, `CONX`, `NEXT`, `DEPINFO`, `ARRINFO` and flight lists |
 
-Free text has no cooldown. OPS discards excess messages and repeated valid commands before storage. Malformed commands use a separate cooldown for SYSINFO hints and remain in ACARS within the incoming limits. Flights and ACARS show a warning for one hour after the last incoming limit drop. Ask pilots to resend missing reports. Routine command cooldowns do not trigger this warning. The worker logs one summary per affected run without callsigns or message content.
+Free text has no cooldown. OPS discards excess messages and repeated valid commands before storage. Malformed commands use a separate cooldown for `SYSINFO` hints and remain in ACARS within the incoming limits. Flights and ACARS show a warning for one hour after the last incoming limit drop. Ask pilots to resend missing reports. Routine command cooldowns do not trigger this warning. The worker logs one summary per affected run without callsigns or message content.
 
 Automatic pilot replies and retries share a separate limit of 16 packets per callsign and 160 overall per UTC minute. OPS skips new replies over budget. Queued replies keep their original expiry. Manual dispatcher messages are unaffected.
 
@@ -48,26 +48,22 @@ Automatic pilot replies and retries share a separate limit of 16 packets per cal
 
 For gate departure, OPS uses the first Pegasus pushback or taxi-out report. An earlier confirmed VATSIM or IVAO movement can refine AOBT if it occurred within three minutes of that report. For flights without Pegasus, a second position report confirms the first movement time. OPS rejects isolated jumps and runway-roll-only observations. If the only gate estimate falls at or after observed take-off, AOBT stays blank. Actual gate arrival time comes from vAMSYS.
 
-**Forecasts** use TOBT, otherwise EOBT or STD. A later TSAT or CTOT minus `TAXI_OUT_MIN` can delay ETD. During taxi-out, a current CTOT takes priority over actual off-block time. Before cruise, OPS adjusts scheduled gate arrival by departure delay, comparing CTOT or observed take-off (ATOT) with STD plus taxi-out. During taxi-in OPS adds `TAXI_IN_MIN` to observed landing (ALDT). ARRINFO uses estimated landing (ELDT) for cockpit ETA. CONX uses estimated gate arrival (EIBT).
+**Forecasts** use TOBT, otherwise EOBT or STD. A later TSAT or CTOT minus `TAXI_OUT_MIN` can delay ETD. During taxi-out, a current CTOT takes priority over actual off-block time. Before cruise, OPS adjusts scheduled gate arrival by departure delay, comparing CTOT or observed take-off (ATOT) with STD plus taxi-out. During taxi-in OPS adds `TAXI_IN_MIN` to observed landing (ALDT). `ARRINFO` uses estimated landing (ELDT) for cockpit ETA. `CONX` uses estimated gate arrival (EIBT).
 
 After three consecutive cruise observations, during subsequent step climbs or during descent and approach, OPS uses current groundspeed above 50 kt and remaining distance from vAMSYS, then direct distance from VATSIM or IVAO. Nominal aircraft-type speeds apply inside 100 NM and are capped at current groundspeed. Inside 5 NM the calculation uses actual groundspeed. No speed history is stored. Missing data or an unknown ICAO type leaves only provider or schedule estimates. SayIntentions airspeed alone cannot supply a forecast. OPS adds `TAXI_IN_MIN` to estimated landing time to predict gate arrival.
 
-For onward options, OPS combines vAMSYS live flights and current bookings with visible scheduled routes from the Operations API. It checks operating days and validity in UTC, including connections after midnight. Booked departures take precedence. Routes are cached for six hours per arrival airport. Each worker run loads at most one route page, one origin lookup, and two destination lookups for the timetable. Results can be partial while data loads or a feed is unavailable. [Using CONX and Flight Watch](ops-guide.md#onward-flights-and-ops-overview)
+For onward options, OPS combines vAMSYS live flights and current bookings with visible scheduled routes from the Operations API. It checks operating days and validity in UTC, including connections after midnight. Booked departures take precedence. Routes are cached for six hours per arrival airport. Each worker run loads at most one route page, one origin lookup, and two destination lookups for the timetable. Results can be partial while data loads or a feed is unavailable. [Flight Watch](dispatcher-guide.md#flight-watch) · [Pilot commands](pilot-guide.md#commands)
 
-## Automatic TELEX and cached views
+## Cached views
 
-**Departure and turnaround.** OPS expires automatic DEPINFO when pushback or movement begins. SLOTINFO can continue during taxi when relevant values change. An observed landing expires pending automatic messages and pauses automatic delivery for that callsign. A new company TELEX or a PDC delivered to the station clears the hold. It also expires after 24 hours. Normal Hoppie reachability still applies. [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation)
+For automatic TELEX timing and delivery conditions, see the [Automated Operations Guide](automation-guide.md).
 
-**Pegasus tracking reminder.** OPS looks for fresh vAMSYS data, a unique booking within two hours of scheduled departure, a matching live VATSIM or IVAO flight plan and Hoppie presence on the matching route. It gives the pilot two minutes to start tracking. Starting Pegasus or moving cancels eligibility. OPS attempts one reminder per ATC connection and waits at least another minute before automatic DEPINFO. Reminders are never queued. Clearing the cache removes reminder history.
-
-**Arrival stand updates.** A successful automatic ARRINFO for a matched VATSIM flight can start a UKCP stand watch. OPS reports a late or changed assignment. Removal requires two successful lookups at least 30 seconds apart. Provider outages and source-only changes leave the watch in place. OPS stops updates within 4 NM or after landing. A change of flight, destination or network session ends the watch. Watches expire after six hours without changes and are removed when the cache is cleared.
-
-**Weather.** FLT INFO and the TELEX command share a five-minute METAR refresh interval per airport. If refresh fails, the last successful report is marked cached and can be shown for up to 30 minutes from retrieval.
+**Weather.** FLT INFO and the `METAR` TELEX command share a five-minute weather refresh interval per airport. If refresh fails, the last successful report is marked cached and can be shown for up to 30 minutes from retrieval.
 
 **PIREPs.** The worker checks the review queue every five minutes. List results are shared for five minutes. **Clear filters** asks for a fresh result when the unfiltered cache is older than 30 seconds. Opening a report refreshes the list if its status changed. Review actions check the report live and refresh the list after submission. During an outage, OPS can serve the last successful results for up to 30 minutes and shows their fetch time. A manual claim can use matched take-off and landing observations for 24 hours after landing. The elapsed time includes any offline gap from a confirmed reconnect.
 
-## NEXT diagnostics
+## `NEXT` diagnostics
 
-- **Admin checkbox disabled.** Check its tooltip, requested and authorized Pilot scopes, and the matching ATC feed and Hoppie route. Check the effective settings and PHP extensions for both the web server and cron. Process environment values take precedence over `.env`. [NEXT setup](quick-setup.md#vamsys-scopes-by-feature)
+- **Admin checkbox disabled.** Check its tooltip, requested and authorized Pilot scopes, and the matching ATC feed and Hoppie route. Check the effective settings and PHP extensions for both the web server and cron. Process environment values take precedence over `.env`. [`NEXT` setup](quick-setup.md#vamsys-scopes-by-feature)
 - **Personal checkbox missing or unchecked.** OPS needs to identify the vAMSYS pilot and airline to show the checkbox. An unchecked setting means the pilot has no complete active grant. Enable it and authorize the booking and network scopes, or select **Reconnect** at `/vamsys` to renew an older grant.
 - **Pilot receives `PLS BOOK MANUALLY.`** Check the worker output around the UTC request time. `vAMSYS NEXT preflight` identifies local checks such as the arrival forecast or aircraft eligibility. `vAMSYS NEXT booking` identifies a provider rejection and includes the vAMSYS error code when available.

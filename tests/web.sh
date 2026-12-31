@@ -205,6 +205,8 @@ grep -q 'temporarily unavailable' "$dir/body"
 mv "$dir/configured.env" "$dir/.env"
 [[ $(request 'index.php') == 403 ]]
 [[ $(request 'index.php?secure&action=settings') == 401 ]]
+grep -qF '>Sign in to dispatch</a>' "$dir/body"
+if grep -qF '>Verify pilot identity</a>' "$dir/body"; then exit 1; fi
 grep -q 'https://github.com/malanquerido' "$dir/body"
 grep -q "ops.css?v=$(stat -c %Y "$dir/httpdocs/ops.css")" "$dir/body"
 [[ $(request 'index.php?secure' -H 'Accept: application/json') == 401 ]]
@@ -526,6 +528,14 @@ grep -qF 'name="quiet_start" value="22:00"' "$dir/body"
 
 cp "$dir/.env" "$dir/base.env"
 printf '\nVAMSYS_PILOT_SCOPE="identity:basic identity:networks pilot:read flights:read flights:write"\n' >> "$dir/.env"
+# The public home page offers both role-specific entry points without creating a session.
+[[ $(request '?secure') == 401 ]]
+grep -qF 'href="https://ops.example.com/?action=login">Sign in to dispatch</a>' "$dir/body"
+grep -qF 'href="https://ops.example.com/vamsys">Verify pilot identity</a>' "$dir/body"
+if grep -qi '^Set-Cookie:' "$dir/headers"; then exit 1; fi
+[[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
+grep -qF 'href="https://ops.example.com/vamsys">Pilot access</a>' "$dir/body"
+
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
 grep -qF 'name="telex_name" value="NEXT"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
 grep -qF '<div class="personal-settings"><div class="settings-fields"><div class="settings-toggles"><form method="post" class="setting" data-save="navigate"' "$dir/body"
@@ -561,7 +571,7 @@ echo session_id();
 PHP
 )
 [[ $(request 'VAMSYS?secure' -b "VAOPSNEXT=$vamsys_session") == 200 ]]
-grep -q 'Do you want this App to be able to create bookings for you?' "$dir/body"
+grep -q 'Verify your vAMSYS identity and allow OPS to create onward bookings on your behalf. This does not grant dispatch access.' "$dir/body"
 grep -qF 'class="button-row vamsys-connection-actions"' "$dir/body"
 grep -q 'href="/ops.css?' "$dir/body"
 vamsys_cookie=$(sed -nE 's/^Set-Cookie: (vaops_vamsys=[^;]*);.*/\1/p' "$dir/headers")
@@ -587,6 +597,8 @@ grep -qF 'Your vAMSYS profile has no VATSIM or IVAO ID.' "$dir/body"
 grep -qF 'href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 if grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF' "$dir/body"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "$pilot_cookie") == 401 ]]
+grep -qF '>Verify pilot identity</a>' "$dir/body"
+if grep -qF 'Welcome,' "$dir/body"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "vaops_login=${pilot_cookie#vaops_vamsys=}") == 401 ]]
 [[ ! -e "$dir/sessions/sess_${pilot_cookie#vaops_vamsys=}" ]]
 
@@ -622,6 +634,10 @@ grep -qF 'href="https://vamsys.io/phoenix/flight-center/book">Open vAMSYS</a>' "
 grep -qF 'href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 grep -qF 'name="action" value="disconnect">Disconnect</button>' "$dir/body"
 (cd "$dir" && php -r 'require "src/Runtime.php"; VaAcars\loadRuntime("ops"); (new VaAcars\Settings(__DIR__ . "/data"))->setTelexEnabled("NEXT", false);')
+[[ $(request '?secure') == 401 ]]
+if grep -qF '>Verify pilot identity</a>' "$dir/body"; then exit 1; fi
+[[ $(request '?secure' -b "vaops_vamsys=$vamsys_session") == 401 ]]
+grep -qF '>Manage pilot access</a>' "$dir/body"
 [[ $(request 'vamsys?secure') == 404 ]]
 [[ $(request 'vamsys?secure' -b "vaops_vamsys=$vamsys_session") == 200 ]]
 grep -qF 'Next flight booking is disabled.' "$dir/body"
@@ -669,13 +685,17 @@ ops_login
 [[ -n "$dispatcher_vamsys_cookie" ]]
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 ops_csrf=$(csrf_from_body)
+[[ $(request "$settings_fixture" -b "$ops_cookie" -d 'setting=booking_access&csrf=wrong') == 403 ]]
 [[ $(request "$settings_fixture" -b "$ops_cookie" -H 'Accept: application/json' -d "setting=booking_access&csrf=$ops_csrf") == 200 ]]
 grep -qF 'settings?notice=booking-access-disabled' "$dir/body"
-[[ $(request 'index.php?secure' -b "$ops_cookie") == 401 ]]
+# Disabling booking access must keep the original dispatcher cookie and encrypted credentials.
+[[ $(request 'index.php?secure' -b "$ops_cookie") == 200 ]]
+ops_session_file="$dir/sessions/sess_${ops_cookie#vaops_login=}"
+grep -qF 'encrypted_tokens' "$ops_session_file"
+if grep -Eq 'pilot_connection|offline-shared-(access|refresh)' "$ops_session_file"; then exit 1; fi
 [[ $(request 'vamsys?secure' -b "$dispatcher_vamsys_cookie") == 200 ]]
 grep -qF 'value="allow">Allow' "$dir/body"
-ops_login
-[[ -z "$dispatcher_vamsys_cookie" ]]
+# Re-enabling requires a fresh booking grant, not a second dispatcher login.
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 ops_csrf=$(csrf_from_body)
 grep -qF 'name="setting" value="booking_access"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1">' "$dir/body"

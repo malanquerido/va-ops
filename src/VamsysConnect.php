@@ -7,6 +7,18 @@ namespace VaAcars;
 const VAMSYS_CONNECTION_COOKIE = 'vaops_vamsys';
 const VAMSYS_CONSENT_STATE_PREFIX = 'vamsys-';
 
+// New consent requires NEXT; existing browser connections can still be disconnected.
+function pilotAccessMode(Config $config, ?Settings $settings = null): ?string
+{
+    if (!$config->vamsysConnectionReady() || !is_file($config->dataDirectory() . '/settings.sqlite3')) {
+        return null;
+    }
+    if (NextLeg::enabled($config, $settings ?? new Settings($config->dataDirectory()))) {
+        return 'verify';
+    }
+    return isset($_COOKIE[VAMSYS_CONNECTION_COOKIE]) ? 'manage' : null;
+}
+
 function startVamsysConnectionSession(Config $config): void
 {
     startOpsBrowserSession(VAMSYS_CONNECTION_COOKIE, $config->sessionDirectory() . '/vamsys', 365 * 86400);
@@ -140,7 +152,7 @@ function renderVamsysConnection(
         http_response_code(404);
     }
     beginPage('/', pilotOAuth: true);
-    echo '<section><h2>vAMSYS connection</h2>';
+    echo '<section class="pilot-connection"><h2>Pilot identity &amp; booking access</h2>';
     $example = '<code class="telex-text">NEXT EDDF</code>';
     $missingIds = $networkIds === null ? [] : array_keys(array_filter($networkIds, static fn (?string $id): bool => $id === null));
     if ($error !== '') {
@@ -169,7 +181,7 @@ function renderVamsysConnection(
             renderNextLegFlight($flight);
         }
     } elseif ($enabled) {
-        echo '<p>Do you want this App to be able to create bookings for you?</p>',
+        echo '<p>Verify your vAMSYS identity and allow OPS to create onward bookings on your behalf. This does not grant dispatch access.</p>',
             '<p>Once connected, send ', $example, ' by TELEX while airborne to book your next leg to EDDF.</p>';
     } elseif ($error === '') {
         echo '<p>Next flight booking is disabled.</p>';
@@ -193,7 +205,7 @@ function renderVamsysConnection(
         }
         echo '</form>';
     }
-    echo '</section>';
+    echo '<p class="access-back"><a href="/">Back to OPS home</a></p></section>';
     endPage();
 }
 
