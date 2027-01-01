@@ -1,28 +1,40 @@
 # Changelog
 
-## v1.1.1 (Unreleased)
+## v1.1.2 (Unreleased)
 
 ### Before upgrading
 
-- **Check ground stations.** OPS now requires 3–6 characters for every configured station. Set a valid `CALLSIGN_STATION_ROUTES` override if needed and run `php cli.php check`. [Configuration reference](https://github.com/malanquerido/va-ops/blob/v1.1.1/docs/configuration.md#environment-variables)
+- **Check ground stations.** OPS now requires 3–6 characters for every configured station. Set a valid `CALLSIGN_STATION_ROUTES` override if needed and run `php cli.php check`. [Configuration reference](https://github.com/malanquerido/va-ops/blob/v1.1.2/docs/configuration.md#environment-variables)
+
+### New
+
+- **Pilot briefing** — View the current ground booking until take-off, then the earliest onward booking, with departure ATIS, METAR, confirmed vIFF slot and clearance details, a direct SimBrief OFP PDF when available, and flight preparation links. The overview refreshes every minute while visible.
 
 ### Changed
 
 - **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a shared layout with consistent page widths.
-- **Manual claims** — Prefill hours and minutes from claimed times when confirmed network observations are unavailable and link directly to the Orwell review.
-- **Pilot overview** — View the current ground booking until take-off, then the next booking (manual or TELEX), with OFP status and flight preparation links that open in new tabs. The overview refreshes every minute while visible.
 - **Scheduled flights** — Current bookings remain eligible for display for four hours after STD in OPS, the public widget and the pilot overview.
-- **Pilot messages** — Standalone logon acknowledgements distinguish already-online callsigns and include a `HELP` hint when enabled. Command references use asterisks. Departure and arrival remarks have shorter defaults.
+
+### Fixed
+
+- **Browser sessions** — Signing in on another device no longer replaces an existing valid vAMSYS connection.
+- **Personal booking access** — Withdrawing next-flight booking access no longer signs the dispatcher out. Re-enabling requires explicit consent.
+
+## v1.1.1 (Beta)
+
+### Changed
+
+- **Manual claims** — Prefill hours and minutes from claimed times when confirmed network observations are unavailable and link directly to the Orwell review.
+- **Pilot messages** — Standalone logon acknowledgements distinguish already-online callsigns and include a `HELP` hint when enabled.
 - **Network indicators** — Tooltips include each known network callsign for easier comparison.
 - **Arrival information** — `ARRINFO` omits unavailable weather and times. Automatic stand updates and pilot requests use the same `STANDINFO` heading.
-- **Pilot commands** — `HELP` lists commands alphabetically. `NEXT` identity verification points to the OPS home page, and booking confirmations identify the ground station for the next flight.
+- **Pilot commands** — `NEXT` booking confirmations identify the ground station for the next flight.
 - **Documentation** — Separate guides for pilots, dispatchers, automation and administrators. Website-only tutorials stay out of the installation ZIP.
 
 ### Fixed
 
 - **Events widget** — Exclude pilot-created personal rosters from the public feed.
 - **Incoming TELEX** — Empty or whitespace-only messages are ignored.
-- **Personal booking access** — Withdrawing next-flight booking access no longer signs the dispatcher out. Re-enabling requires explicit consent.
 
 ## v1.1.0
 

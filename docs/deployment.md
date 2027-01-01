@@ -30,7 +30,7 @@ Download `va-ops.zip` or run `git archive --format=zip --output=../va-ops.zip HE
 
 Set `MAINTENANCE=1` to deliberately pause OPS, cron and deployment checks.
 
-OPS uses each local stylesheet and script’s modification time as its URL version. Deploy changed files with updated timestamps so browsers refresh them even within the same release. The footer, other assets and the fallback for unavailable timestamps use the shipped `VERSION` file. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.1.1`, to refresh a previously cached script.
+OPS uses each local stylesheet and script’s modification time as its URL version. Deploy changed files with updated timestamps so browsers refresh them even within the same release. The footer, other assets and the fallback for unavailable timestamps use the shipped `VERSION` file. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.1.2`, to refresh a previously cached script.
 
 ## Diagnostics
 

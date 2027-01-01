@@ -62,7 +62,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
         http_response_code(502);
         beginPage();
         navigation($home, $csrf, $actor, false, 'PIREPs', refreshSeconds: $preferences['refresh_seconds']);
-        renderDashboardHeading('PIREPs', null);
+        renderHeading('PIREPs', null);
         renderPirepFilters($query);
         echo '<p role="alert">', escape($message), '</p><a class="button" href="', escape(pirepListUrl($query)), '">Reload PIREPs</a>';
         endPage('ops-feedback.js', 'ops.js');
@@ -97,7 +97,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
     beginPage();
     navigation($home, $csrf, $actor, false, 'PIREPs', refreshSeconds: $preferences['refresh_seconds']);
     echo '<section id="pireps-dashboard" aria-label="Pilot reports" data-filter-panel>';
-    renderDashboardHeading('PIREPs', $checkedAt);
+    renderHeading('PIREPs', $checkedAt);
     renderPirepFilters($query, true);
     echo '<p class="muted" data-pirep-fallback', $fallback ? '' : ' hidden',
         '>Showing cached PIREPs while waiting for an update from vAMSYS.</p>',

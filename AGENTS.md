@@ -41,6 +41,7 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 
 ## Verification
 
+- Extend existing scenarios and reuse fixtures before adding new tests. Prefer table-driven cases for repeated behavior and protect security, data integrity and meaningful edge cases. Verify small copy and CSS changes in the existing UI checks instead of creating standalone tests.
 - Run `php tests/regression.php`, `node --test tests/ops-actions.test.js` and syntax checks on changed PHP and JavaScript before an approved push. See [the checks guide](CONTRIBUTING.md#checks) for web, Apache, PHPStan and ESLint checks. CI covers PHP 8.2 and 8.5. Report any checks skipped.
 - Use `php cli.php check` to validate configuration and initialize SQLite. Use `php cli.php smoke` on a configured deployment to run regression checks and verify provider connectivity.
 - For UI changes, check the normal signed-in workflow and a narrow mobile viewport, around 390 px wide. Exercise pending, success and error behavior when the change involves a request. Report what you verified and any checks still pending.

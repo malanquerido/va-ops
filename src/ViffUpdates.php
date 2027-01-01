@@ -127,7 +127,7 @@ final class ViffUpdates
             }
             $current = array_replace($previous, $observed);
             if ($previous === $current) {
-                if (isset($observed['tobt']) || isset($observed['tsat']) || isset($observed['ctot'])) {
+                if (isset($observed['tobt']) || isset($observed['tsat']) || isset($observed['ctot']) || isset($observed['runway']) || isset($observed['sid'])) {
                     $this->delivery->saveViffTimings($session, $current, $now, $observed);
                 }
                 continue;

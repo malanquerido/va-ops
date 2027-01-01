@@ -166,7 +166,7 @@ function renderActiveFlights(
     ?OpsLog $log = null,
 ): void {
     echo '<section>';
-    renderDashboardHeading('Company flights', $snapshot['updated'] ?? null);
+    renderHeading('Company flights', $snapshot['updated'] ?? null);
     if ($snapshot === null) {
         echo '<p>No recent flight data. Check that the worker is running.</p></section>';
         return;

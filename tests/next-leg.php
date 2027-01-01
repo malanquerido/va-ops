@@ -44,9 +44,9 @@ ENV
     $route = ['id' => 200, 'departure_time' => '00:40:00', 'hidden' => false];
     $http = new FakeHttp([
         'vAMSYS OAuth' => [['access_token' => 'ops-token', 'expires_in' => 86400]],
-        'vAMSYS NEXT source booking' => array_fill(0, 5, ['data' => $booking]),
+        'vAMSYS NEXT source booking' => array_fill(0, 6, ['data' => $booking]),
         'vAMSYS Pilot OAuth' => [['access_token' => 'new-pilot-token', 'refresh_token' => 'rotated', 'expires_in' => 3600]],
-        'vAMSYS Pilot user' => [['data' => ['pilot' => ['id' => 123, 'airline_id' => 10], 'networks' => ['vatsim_id' => 1234567]]]],
+        'vAMSYS Pilot user' => array_fill(0, 2, ['data' => ['pilot' => ['id' => 123, 'airline_id' => 10], 'networks' => ['vatsim_id' => 1234567]]]),
         'vAMSYS NEXT aircraft' => [['data' => ['id' => 456, 'airline_id' => 10, 'fleet_id' => 24, 'registration' => 'D-AEXV']]],
         'vAMSYS timetable airports' => [['data' => [['id' => 14, 'icao' => 'EDDH']]], ['data' => [['id' => 15, 'icao' => 'EDDM']]]],
         'vAMSYS NEXT routes' => [['data' => [$route, ['id' => 201, 'departure_time' => '01:00:00']]]],
@@ -113,6 +113,11 @@ ENV
     expect(is_array($rotated) && $rotated['refresh_token'] === 'rotated'
         && $rotated['refresh_expires_at'] === $now + VamsysPilotConnections::REFRESH_TTL,
         'Store the rotated refresh token with its new expiry.');
+    $nextRun = new NextLeg($config, $http, $ops, $settings, static function (): void {});
+    expect($connections->connect('123', '10', ['token' => 'reauthorized', 'refresh_token' => 'reauthorized-refresh',
+        'token_expires' => $now + 3600], $now) === $connection
+        && str_contains($nextRun->reply('EXVOPS', Hoppie::VATSIM, 'EDDM', $held, $now + 300, $heldMatch) ?? '', 'LOG ON TO VATSIM'),
+        'A new authorization keeps browser access but cannot reuse a previous network identity check.');
     $connections->disconnect($connection);
     expect($connections->connection('123', '10', $now) === null && $store->attempt('100', $now)['booked_callsign'] === 'EXV1234',
         'Disconnect removes consent without forgetting the prior booking.');
@@ -362,11 +367,22 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
             ['data' => ['icao' => 'EDDH']], ['data' => ['icao' => 'EDDM']], ['data' => ['code' => 'A320']],
         ],
         'vAMSYS NEXT aircraft' => [['data' => ['registration' => 'D-AEXV', 'fleet_id' => 24]]],
-        'vAMSYS NEXT OFP' => [['data' => ['dispatch_id' => 'fixture']], new ApiFailure('Missing OFP', 404), new ApiFailure('Missing OFP', 404)],
+        'vAMSYS NEXT OFP' => [['data' => ['ofp_data' => ['fetch' => ['status' => 'Success']], 'pdf_url' => 'https://cdn.example.com/ofp.pdf']],
+            new ApiFailure('Missing OFP', 404), ['data' => ['ofp_data' => [], 'pdf_url' => null]]],
     ]);
     $operations = new Vamsys($http, $cache, '1', 'fixture-secret', 'ops:read');
     $next = new NextLeg($config, $http, $operations, $settings, static function (): void {});
-    $preview = new NextLegPreview($http, $cache, $operations, $next);
+    $preview = new NextLegPreview($http, $cache, $operations, $next, $config);
+    $cache->store('wx:metar:EDDH', ['text' => 'EDDH 042320Z 25008KT 9999 BKN025 10/09 Q1013', 'received' => time()], 1800);
+    $cache->store('vatsim', ['received_at' => $now, 'atis' => [
+        ['callsign' => 'EDDH_D_ATIS', 'text_atis' => ['INFORMATION BRAVO', 'DEPARTURES RWY 23', 'QNH 1012']],
+    ]], 300);
+    $cache->store('ops-active-flights', ['updated' => $now, 'sources' => ['vamsys' => true, 'vatsim' => true],
+        'flights' => ['EXV1234' => ['vamsys' => ['session' => '101'], 'vatsim' => ['viff_session' => 'preview-fixture',
+            'observed_at' => $now, 'departure' => 'EDDH', 'arrival' => 'EDDM']]]], 300);
+    (new DeliveryState($config->dataDirectory()))->saveViffTimings('preview-fixture', [
+        'tobt' => '0010', 'tsat' => '0015', 'ctot' => '0030', 'runway' => '33', 'sid' => 'LBE2C', 'airborne' => 0,
+    ], $now);
     assert($identity !== null);
     $flight = $preview->flight($identity, $now);
     expect(is_array($flight) && $flight['callsign'] === 'EXV1234' && $flight['origin'] === 'EDDH'
@@ -377,7 +393,11 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
         'Use the same aircraft endpoint for the upcoming booking preview.');
     $bookingUrl = 'https://vamsys.io/phoenix/flight-center/booking/101';
     expect(is_array($flight) && $flight['booking_url'] === $bookingUrl, 'Open the displayed pilot booking in Phoenix.');
-    expect($flight['has_ofp'] === true, 'Check the linked OFP of the selected confirmed NEXT booking.');
+    expect($flight['has_ofp'] === true && $flight['pdf_url'] === 'https://cdn.example.com/ofp.pdf'
+        && $flight['runway'] === '33' && $flight['sid'] === 'LBE2C' && $flight['tobt'] === '0010Z'
+        && $flight['tsat'] === '0015Z' && $flight['ctot'] === '0030Z'
+        && $flight['atis'] === 'INFO B' && $flight['atis_weather'] === 'Q1012' && $flight['weather'] === 'T10 D09 Q1013',
+        'Reuse the selected booking’s confirmed vIFF data, ATIS and cached METAR, with the supplied OFP PDF URL.');
     $remaining = 0;
     $calls = count($http->calls);
     expect($operations->cachedBookingReference('airport', 14, remaining: $remaining) === ['icao' => 'EDDH']
@@ -392,8 +412,11 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
         return ob_get_clean();
     };
     $vatsim = $render($flight);
-    expect(str_contains($vatsim, '<dt>Callsign</dt><dd>EXV1234</dd>')
-        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="' . $bookingUrl . '">Open vAMSYS booking</a>')
+    expect(str_contains($vatsim, '<dt>C/S</dt><dd>EXV1234</dd>')
+        && str_contains($vatsim, '<dt>DEP/ARR</dt><dd>EDDH/EDDM</dd>')
+        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="' . $bookingUrl . '">Open booking</a>')
+        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://cdn.example.com/ofp.pdf">AVAIL SIMBRIEF</a>')
+        && str_contains($vatsim, '<summary>METAR EDDH</summary>')
         && str_contains($vatsim, '<dt>STD</dt><dd>' . gmdate('Hi', $now + 1800) . 'Z</dd>')
         && str_contains($vatsim, '<dt>STA</dt><dd>' . gmdate('Hi', $now + 5400) . 'Z</dd>')
         && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home"')
@@ -405,12 +428,14 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
         && !str_contains($ivao, 'https://my.vatsim.net/pilots/flightplan'), 'Omit VATSIM-only tools and filing links on IVAO.');
     $manualFlight = $preview->flight($identity, $now);
     expect(is_array($manualFlight) && $manualFlight['callsign'] === 'EXV911' && $manualFlight['has_ofp'] === false
-        && !str_contains($render($manualFlight), '<dt>STA</dt>'), 'Show manually created bookings and omit unknown arrival times.');
+        && $manualFlight['runway'] === '23 (ATIS)' && !isset($manualFlight['sid'], $manualFlight['tobt'])
+        && !str_contains($render($manualFlight), '<dt>STA</dt>'), 'Do not carry assignment details across bookings; use airport ATIS instead.');
     $delayed = $preview->flight($identity, $now + 1800 + 14400);
     expect(is_array($delayed) && $delayed['callsign'] === 'EXV1234'
-        && str_contains($render($delayed), 'https://vats.im/vdgs'), 'Keep a delayed booking through the shared four-hour boundary.');
+        && $delayed['has_ofp'] && $delayed['pdf_url'] === null && !isset($delayed['runway'], $delayed['tobt'])
+        && str_contains($render($delayed), '<dd>AVAIL SIMBRIEF</dd>'), 'Keep delayed bookings, omitting stale traffic data and unavailable PDF links.');
     expect($preview->flight($identity, $now + 1800 + 14401) === null, 'Remove a scheduled booking after the shared grace period.');
-    expect(str_contains($render(null), '<dt>Callsign</dt><dd>—</dd>') && !str_contains($render(null), $bookingUrl)
+    expect(str_contains($render(null), '<dt>C/S</dt><dd>—</dd>') && !str_contains($render(null), $bookingUrl)
         && str_contains($render(null), '>Create booking</a>') && $render($flight, false) === ''
         && !str_contains($render(null, true, true), '>Create booking</a>'),
         'Offer manual booking only for a connected pilot with no current booking, not when the preview is unavailable.');
@@ -427,7 +452,7 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
         'vAMSYS NEXT OFP' => array_fill(0, 8, new ApiFailure('Missing OFP', 404)),
     ]);
     $sequenceNext = new NextLeg($config, $sequenceHttp, $operations, $settings, static function (): void {});
-    $sequencePreview = new NextLegPreview($sequenceHttp, $cache, $operations, $sequenceNext);
+    $sequencePreview = new NextLegPreview($sequenceHttp, $cache, $operations, $sequenceNext, $config);
     $stamp = $now + 1900;
     $cache->store('vamsys-current-bookings:preview-progress-fixture', ['checked' => $stamp, 'bookings' => []], 300);
     $progressBoard = new BookingBoard($cache, new Vamsys(new FakeHttp([]), $cache, 'preview-progress-fixture', 'fixture-secret', 'ops:read'));
@@ -435,31 +460,26 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
         $progressBoard->publish([['vamsys' => $events + ['session' => $id, 'phase' => $phase, 'stamp' => $stamp]]],
             ['EXV'], static function (): void {}, $stamp, []);
     };
-    expect(($sequencePreview->flight($identity, $stamp)['callsign'] ?? null) === 'EXV1234',
-        'Do not skip a delayed first leg for a later upcoming booking.');
-    $observe('101', 'Preflight', $stamp);
-    expect(($sequencePreview->flight($identity, $stamp)['callsign'] ?? null) === 'EXV1234',
-        'Pegasus preflight retains the first booking.');
-    $observe('101', 'Departing', $stamp + 1, ['airborne' => true]);
-    expect(($sequencePreview->flight($identity, $stamp + 1)['callsign'] ?? null) === 'EXV1234',
-        'An ambiguous Departing phase or airborne flag can still be the take-off roll.');
-    $observe('101', 'Climbing', $stamp + 2);
-    expect(($sequencePreview->flight($identity, $stamp + 2)['callsign'] ?? null) === 'EXV911',
-        'After confirmed take-off show the next leg, not the third.');
-    $observe('101', 'Preflight', $stamp + 3);
-    expect(($sequencePreview->flight($identity, $stamp + 3)['callsign'] ?? null) === 'EXV911',
-        'A transient phase regression must not restore a booking already observed airborne.');
-    $observe('911', 'Departing', $stamp + 4, ['takeoff_at' => $stamp + 4]);
-    expect(($sequencePreview->flight($identity, $stamp + 4)['callsign'] ?? null) === 'EXV912',
-        'An observed take-off switches to the third leg even before the phase changes.');
-    expect($sequencePreview->flight($identity, $stamp + 5) === null,
-        'Do not show the current airborne booking when no onward booking exists.');
-    $observe('913', 'Preflight', $stamp + 6);
-    expect(($sequencePreview->flight($identity, $stamp + 6)['callsign'] ?? null) === 'EXV913',
-        'A still-current, freshly tracked ground flight stays visible even after the scheduled grace period.');
-    expect(($sequencePreview->flight($identity, $stamp + 307)['callsign'] ?? null) === 'EXV912',
-        'Once ground tracking is stale, apply the four-hour scheduled grace period again.');
-    $cache->expire('ops-booking-progress');
+    foreach ([
+        [0, null, '', [], 'EXV1234', 'Delayed first leg'],
+        [0, '101', 'Preflight', [], 'EXV1234', 'Pegasus preflight'],
+        [1, '101', 'Departing', ['airborne' => true], 'EXV1234', 'Ambiguous take-off roll'],
+        [2, '101', 'Climbing', [], 'EXV911', 'Confirmed take-off selects second leg'],
+        [3, '101', 'Preflight', [], 'EXV911', 'Phase regression does not restore airborne booking'],
+        [4, '911', 'Departing', ['takeoff_at' => $stamp + 4], 'EXV912', 'Second take-off selects third leg'],
+        [5, null, '', [], null, 'No onward booking'],
+        [6, '913', 'Preflight', [], 'EXV913', 'Fresh ground tracking beyond grace period'],
+        [307, null, '', [], 'EXV912', 'Stale ground tracking restores grace period'],
+    ] as [$offset, $bookingId, $phase, $events, $expected, $description]) {
+        if ($bookingId !== null) {
+            $observe($bookingId, $phase, $stamp + $offset, $events);
+        }
+        $selected = $sequencePreview->flight($identity, $stamp + $offset);
+        expect($expected === null ? $selected === null : ($selected['callsign'] ?? null) === $expected, $description);
+    }
+    foreach (['ops-booking-progress', 'ops-active-flights', 'vatsim', 'wx:metar:EDDH'] as $key) {
+        $cache->expire($key);
+    }
     $connections->disconnect($id);
 }
 
@@ -521,14 +541,19 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
         'An earlier grant with booking scopes alone cannot enable NEXT.');
     $id = $access->rememberVamsysConsent($tokens, $profile);
     expect(is_string($id), 'Persist the verified dispatcher’s booking grant.');
+    assert(is_string($id));
+    $original = $connections->connectionById($id, $now);
+    expect($access->rememberVamsysConsent(['token' => 'second-device-access', 'refresh_token' => 'second-device-refresh'] + $tokens, $profile) === $id
+        && ($connections->connectionById($id, $now)['authorization'] ?? null) !== ($original['authorization'] ?? null),
+        'A second login preserves browser access but invalidates the previous network verification.');
+    $connections->disconnect($id, 'old-access', $now);
     $session = ['pilot_connection' => $id, 'expires' => $now + 7200, 'absolute_expiry' => $now + 10800];
     $renewed = $access->maintainSession($session, $now);
     $connection = $connections->connection('321', '22', $now);
     expect(is_array($renewed) && $renewed['token'] === 'renewed-access' && is_array($connection)
         && $connection['refresh_token'] === 'renewed-refresh' && $next->bookingToken($connection, $now) === 'renewed-access'
-        && count($http->calls) === 1,
-        'OPS and the worker share the rotated token without making a second refresh request.');
-    assert(is_string($id));
+        && count($http->calls) === 1 && $http->calls[0]['form']['refresh_token'] === 'second-device-refresh',
+        'The first browser and worker share the second login’s refreshed credentials without another refresh.');
     $stored = $access->sealSession($session, 'dispatch-session');
     // While cron is rotating credentials, do not delete the grant or copy a stale token.
     $lock = fopen($config->dataDirectory() . '/vamsys-refresh.lock', 'c');
@@ -559,8 +584,9 @@ function exerciseSharedPilotConsent(Config $config, Settings $settings, Cache $c
         'A repeated opt-out leaves independent dispatcher credentials untouched.');
     expect($connections->connection('321', '22', $now) === null && $access->rememberVamsysConsent($tokens, $profile) === null,
         'Personal opt-out deletes the grant and survives a new OPS sign-in.');
-    $connections->connect('321', '22', $tokens);
-    expect($access->rememberVamsysConsent($tokens, $profile) !== null, 'A new explicit grant clears the opt-out.');
+    $new = $connections->connect('321', '22', $tokens);
+    expect($new !== $id && $access->rememberVamsysConsent($tokens, $profile) === $new,
+        'A new explicit grant clears the opt-out without restoring revoked browser access.');
     $settings->setTelexEnabled('NEXT', false);
     expect(!NextLeg::enabled($config, $settings) && $connections->connection('321', '22', $now) !== null,
         'The Admin switch pauses bookings without deleting an existing pilot grant.');

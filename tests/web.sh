@@ -216,7 +216,7 @@ mv "$dir/configured.env" "$dir/.env"
 [[ $(request 'index.php?secure&action=settings') == 401 ]]
 grep -qF '>Sign in to dispatch</a>' "$dir/body"
 [[ $(grep -oF 'class="access-option"' "$dir/body" | wc -l) == 1 ]]
-if grep -qF '>Verify pilot identity</a>' "$dir/body"; then exit 1; fi
+if grep -qF '>Sign in as pilot</a>' "$dir/body"; then exit 1; fi
 grep -q 'https://github.com/malanquerido' "$dir/body"
 grep -q "ops.css?v=$(stat -c %Y "$dir/httpdocs/ops.css")" "$dir/body"
 [[ $(request 'index.php?secure' -H 'Accept: application/json') == 401 ]]
@@ -547,10 +547,9 @@ printf '\nVAMSYS_PILOT_SCOPE="identity:basic identity:networks pilot:read flight
 # The public home page offers both role-specific entry points without creating a session.
 [[ $(request '?secure') == 401 ]]
 grep -qF 'href="https://ops.example.com/?action=login">Sign in to dispatch</a>' "$dir/body"
-grep -qF 'href="https://ops.example.com/vamsys">Verify pilot identity</a>' "$dir/body"
+grep -qF 'href="https://ops.example.com/vamsys">Sign in as pilot</a>' "$dir/body"
 [[ $(grep -oF 'class="access-option"' "$dir/body" | wc -l) == 2 ]]
-grep -qF '<h3>Dispatch</h3>' "$dir/body"
-grep -qF '<h3>Pilot</h3>' "$dir/body"
+grep -q '</svg>Pilot</h3>.*</svg>Dispatch</h3>' "$dir/body"
 grep -qF 'For authorized dispatchers and administrators.' "$dir/body"
 grep -qF 'No staff access needed.' "$dir/body"
 if grep -qi '^Set-Cookie:' "$dir/headers"; then exit 1; fi
@@ -595,7 +594,7 @@ PHP
 grep -q 'Verify your vAMSYS identity and allow OPS to create onward bookings on your behalf. This does not grant dispatch access.' "$dir/body"
 grep -qF 'class="button-row" method="post"' "$dir/body"
 grep -qF 'class="access-options access-options-single"' "$dir/body"
-grep -qF 'class="access-portal pilot-connection" aria-labelledby="access-title"><h2 id="access-title">Pilot identity &amp; booking access</h2>' "$dir/body"
+grep -qF 'class="access-portal pilot-connection" aria-labelledby="page-title"><header class="heading"><h2 tabindex="-1" id="page-title">Booking, Briefing &amp; Pilot Identity</h2></header>' "$dir/body"
 grep -qF 'name="action" value="allow">Authenticate</button></form><p>Once connected,' "$dir/body"
 if grep -qF 'data-pilot-refresh' "$dir/body"; then exit 1; fi
 if grep -qF '<h3>Next flight</h3>' "$dir/body"; then exit 1; fi
@@ -624,7 +623,7 @@ grep -qF 'Your vAMSYS profile has no VATSIM or IVAO ID.' "$dir/body"
 grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 if grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF' "$dir/body"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "$pilot_cookie") == 401 ]]
-grep -qF '>Verify pilot identity</a>' "$dir/body"
+grep -qF '>Sign in as pilot</a>' "$dir/body"
 if grep -qF 'Welcome,' "$dir/body"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "vaops_login=${pilot_cookie#vaops_vamsys=}") == 401 ]]
 [[ ! -e "$dir/sessions/sess_${pilot_cookie#vaops_vamsys=}" ]]
@@ -656,7 +655,7 @@ grep -q '^Location: https://ops.example.com/vamsys' "$dir/headers"
 grep -qF 'Connection established.' "$dir/body"
 grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF</code> by TELEX to book your next leg to EDDF.' "$dir/body"
 grep -qF '<div class="access-options"><div class="access-option"><h3>Next flight</h3>' "$dir/body"
-grep -qF '<dt>Callsign</dt><dd>—</dd>' "$dir/body"
+grep -qF '<dt>C/S</dt><dd>—</dd>' "$dir/body"
 grep -qF 'Your next booking will appear here once created.' "$dir/body"
 grep -qF 'data-pilot-refresh data-refresh-seconds="60"' "$dir/body"
 grep -qF 'src="ops.js?' "$dir/body"
@@ -671,7 +670,7 @@ grep -qF 'Booking details are temporarily unavailable.' "$dir/body"
 if grep -qF '>Create booking</a>' "$dir/body"; then exit 1; fi
 (cd "$dir" && php -r 'require "src/Runtime.php"; VaAcars\loadRuntime("ops"); (new VaAcars\Settings(__DIR__ . "/data"))->setTelexEnabled("NEXT", false);')
 [[ $(request '?secure') == 401 ]]
-if grep -qF '>Verify pilot identity</a>' "$dir/body"; then exit 1; fi
+if grep -qF '>Sign in as pilot</a>' "$dir/body"; then exit 1; fi
 [[ $(request '?secure' -b "vaops_vamsys=$vamsys_session") == 401 ]]
 grep -qF '>Manage pilot access</a>' "$dir/body"
 [[ $(request 'vamsys?secure') == 404 ]]
@@ -711,14 +710,20 @@ if grep -Eq 'encrypted_tokens|offline-shared-(access|refresh)' "$ops_session_fil
 grep -qF 'Connection established.' "$dir/body"
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 grep -qF 'name="setting" value="booking_access"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
-ops_csrf=$(csrf_from_body)
-[[ -n "$ops_csrf" ]]
-[[ $(request 'index.php?secure' -b "$ops_cookie" -d "action=logout&csrf=$ops_csrf") == 303 ]]
-[[ $(request 'index.php?secure' -b "$ops_cookie") == 401 ]]
-[[ $(request 'vamsys?secure' -b "$dispatcher_vamsys_cookie") == 200 ]]
-grep -qF 'Connection established.' "$dir/body"
+first_ops_cookie=$ops_cookie
+first_pilot_cookie=$dispatcher_vamsys_cookie
+first_csrf=$(csrf_from_body)
+[[ -n "$first_csrf" ]]
+# A second browser keeps the first dispatcher and pilot sessions valid; logout is browser-specific.
 ops_login
-[[ -n "$dispatcher_vamsys_cookie" ]]
+[[ -n "$dispatcher_vamsys_cookie" && "$first_ops_cookie" != "$ops_cookie" ]]
+[[ $(request "$settings_fixture" -b "$first_ops_cookie") == 200 ]]
+for pilot_cookie in "$first_pilot_cookie" "$dispatcher_vamsys_cookie"; do
+  [[ $(request 'vamsys?secure' -b "$pilot_cookie") == 200 ]]
+  grep -qF 'Connection established.' "$dir/body"
+done
+[[ $(request 'index.php?secure' -b "$first_ops_cookie" -d "action=logout&csrf=$first_csrf") == 303 ]]
+[[ $(request 'index.php?secure' -b "$first_ops_cookie") == 401 ]]
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 ops_csrf=$(csrf_from_body)
 [[ $(request "$settings_fixture" -b "$ops_cookie" -d 'setting=booking_access&csrf=wrong') == 403 ]]

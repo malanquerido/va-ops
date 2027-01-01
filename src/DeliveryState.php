@@ -96,6 +96,7 @@ final class DeliveryState
     private const SESSION_TTL = 1800;
     private const SLOT_TTL = 900;
     private const SLOTS = ['tobt', 'tsat', 'ctot'];
+    private const VIFF_FIELDS = [...self::SLOTS, 'runway', 'sid'];
 
     // Keep the notification baseline independent of what is still usable in forecasts.
     public function viffBaseline(string $session, int $now): array
@@ -124,8 +125,8 @@ final class DeliveryState
             || !empty($sample['airborne']) || isset($sample['takeoff_at']) || isset($sample['landing_at']));
         $moving = !empty($sample['off_blocks']) || isset($leg['atd']) || FlightPhase::offBlocks($leg['phase'] ?? null)
             || FlightPhase::offBlocks($sample['phase'] ?? null) || ($flight['vatsim']['groundspeed'] ?? 0) > 2;
-        foreach (self::SLOTS as $field) {
-            if ($times['airborne'] || ($moving && $field !== 'ctot')
+        foreach (self::VIFF_FIELDS as $field) {
+            if ($times['airborne'] || ($moving && in_array($field, ['tobt', 'tsat'], true))
                 || ($times['confirmed'][$field] ?? 0) <= $now - self::SLOT_TTL) {
                 $times[$field] = null;
             }
@@ -143,8 +144,8 @@ final class DeliveryState
             unset($times['assigned_ctot']);
         }
         $confirmed = $times['confirmed'] ?? [];
-        foreach (self::SLOTS as $field) {
-            if ($times['airborne']) {
+        foreach (self::VIFF_FIELDS as $field) {
+            if ($times['airborne'] && in_array($field, self::SLOTS, true)) {
                 $times[$field] = null;
             }
             if (!isset($times[$field])) {

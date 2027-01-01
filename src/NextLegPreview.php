@@ -12,7 +12,7 @@ final class NextLegPreview
         private Cache $cache,
         private Vamsys $operations,
         private NextLeg $next,
-        private int $liveDataMaxAgeSeconds = Config::DEFAULT_LIVE_DATA_MAX_AGE_SECONDS,
+        private Config $config,
     ) {
     }
 
@@ -49,7 +49,7 @@ final class NextLegPreview
             if (BookingBoard::takenOff($observed)) {
                 continue;
             }
-            $active = ($observed['live_at'] ?? 0) > $now - $this->liveDataMaxAgeSeconds;
+            $active = ($observed['live_at'] ?? 0) > $now - $this->config->liveDataMaxAgeSeconds();
             if (!$active && FlightPhase::scheduledExpired($departure, $now)) {
                 continue;
             }
@@ -65,10 +65,61 @@ final class NextLegPreview
         }
         $booking = $next['booking'];
         $id = (string) $booking['id'];
-        return $this->details($booking) + [
+        $details = $this->details($booking);
+        $ofp = $this->next->ofp($id, $token);
+        return $details + $this->departureBriefing($id, $details, $now) + [
             'booking_url' => 'https://vamsys.io/phoenix/flight-center/booking/' . $id,
-            'has_ofp' => $this->next->hasOfp($id, $token),
+            'has_ofp' => $ofp !== null, 'pdf_url' => $ofp['pdf_url'] ?? null,
         ];
+    }
+
+    private function departureBriefing(string $id, array $details, int $now): array
+    {
+        $airport = $details['origin'];
+        if (!Vatsim::weatherStation($airport)) {
+            return [];
+        }
+        $networks = $this->config->flightNetworks();
+        $network = $details['network'];
+        $age = $this->config->liveDataMaxAgeSeconds();
+        $briefing = match (true) {
+            $network === 'vatsim' && $networks['vatsim'] => Vatsim::cachedDepartureAtis($this->cache, $airport, $now, $age),
+            $network === 'ivao' && $networks['ivao'] => Ivao::cachedDepartureAtis($this->cache, $airport, $now, $age),
+            default => [],
+        };
+        if (isset($briefing['runway'])) {
+            $briefing['runway'] .= ' (ATIS)';
+        }
+        if ($network === 'vatsim' && $networks['vatsim']) {
+            $snapshot = (new ActiveFlights($this->cache, $age))->snapshot($now, $networks);
+            if (!empty($snapshot['sources']['vamsys']) && !empty($snapshot['sources']['vatsim'])) {
+                foreach ($snapshot['flights'] as $row) {
+                    $leg = $row['vamsys'] ?? [];
+                    $track = $row['vatsim'] ?? [];
+                    if (($leg['session'] ?? null) !== $id || empty($track['viff_session']) || !empty($track['provisional'])
+                        || ($track['observed_at'] ?? 0) <= $now - $age || ($track['departure'] ?? null) !== $airport
+                        || ($track['arrival'] ?? null) !== $details['destination']) {
+                        continue;
+                    }
+                    $times = (new DeliveryState($this->config->dataDirectory()))->viffTimings($track['viff_session'], $now, $row);
+                    foreach (['tobt', 'tsat', 'ctot', 'runway', 'sid'] as $field) {
+                        if (isset($times[$field]) && ($field !== 'tsat' || $times['is_cdm'] !== false)) {
+                            $briefing[$field] = $times[$field] . (in_array($field, ['tobt', 'tsat', 'ctot'], true) ? 'Z' : '');
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        try {
+            $weather = (new Vatsim($this->http, $this->cache, $age, enabled: $networks['vatsim']))->briefingMetar($airport);
+            $briefing['metar'] = $weather['text'];
+            $briefing['weather'] = compactWeather($weather['text']);
+            $briefing['metar_cached'] = !empty($weather['fallback']);
+        } catch (ApiFailure) {
+            // Weather is optional and cannot prevent a pilot from opening the booking.
+        }
+        return $briefing;
     }
 
     private function bookings(string $token): array

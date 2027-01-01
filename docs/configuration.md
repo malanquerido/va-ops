@@ -4,13 +4,13 @@ Use the [Quick Setup Guide](quick-setup.md) for a first installation and the [Ad
 
 ## Sign-in and token storage
 
-The OPS home page has separate entry points. **Sign in to dispatch** requests the scopes configured in `VAMSYS_PILOT_SCOPE`. **Verify pilot identity** opens `/vamsys` for booking consent when available; it does not grant staff access. Orwell defines which scopes vAMSYS may grant. The Operations client uses its own credentials in the background.
+The OPS home page has separate entry points. **Sign in to dispatch** requests the scopes configured in `VAMSYS_PILOT_SCOPE`. **Sign in as pilot** opens `/vamsys` for booking consent when available; it does not grant staff access. Orwell defines which scopes vAMSYS may grant. The Operations client uses its own credentials in the background.
 
 OPS requires PHP Sodium and generates the private key at `data/vamsys.key` the first time it stores tokens. OPS-only sessions and saved vAMSYS Pilot grants use the same key file with separate encryption contexts. An OPS session that shares a Pilot grant stores a reference to that grant. Withdrawing booking consent in Personal settings transfers the latest credentials to the encrypted dispatcher session and removes the worker’s grant; normal dispatcher session expiry rules still apply, and the rotating refresh token remains in one place. Preserve `data/` across deployments. If the key is lost or the Pilot Client ID changes, sign in again and renew booking access as needed.
 
 OPS sign-in uses the `vaops_login` cookie and stores browser sessions in `sessions/`. The `/vamsys` connection uses `vaops_vamsys` and `sessions/vamsys/`. Sign in to OPS again or reconnect at `/vamsys` if you still have a session from before the cookie rename. Saved vAMSYS grants can be used by the worker after the browser closes.
 
-An OPS sign-in lasts 24 hours initially. Active use extends the remaining time to at least 12 hours, up to seven days after sign-in. Background Flights and ACARS refreshes leave the deadline alone. Signing out ends the browser session.
+An OPS sign-in lasts 24 hours initially. Active use extends the remaining time to at least 12 hours, up to seven days after sign-in. Background Flights and ACARS refreshes leave the deadline alone. Signing in on another browser keeps existing valid sessions active. Signing out ends only the current dispatcher browser session. Withdrawing shared booking consent still removes the grant for all linked devices.
 
 ## Provider credentials
 

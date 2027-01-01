@@ -126,7 +126,7 @@ function connectVamsys(Config $config, Http $http, string $method, bool $callbac
             $reconnect = $networkIds === null;
             $previewUnavailable = $reconnect;
             if (!$reconnect) {
-                $flight = (new NextLegPreview($http, $cache, $operations, $next, $config->liveDataMaxAgeSeconds()))->flight($identity, time());
+                $flight = (new NextLegPreview($http, $cache, $operations, $next, $config))->flight($identity, time());
             }
         } catch (ApiFailure) {
             $previewUnavailable = true;
@@ -156,8 +156,9 @@ function renderVamsysConnection(
     }
     beginPage('/', pilotOAuth: true);
     $refresh = $connected && $enabled && $error === '';
-    echo '<section class="access-portal pilot-connection" aria-labelledby="access-title"',
-        $refresh ? ' data-pilot-refresh data-refresh-seconds="' . Settings::DEFAULT_REFRESH_SECONDS . '"' : '', '><h2 id="access-title">Pilot identity &amp; booking access</h2>';
+    echo '<section class="access-portal pilot-connection" aria-labelledby="page-title"',
+        $refresh ? ' data-pilot-refresh data-refresh-seconds="' . Settings::DEFAULT_REFRESH_SECONDS . '"' : '', '>';
+    renderHeading('Booking, Briefing & Pilot Identity', id: 'page-title');
     $example = '<code class="telex-text">NEXT EDDF</code>';
     $missingIds = $networkIds === null ? [] : array_keys(array_filter($networkIds, static fn (?string $id): bool => $id === null));
     if ($error !== '') {
@@ -223,40 +224,57 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
     $network = $flight['network'] ?? '';
     $hasOfp = !empty($flight['has_ofp']);
     $fields = [
-        'Callsign' => $flight['callsign'] ?? '',
-        'Route' => ($flight['origin'] ?? '—') . ' → ' . ($flight['destination'] ?? '—'),
-        'Aircraft' => $flight['registration'] ?? '',
-        'Type' => $flight['type'] ?? '',
+        'C/S' => $flight['callsign'] ?? '',
+        'DEP/ARR' => (($flight['origin'] ?? '') ?: '—') . '/' . (($flight['destination'] ?? '') ?: '—'),
+        'REG' => $flight['registration'] ?? '',
+        'A/C' => $flight['type'] ?? '',
         'STD' => $flight['departure'] ?? '',
         ...(!empty($flight['arrival']) ? ['STA' => $flight['arrival']] : []),
-        'Network' => strtoupper($network),
-        'OFP' => $flight === null ? '' : ($hasOfp ? 'Available' : 'Not confirmed'),
+        ...array_filter([
+            'TOBT' => $flight['tobt'] ?? null, 'TSAT' => $flight['tsat'] ?? null, 'CTOT' => $flight['ctot'] ?? null,
+            'RWY' => $flight['runway'] ?? null, 'SID' => $flight['sid'] ?? null,
+            'ATIS' => $flight['atis'] ?? null, 'WX ATIS' => $flight['atis_weather'] ?? null,
+            'WX METAR' => $flight['weather'] ?? null,
+        ]),
+        'NETW' => strtoupper($network),
+        'OFP' => $flight === null ? '' : ($hasOfp ? 'AVAIL SIMBRIEF' : 'NOT CONFIRMED'),
     ];
     echo '<h3>Next flight</h3><dl class="next-flight-details">';
     foreach ($fields as $label => $value) {
-        echo '<div><dt>', escape($label), '</dt><dd>', escape($value !== '' ? $value : '—'), '</dd></div>';
+        echo '<div><dt>', escape($label), '</dt><dd>';
+        if ($label === 'OFP' && $hasOfp && !empty($flight['pdf_url'])) {
+            echo '<a target="_blank" rel="noopener noreferrer" href="', escape($flight['pdf_url']), '">', escape($value), '</a>';
+        } else {
+            echo escape($value !== '' ? $value : '—');
+        }
+        echo '</dd></div>';
     }
     echo '</dl>';
+    if (!empty($flight['metar'])) {
+        echo '<details><summary>METAR ', escape($flight['origin']), !empty($flight['metar_cached']) ? ' (cached)' : '',
+            '</summary><p>', escape($flight['metar']), '</p></details>';
+    }
     if ($flight === null) {
         echo '<p>', match (true) {
             !$enabled => 'Next flight booking is disabled.',
             $previewUnavailable => 'Booking details are temporarily unavailable.',
             default => 'Your next booking will appear here once created.',
         }, '</p>';
-    } else {
-        echo '<p>', $hasOfp
-            ? 'Open the vAMSYS booking to review your OFP and file your flight plan.'
-            : 'Open the vAMSYS booking to generate your SimBrief OFP before filing your network flight plan.', '</p>';
     }
     $bookingUrl = $flight['booking_url'] ?? 'https://vamsys.io/phoenix/flight-center/book';
     echo '<div class="button-row">',
         '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="', escape($bookingUrl), '">',
-        $flight !== null ? 'Open vAMSYS booking' : ($enabled && !$previewUnavailable ? 'Create booking' : 'Open vAMSYS'), '</a>',
+        $flight !== null ? 'Open booking' : ($enabled && !$previewUnavailable ? 'Create booking' : 'Open vAMSYS'), '</a>',
         '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home">SimBrief</a>';
     if ($network === 'vatsim') {
         echo '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="https://vats.im/vdgs">VDGS</a>';
     }
     echo '</div>';
+    if ($flight !== null) {
+        echo '<p>', $hasOfp
+            ? 'Open the vAMSYS booking to review your OFP and file your flight plan.'
+            : 'Open the vAMSYS booking to generate your SimBrief OFP before filing your network flight plan.', '</p>';
+    }
     if ($network === 'vatsim') {
         echo '<p>Use VDGS to update TOBT and report ready at supported airports.</p>';
     }

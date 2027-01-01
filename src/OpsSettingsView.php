@@ -17,7 +17,7 @@ function renderSettingsHeader(
 function renderAdminSettings(
     string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable,
 ): void {
-    echo '<div class="admin-heading"><h2>Admin settings</h2></div>';
+    renderHeading('Admin settings');
     echo '<section id="pirep-settings"><h2>PIREPs</h2><div class="settings-toggles">';
     settingsCheckbox($url, $csrf, 'pireps_enabled', $settings->pirepsEnabled(), 'Show PIREPs management');
     settingsCheckbox($url, $csrf, 'pireps_admins_only', $settings->pirepsAdminsOnly(), 'Allow only admins to manage PIREPs');

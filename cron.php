@@ -60,7 +60,7 @@ runCli(static function (): int {
         $networks = $config->flightNetworks();
         $hoppie = Hoppie::configured($config, $http, $stations, $cache);
         $vatsim = new Vatsim($http, $cache, $config->liveDataMaxAgeSeconds(), useStoredSnapshot: false, enabled: $networks['vatsim']);
-        $ivao = $networks['ivao'] ? new Ivao($http) : null;
+        $ivao = $networks['ivao'] ? new Ivao($http, $cache, $config->liveDataMaxAgeSeconds()) : null;
         $airports = new Airports($http, $cache, $report);
         $ukcp = $networks['vatsim'] ? new Ukcp($http, $cache, $report) : null;
         $vamsys = configuredVamsys($config, $http, $cache);

@@ -1708,7 +1708,7 @@ function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \
     $controller = static fn (string $callsign, string $text): array => ['callsign' => $callsign, 'atis' => ['lines' => [$text]]];
     $http = new FakeHttp([
         'IVAO feed' => [['clients' => ['pilots' => [], 'atcs' => [
-            $controller('EDDF_D_ATIS', 'RWY 25C 18. TL 70'),
+            $controller('EDDF_D_ATIS', 'RWY 25C 18. TL 70. INFORMATION BRAVO. QNH 1013'),
             $controller('EDDF_A_ATIS', 'RNP X APCH RWY 25L. TRANSITION LEVEL FL080'),
             $controller('EDDF_TWR', 'ARR RWY 25R DEP RWY 25C'),
             $controller('EDDH_D_ATIS', 'RWY 23. TRL 60'),
@@ -1720,7 +1720,7 @@ function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \
             'METAR EDDH 242150Z 26009KT CAVOK 09/06 Q1022',
         ],
     ]);
-    $ivao = new Ivao($http);
+    $ivao = new Ivao($http, $cache);
     $vatsim = new Vatsim($http, $cache, useStoredSnapshot: false);
     $hoppie = new Hoppie($http, 'ivao-atis-fixture', ['EXV'], network: Hoppie::IVAO);
     $delivery = new DeliveryState($directory);
@@ -1741,8 +1741,12 @@ function exerciseIvaoAtis(string $directory, Settings $settings, Cache $cache, \
         'Use arrival ATIS for TRL, including single-line output, and ignore departure-only transition levels.');
     expect($ivao->runways('EGLL', 'arr') === '27' && $ivao->runways('EGLL', 'dep') === 'BY ATC'
         && $ivao->atisInfo('EGLL', 'arr')['transitionLevel'] === null
+        && Ivao::cachedDepartureAtis($cache, 'EDDF', time(), 150) ===
+            ['runway' => '25C, 18', 'atis' => 'INFO B', 'atis_weather' => 'Q1013']
+        && Ivao::cachedDepartureAtis($cache, 'EGLL', time(), 150) === []
         && array_column($http->calls, 'service') === ['IVAO feed', 'VATSIM METAR', 'VATSIM METAR'],
-        'Reuse a single IVAO feed and leave conflicting controller runway assignments to ATC.');
+        'Reuse a single IVAO feed for the pilot briefing and leave conflicting controller runway assignments to ATC.');
+    $cache->expire('ivao-atis');
 }
 
 function exerciseCpdlcLogonNotice(Settings $settings, Cache $cache, OpsLog $log, \Closure $report): void
@@ -2028,24 +2032,6 @@ function exerciseFlightPhases(Cache $cache): void
     expect($trackerLanded['landing_at'] === $now + 120, 'Use an observed SI landing when the tracker reports a landing rate.');
 }
 
-function exerciseEmptyIncomingTelex(string $directory): void
-{
-    $http = new FakeHttp(['Hoppie poll' => [
-        "ok {EXVEMPTY telex {}} {EXVEMPTY telex { \t\r\n }}",
-        'ok ' . str_repeat('{EXVEMPTY telex {}} ', 16) . '{EXVEMPTY telex {CONTACT DISPATCH}}',
-    ]]);
-    $cache = new Cache($directory);
-    $log = new OpsLog($directory);
-    $requests = new Requests(new Hoppie($http, 'fixture', ['EMPT']), new Vatsim($http, $cache), ['EXV'],
-        static fn (string $message) => throw new RuntimeException($message), new Settings($directory), $cache, $log);
-    expect($requests->poll('EMPT') && $log->history('EXVEMPTY', ['EMPT']) === [],
-        'Ignore empty and whitespace-only TELEX without recording or replying.');
-    $batch = $requests->receive('EMPT');
-    expect(array_column($batch, 'text') === ['CONTACT DISPATCH']
-        && count($log->history('EXVEMPTY', ['EMPT'])) === 1 && count($http->calls) === 2,
-        'Empty TELEX do not consume incoming limits or hide a later real message.');
-}
-
 function exerciseHoppiePollRecovery(string $directory): void
 {
     $file = $directory . '/poll-warning.log';
@@ -2056,6 +2042,8 @@ function exerciseHoppiePollRecovery(string $directory): void
                 'ok',
                 "ok {bad PRIVATE}\n{12 exv9pa TELEX {TEST}} {invalid {EXV999 telex {LOGON}}}"
                     . '{EXV9PB telex {KEEP {NESTED} TEXT}} {EXV998 telex PRIVATE}',
+                "ok {EXVEMPTY telex {}} {EXVEMPTY telex { \t\r\n }}",
+                'ok ' . str_repeat('{EXVEMPTY telex {}} ', 16) . '{EXVEMPTY telex {CONTACT DISPATCH}}',
                 'ok {EXV922 telex {FIRST}} {EXV998 telex {PRIVATE {EXV999 telex {TEST}}',
                 'ok {EXV923 telex {SECOND}} PRIVATE {EXV999 telex {TEST}}',
                 'ok {bad PRIVATE} {also malformed}',
@@ -2081,6 +2069,11 @@ function exerciseHoppiePollRecovery(string $directory): void
         expect(count($http->calls) === 4 && end($http->calls)['form']['to'] === 'EXV9PA'
             && count($log->history('EXV9PB', ['EXV'])) === 1 && !$log->history('EXV999', ['EXV']),
             'Process recovered mail once without storing or replying to nested commands.');
+        expect($requests->poll('EXV') && !$log->history('EXVEMPTY', ['EXV']),
+            'Ignore empty or whitespace-only TELEX without recording or replying.');
+        expect(array_column($requests->receive('EXV'), 'text') === ['CONTACT DISPATCH']
+            && count($log->history('EXVEMPTY', ['EXV'])) === 1 && count($http->calls) === 6,
+            'Empty TELEX do not consume incoming limits or hide a later real message.');
         foreach (['FIRST', 'SECOND'] as $text) {
             expect(array_column($client->poll('EXV'), 'text') === [$text],
                 'Keep the valid prefix but never guess a boundary after truncation or stray text.');
@@ -4598,7 +4591,6 @@ function runRegressionTests(): void
         exerciseTelexLimits($directory);
         exerciseCommandCooldowns($directory);
         exerciseHoppiePollRecovery($directory);
-        exerciseEmptyIncomingTelex($directory);
         echo "Offline regression checks passed.\n";
     } finally {
         if (is_dir($directory . '/next-leg')) {

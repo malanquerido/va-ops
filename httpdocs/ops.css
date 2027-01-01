@@ -97,11 +97,17 @@ nav { justify-content: space-between; }
     accent-color: #85dec6;
 }
 section { background: #18262e; border: 1px solid #39515c; margin-top: 1rem; padding: 1rem; border-radius: .65rem; }
-.access-portal h2 { margin: 0 0 1.25rem; }
+.heading, section > h2:first-child { margin: 0 0 1rem; }
+.heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.heading h2 { margin: 0; }
+.heading h2:focus, .ops-dialog h2[tabindex="-1"]:focus { outline: none; }
+.heading time { flex: 0 0 auto; margin-inline-start: auto; font-size: .82rem; font-variant-numeric: tabular-nums; }
+main > .heading { margin-top: 1rem; }
 .access-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .access-options-single { grid-template-columns: minmax(0, 1fr); }
 .access-option { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; min-width: 0; }
-.access-option h3 { font-size: 1.05rem; line-height: 1.3; margin: 0; }
+.access-role-icon { flex: none; color: var(--status-success); }
+.access-option h3 { display: flex; align-items: center; gap: .65rem; font-size: 1.05rem; line-height: 1.3; margin: 0; }
 .access-option p { max-width: 65ch; margin: 0 0 .5rem; color: #b6c8ce; }
 .access-option .access-button { margin-top: auto; }
 @media (width > 42rem) {
@@ -115,9 +121,6 @@ section { background: #18262e; border: 1px solid #39515c; margin-top: 1rem; padd
 }
 .access-notice { padding: .8rem 1rem; border: 1px solid #b75e60; border-radius: .35rem; background: var(--status-error-background); color: var(--status-error); }
 .access-back { margin-bottom: 0; }
-.dashboard-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
-.dashboard-heading h2:focus, .ops-dialog h2[tabindex="-1"]:focus { outline: none; }
-.dashboard-heading time { flex: 0 0 auto; margin-inline-start: auto; font-size: .82rem; font-variant-numeric: tabular-nums; }
 label { display: block; font-weight: 600; }
 textarea { display: block; width: min(100%, 42rem); box-sizing: border-box; margin: .4rem 0 .75rem; }
 button, textarea, .button, .chip {
@@ -248,7 +251,7 @@ button.message-callsign {
     background: #10191e;
     border: 1px solid #39515c;
     border-radius: .35rem;
-    font: .9rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+    font: 1.05rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 .next-flight-details > div { display: grid; grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr); gap: .5rem; padding-block: .2rem; }
 .next-flight-details dt { color: #b6c8ce; }
@@ -626,7 +629,6 @@ a.flight-connection.button { text-decoration: none; }
 .telex-setting-row:has(.filter-toggle input:not(:checked)) .telex-text-setting { display: none; }
 main:has(#telex-arrival_info input:checked) #telex-ARRINFO .telex-text-setting,
 main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting { display: grid; }
-.admin-heading { margin-top: 1rem; }
 [hidden] { display: none !important; }
 .muted { color: #b6c8ce; }
 :where([title]:not([title=""])) { cursor: help; }

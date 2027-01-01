@@ -70,16 +70,6 @@ function renderPageLink(?string $href, bool $previous): void
         $previous ? 'm10 4-4 4 4 4' : 'm6 4 4 4-4 4', '"/></svg></', $tag, '>';
 }
 
-function renderDashboardHeading(string $title, ?int $updated): void
-{
-    echo '<header class="dashboard-heading"><h2 tabindex="-1">', escape($title), '</h2>';
-    if ($updated !== null) {
-        $time = gmdate('H:i', $updated);
-        echo '<time class="muted" data-updated-time datetime="', $time, '" title="Last updated (UTC)">', $time, ' UTC</time>';
-    }
-    echo '</header>';
-}
-
 function renderClearFiltersLink(string $url): void
 {
     echo '<a class="filter-icon" data-clear-filters href="', escape($url), '" aria-label="Clear filters" title="Clear filters">',
@@ -121,7 +111,9 @@ function renderOpsPage(
     } elseif ($showTelex) {
         renderAcarsTable($log, $csrf, $actor, $flights, $routes, $filters, $preferences, $hoppie, $unread);
     } else {
-        echo '<section><h2>ACARS</h2><p>ACARS is unavailable while VATSIM and IVAO are disabled.</p></section>';
+        echo '<section>';
+        renderHeading('ACARS');
+        echo '<p>ACARS is unavailable while VATSIM and IVAO are disabled.</p></section>';
     }
     echo '<div id="composer-host">', $composer, '</div>';
     endPage('ops-disabled.js', 'ops-feedback.js', 'ops-telex.js', 'ops.js');

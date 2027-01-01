@@ -9,7 +9,8 @@ final class Ivao
     private array|ApiFailure|null $snapshot = null;
     private array $controllerAtis = [];
 
-    public function __construct(private Http $http)
+    public function __construct(private Http $http, private ?Cache $cache = null,
+        private int $liveDataMaxAgeSeconds = Config::DEFAULT_LIVE_DATA_MAX_AGE_SECONDS)
     {
     }
 
@@ -23,17 +24,33 @@ final class Ivao
         return $this->atisInfo($icao, $direction)['runways'];
     }
 
-    /** @return array{runways: string, transitionLevel: ?string} */
     public function atisInfo(string $icao, string $direction): array
+    {
+        $this->flights();
+        return self::selectAtis($this->controllerAtis, $icao, $direction);
+    }
+
+    public static function cachedDepartureAtis(Cache $cache, string $icao, int $now, int $maxAge): array
+    {
+        $snapshot = $cache->cached('ivao-atis');
+        if (($snapshot['received_at'] ?? 0) <= $now - $maxAge) {
+            return [];
+        }
+        $info = self::selectAtis($snapshot['texts'], $icao, 'dep');
+        return array_filter(['runway' => $info['runways'] === 'BY ATC' ? null : $info['runways'],
+            'atis' => $info['atis'], 'atis_weather' => $info['atis_weather']]);
+    }
+
+    /** @return array{runways: string, transitionLevel: ?string, atis: ?string, atis_weather: ?string} */
+    private static function selectAtis(array $texts, string $icao, string $direction): array
     {
         $positions = match ($direction) {
             'arr' => ['A_ATIS', 'ATIS', 'TWR', 'APP'],
             'dep' => ['D_ATIS', 'ATIS', 'TWR', 'DEP', 'GND', 'DEL'],
             default => throw new \InvalidArgumentException('ATIS direction must be arr or dep.'),
         };
-        $this->flights();
         $available = [];
-        foreach ($this->controllerAtis as $callsign => $text) {
+        foreach ($texts as $callsign => $text) {
             if (!str_starts_with($callsign, $icao . '_')) {
                 continue;
             }
@@ -44,15 +61,21 @@ final class Ivao
             if (!in_array($position, $positions, true)) {
                 continue;
             }
-            $runways = atisRunways($text, $direction);
+            $departure = $direction === 'dep' ? departureAtisDetails($text) : [];
+            $runways = $direction === 'dep' ? ($departure['runway'] ?? 'BY ATC') : atisRunways($text, $direction);
             if ($runways !== 'BY ATC') {
                 $available['runways'][$position][$runways] = true;
+            }
+            if ($direction === 'dep') {
+                foreach (array_intersect_key($departure, ['atis' => true, 'atis_weather' => true]) as $field => $value) {
+                    $available[$field][$position][$value] = true;
+                }
             }
             if ($direction === 'arr' && ($level = atisTransitionLevel($text)) !== null) {
                 $available['transitionLevel'][$position][$level] = true;
             }
         }
-        $info = ['runways' => 'BY ATC', 'transitionLevel' => null];
+        $info = ['runways' => 'BY ATC', 'transitionLevel' => null, 'atis' => null, 'atis_weather' => null];
         foreach (array_keys($info) as $field) {
             foreach ($positions as $position) {
                 if (!isset($available[$field][$position])) {
@@ -126,6 +149,7 @@ final class Ivao
                     'enroute_time' => is_int($enroute) && $enroute > 0 && $enroute < 86400 ? gmdate('Hi', $enroute) : null,
                 ];
             }
+            $this->cache?->store('ivao-atis', ['received_at' => $observedAt, 'texts' => $this->controllerAtis], $this->liveDataMaxAgeSeconds);
             return $this->snapshot = $flights;
         } catch (ApiFailure $error) {
             $this->snapshot = $error;

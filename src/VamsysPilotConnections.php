@@ -25,21 +25,24 @@ final class VamsysPilotConnections
     /** @return ($onSignIn is true ? string|null : string) */
     public function connect(string $pilot, string $airline, array $tokens, ?int $now = null, bool $onSignIn = false): ?string
     {
-        $id = bin2hex(random_bytes(24));
-        return $this->changeConsent(function () use ($pilot, $airline, $id, $tokens, $now, $onSignIn): ?string {
+        $now ??= time();
+        return $this->withRefreshLock(fn () => $this->changeConsent(function () use ($pilot, $airline, $tokens, $now, $onSignIn): ?string {
             if ($onSignIn && $this->query('SELECT 1 FROM vamsys_booking_opt_outs WHERE pilot = ? AND airline = ?', [$pilot, $airline])
                 ->fetchArray(SQLITE3_NUM) !== false) {
                 return null;
             }
+            // Keep existing browser references, but require a new network identity check after authorization.
+            $authorization = bin2hex(random_bytes(24));
+            $id = $this->connection($pilot, $airline, $now)['connection'] ?? $authorization;
             $this->query('INSERT INTO vamsys_pilot_connections (pilot, airline, connection, tokens, refresh_expires_at) VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(pilot, airline) DO UPDATE SET connection = excluded.connection, tokens = excluded.tokens,
                     refresh_expires_at = excluded.refresh_expires_at',
-                [$pilot, $airline, $id, $this->cipher->seal(['connection' => $id] + $tokens), ($now ?? time()) + self::REFRESH_TTL]);
+                [$pilot, $airline, $id, $this->cipher->seal(['connection' => $id, 'authorization' => $authorization] + $tokens), $now + self::REFRESH_TTL]);
             if (!$onSignIn) {
                 $this->query('DELETE FROM vamsys_booking_opt_outs WHERE pilot = ? AND airline = ?', [$pilot, $airline]);
             }
             return $id;
-        });
+        }), wait: true);
     }
 
     /** Return the latest credentials only when the current dispatcher session owns this grant. */
@@ -137,7 +140,7 @@ final class VamsysPilotConnections
             }
             $expiresAt = $tokens['refresh_token'] !== $latest['refresh_token']
                 ? $now + self::REFRESH_TTL : $latest['refresh_expires_at'];
-            $tokens += array_intersect_key($latest, ['scope' => true]);
+            $tokens += array_intersect_key($latest, ['scope' => true, 'authorization' => true]);
             return $this->refresh($connection['connection'], $tokens, $expiresAt) ? $tokens['token'] : null;
         });
     }
@@ -147,14 +150,14 @@ final class VamsysPilotConnections
      * @param Closure(): T $operation
      * @return T
      */
-    private function withRefreshLock(Closure $operation): mixed
+    private function withRefreshLock(Closure $operation, bool $wait = false): mixed
     {
         $lock = @fopen($this->config->dataDirectory() . '/vamsys-refresh.lock', 'c');
         if ($lock === false) {
             throw new ApiFailure('vAMSYS Pilot OAuth: could not open the refresh lock.');
         }
         try {
-            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            if (!flock($lock, LOCK_EX | ($wait ? 0 : LOCK_NB))) {
                 throw new ApiFailure('vAMSYS Pilot OAuth: a token refresh is already running.');
             }
             return $operation();
@@ -170,9 +173,14 @@ final class VamsysPilotConnections
         return $this->db->changes() === 1;
     }
 
-    public function disconnect(string $id): void
+    public function disconnect(string $id, ?string $token = null, ?int $now = null): void
     {
-        $this->query('DELETE FROM vamsys_pilot_connections WHERE connection = ?', [$id]);
+        $this->changeConsent(function () use ($id, $token, $now): void {
+            // A rejected request using old credentials must not revoke a newer authorization.
+            if ($token === null || ($this->connectionById($id, $now)['token'] ?? null) === $token) {
+                $this->query('DELETE FROM vamsys_pilot_connections WHERE connection = ?', [$id]);
+            }
+        });
     }
 
     private function query(string $sql, array $arguments): SQLite3Result

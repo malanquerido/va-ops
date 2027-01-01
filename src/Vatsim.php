@@ -76,6 +76,7 @@ final class Vatsim
                     'atis' => array_map(static fn (array $atis): array => [
                         'callsign' => $atis['callsign'] ?? '',
                         'text_atis' => $atis['text_atis'] ?? [],
+                        'atis_code' => $atis['atis_code'] ?? null,
                     ], array_filter($raw['atis'], 'is_array')),
                 ];
                 $this->cache->store('vatsim', $data, $this->liveDataMaxAgeSeconds);
@@ -120,6 +121,22 @@ final class Vatsim
 
     public function atis(string $icao, string $direction): ?string
     {
+        return self::atisEntry($this->data()['atis'], $icao, $direction)['text'] ?? null;
+    }
+
+    public static function cachedDepartureAtis(Cache $cache, string $icao, int $now, int $maxAge): array
+    {
+        $snapshot = $cache->cached('vatsim');
+        if (($snapshot['received_at'] ?? 0) <= $now - $maxAge
+            || ($snapshot['updated_at'] ?? $snapshot['received_at'] ?? 0) <= $now - $maxAge) {
+            return [];
+        }
+        $entry = self::atisEntry($snapshot['atis'] ?? [], $icao, 'dep');
+        return $entry === null ? [] : departureAtisDetails($entry['text'], $entry['code']);
+    }
+
+    private static function atisEntry(array $entries, string $icao, string $direction): ?array
+    {
         $specific = $icao . match ($direction) {
             'arr' => '_A_ATIS',
             'dep' => '_D_ATIS',
@@ -127,14 +144,14 @@ final class Vatsim
         };
         $combined = $icao . '_ATIS';
         $texts = [];
-        foreach ($this->data()['atis'] as $entry) {
+        foreach ($entries as $entry) {
             if (!in_array($entry['callsign'], [$specific, $combined], true)) {
                 continue;
             }
             $lines = $entry['text_atis'];
             $text = is_array($lines) ? implode("\n", array_filter($lines, 'is_string')) : '';
             if (trim($text) !== '') {
-                $texts[$entry['callsign']] = $text;
+                $texts[$entry['callsign']] = ['text' => $text, 'code' => $entry['atis_code'] ?? null];
             }
         }
         return $texts[$specific] ?? $texts[$combined] ?? null;
@@ -190,6 +207,47 @@ final class Vatsim
         }
         return $body;
     }
+}
+
+/** Compact weather groups from a METAR or a METAR-style ATIS. */
+function compactWeather(string $text): string
+{
+    $groups = [];
+    if (preg_match('~\b(M?\d{2})/(M?\d{2})\b~', $text, $match)) {
+        $groups = ['T' . str_replace('M', '-', $match[1]), 'D' . str_replace('M', '-', $match[2])];
+    }
+    if (preg_match('~\b([QA]\d{4})\b~', $text, $match)) {
+        $groups[] = $match[1];
+    }
+    return implode(' ', $groups);
+}
+
+function departureAtisDetails(string $text, mixed $code = null): array
+{
+    $text = strtoupper($text);
+    if (!is_string($code) || !preg_match('/^[A-Z]$/D', $code)) {
+        $alphabet = explode(' ', 'ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL INDIA JULIETT KILO LIMA MIKE NOVEMBER OSCAR PAPA QUEBEC ROMEO SIERRA TANGO UNIFORM VICTOR WHISKEY XRAY YANKEE ZULU');
+        preg_match_all('/\b(?:INFO(?:RMATION)?|ATIS(?:\s+INFO(?:RMATION)?)?)\s*[:=-]?\s*([A-Z]+)\b/', $text, $matches);
+        $letters = [];
+        foreach ($matches[1] as $word) {
+            $word = ['ALFA' => 'ALPHA', 'JULIET' => 'JULIETT'][$word] ?? $word;
+            if (strlen($word) === 1 || in_array($word, $alphabet, true)) {
+                $letters[$word[0]] = true;
+            }
+        }
+        $code = count($letters) === 1 ? array_key_first($letters) : null;
+    }
+    $runways = atisRunways($text, 'dep');
+    $normalized = preg_replace(['~\bQNH\s*[:=]?\s*(\d{4})\b~', '~\bALTIMETER\s*[:=]?\s*(\d{2})\.?(\d{2})\b~'],
+        ['Q$1', 'A$1$2'], $text) ?? $text;
+    preg_match_all('/\b[QA]\d{4}\b/', $normalized, $pressures);
+    $pressure = array_values(array_unique($pressures[0]));
+    // Only decode a METAR-style temperature/dewpoint pair directly followed by pressure, never a runway pair.
+    $weather = count($pressure) === 1
+        ? (preg_match('~\bM?\d{2}/M?\d{2}\s+[QA]\d{4}\b~', $normalized, $match) ? compactWeather($match[0]) : $pressure[0])
+        : '';
+    return array_filter(['runway' => $runways === 'BY ATC' ? null : $runways,
+        'atis' => $code === null ? null : 'INFO ' . $code, 'atis_weather' => $weather]);
 }
 
 function atisTransitionLevel(string $atis): ?string

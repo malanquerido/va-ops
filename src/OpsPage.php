@@ -85,6 +85,17 @@ function beginPage(string $base = '', bool $pilotOAuth = false): void
     echo '<h1>', escape($name), '</h1></header>';
 }
 
+function renderHeading(string $title, ?int $updated = null, ?string $id = null): void
+{
+    echo '<header class="heading"><h2 tabindex="-1"', $id === null ? '' : ' id="' . escape($id) . '"',
+        '>', escape($title), '</h2>';
+    if ($updated !== null) {
+        $time = gmdate('H:i', $updated);
+        echo '<time class="muted" data-updated-time datetime="', $time, '" title="Last updated (UTC)">', $time, ' UTC</time>';
+    }
+    echo '</header>';
+}
+
 function endPage(string ...$scripts): never
 {
     ['name' => $name, 'links' => $links] = opsAppearance();
