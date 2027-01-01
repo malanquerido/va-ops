@@ -13,7 +13,7 @@ final class ActiveFlights
 
     public function __construct(
         private Cache $cache,
-        private int $liveDataMaxAgeSeconds = 300,
+        private int $liveDataMaxAgeSeconds = Config::DEFAULT_LIVE_DATA_MAX_AGE_SECONDS,
         private ?DeliveryState $delivery = null
     )
     {

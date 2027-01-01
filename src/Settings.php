@@ -26,10 +26,10 @@ final class Settings
         'HELP' => 'List of commands',
     ];
     public const TELEX_TEXT = [
-        'HELP' => ['text' => '', 'limit' => 24],
-        'LOGON' => ['text' => 'LOGON OK.', 'limit' => 24],
-        'arr_remark' => ['text' => 'THANKS FOR FLYING.', 'limit' => 48],
-        'dep_remark' => ['text' => 'CHECK TRACKING.', 'limit' => 48],
+        'HELP' => ['text' => '', 'limit' => Hoppie::TELEX_LINE_WIDTH],
+        'LOGON' => ['text' => 'LOGON OK.', 'limit' => Hoppie::TELEX_LINE_WIDTH],
+        'arr_remark' => ['text' => 'THANKS FOR FLYING.', 'limit' => 2 * Hoppie::TELEX_LINE_WIDTH],
+        'dep_remark' => ['text' => 'CHECK TRACKING.', 'limit' => 2 * Hoppie::TELEX_LINE_WIDTH],
     ];
     public const AUTOMATIC_TELEX = [
         'callsign_notice' => 'callsign mismatch notice',

@@ -252,7 +252,7 @@ function renderTemplateSettings(string $url, string $csrf, array $templates): vo
     }
     echo '</select></label><div class="template-fields settings-fields">',
         '<label>Title<input name="title" maxlength="80" required value="', escape($selected['title'] ?? ''), '"></label>',
-        '<label>Text<textarea class="telex-text" name="body" cols="24" rows="4" maxlength="',
+        '<label>Text<textarea class="telex-text" name="body" cols="', Hoppie::TELEX_LINE_WIDTH, '" rows="4" maxlength="',
         OpsLog::manualTelexBodyLimit(false), '" required>',
         escape($selected['body'] ?? ''), '</textarea></label>',
         '<div class="button-row"><button name="setting" value="save_template">Save template</button>',

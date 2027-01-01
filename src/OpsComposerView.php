@@ -110,7 +110,7 @@ function renderComposer(
         '<div class="composer-message"><label for="telex-message">Message</label><div class="telex-frame telex-text">',
         '<div class="telex-fixed">', escape(telexHeading($target['station'])), '</div>',
         '<textarea class="telex-editor" id="telex-message" name="message" data-framed="true" rows="1"',
-        ' cols="24" spellcheck="false" maxlength="', OpsLog::manualTelexBodyLimit($usesSi, $target['station']),
+        ' cols="', Hoppie::TELEX_LINE_WIDTH, '" spellcheck="false" maxlength="', OpsLog::manualTelexBodyLimit($usesSi, $target['station']),
         '" required></textarea>',
         '<div class="telex-fixed">END</div></div></div></div>',
         '<p class="muted composer-route">', escape($via ? 'Via ' . implode(' · ', $via) : $disabledReason), '</p>',

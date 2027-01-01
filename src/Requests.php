@@ -56,7 +56,8 @@ final class Requests
         $receivedAt = time();
         $requests = [];
         $company = array_filter($messages, fn (array $message) =>
-            $message['from'] !== 'ACARS' && $this->isCompanyCallsign($message['from']));
+            $message['from'] !== 'ACARS' && $this->isCompanyCallsign($message['from'])
+            && ($message['type'] !== 'telex' || trim($message['text']) !== ''));
         foreach ($this->limits->incoming(array_map(self::classify(...), $company), $receivedAt) as $message) {
             $from = $message['from'];
             $command = $message['command'];
@@ -221,7 +222,7 @@ final class Requests
         $text = $alreadyOnline ? $onlineText : $this->settings->telexText('LOGON');
         if ($this->settings->telexEnabled('HELP')) {
             $hint = 'SEND *HELP*';
-            $text .= (strlen($text . ' ' . $hint) <= 24 ? ' ' : "\n") . $hint . "\nFOR AVAIL COMMANDS.";
+            $text .= (strlen($text . ' ' . $hint) <= Hoppie::TELEX_LINE_WIDTH ? ' ' : "\n") . $hint . "\nFOR AVAIL COMMANDS.";
         }
         $body = frameTelex($station, $text, 'SYSINFO');
         if (isset($logon['id'])) {
@@ -401,7 +402,7 @@ final class Requests
     {
         try {
             return self::pages($station, 'METAR', 'METAR ' . $icao,
-                explode("\n", wrapTelexText($this->vatsim->metar($icao), 24)));
+                explode("\n", wrapTelexText($this->vatsim->metar($icao), Hoppie::TELEX_LINE_WIDTH)));
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
             return [frameTelex($station, "METAR NOT AVAILABLE\nFOR {$icao}.", 'METAR')];
@@ -626,7 +627,7 @@ final class Requests
         };
         $maxPages = count($lines);
         $pageOverhead = $inlinePageNumber ? strlen(frameTelex($station, $pageTitle($maxPages, $maxPages), $type))
-            : strlen(frameTelex($station, $title, $type)) + 24;
+            : strlen(frameTelex($station, $title, $type)) + Hoppie::TELEX_LINE_WIDTH;
         $size = $pageOverhead;
         foreach ($lines as $line) {
             $length = strlen($line) + 1;

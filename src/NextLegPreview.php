@@ -12,7 +12,7 @@ final class NextLegPreview
         private Cache $cache,
         private Vamsys $operations,
         private NextLeg $next,
-        private int $liveDataMaxAgeSeconds = 300,
+        private int $liveDataMaxAgeSeconds = Config::DEFAULT_LIVE_DATA_MAX_AGE_SECONDS,
     ) {
     }
 
@@ -103,28 +103,13 @@ final class NextLegPreview
         ];
     }
 
+    /** @param 'aircraft'|'airport'|'fleet' $kind */
     private function reference(string $kind, mixed $id, mixed $fleetId = null): array
     {
-        if (!validBookingId($id) || ($kind === 'aircraft' && !validBookingId($fleetId))) {
-            return [];
-        }
-        $key = "vamsys-booking-reference:{$kind}:{$id}" . ($kind === 'aircraft' ? ':' . $fleetId : '');
-        $cached = $this->cache->cached($key);
-        if ($cached !== null) {
-            return $cached;
-        }
         try {
-            $record = match ($kind) {
-                'aircraft' => $this->operations->bookingAircraft((string) $fleetId, (string) $id),
-                'airport' => $this->operations->bookingReference('airport', (string) $id),
-                'fleet' => $this->operations->bookingReference('fleet', (string) $id),
-                default => [],
-            };
+            return $this->operations->cachedBookingReference($kind, $id, $fleetId);
         } catch (ApiFailure) {
             return [];
         }
-        $fields = array_intersect_key($record, ['icao' => true, 'registration' => true, 'code' => true, 'name' => true]);
-        $this->cache->store($key, $fields, $fields === [] ? 300 : 3600);
-        return $fields;
     }
 }

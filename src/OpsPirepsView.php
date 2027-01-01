@@ -392,7 +392,7 @@ function renderPirepClaimSubmission(array $claim, string $id): void
         }
         echo '</ul>';
     }
-    echo '<p><a href="https://vamsys.io/orwell/flight-centre/pireps/', rawurlencode($id),
+    echo '<p class="muted"><a href="https://vamsys.io/orwell/flight-centre/pireps/', rawurlencode($id),
         '/review" target="_blank" rel="noopener noreferrer">View attachments in Orwell</a></p>';
     echo '</section>';
 }

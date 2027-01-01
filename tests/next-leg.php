@@ -378,6 +378,14 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
     $bookingUrl = 'https://vamsys.io/phoenix/flight-center/booking/101';
     expect(is_array($flight) && $flight['booking_url'] === $bookingUrl, 'Open the displayed pilot booking in Phoenix.');
     expect($flight['has_ofp'] === true, 'Check the linked OFP of the selected confirmed NEXT booking.');
+    $remaining = 0;
+    $calls = count($http->calls);
+    expect($operations->cachedBookingReference('airport', 14, remaining: $remaining) === ['icao' => 'EDDH']
+        && $operations->cachedBookingReference('fleet', 24, remaining: $remaining) === ['code' => 'A320']
+        && $operations->cachedBookingReference('airport', 999, remaining: $remaining) === []
+        && $remaining === 0 && count($http->calls) === $calls,
+        'Share cached pilot references with the worker even when its request budget is exhausted.');
+
     $render = static function (?array $nextFlight, bool $connected = true, bool $unavailable = false): string {
         ob_start();
         renderNextLegFlight($nextFlight, $connected, true, $unavailable);
@@ -385,12 +393,12 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
     };
     $vatsim = $render($flight);
     expect(str_contains($vatsim, '<dt>Callsign</dt><dd>EXV1234</dd>')
-        && str_contains($vatsim, 'href="' . $bookingUrl . '">Open vAMSYS booking</a>')
+        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="' . $bookingUrl . '">Open vAMSYS booking</a>')
         && str_contains($vatsim, '<dt>STD</dt><dd>' . gmdate('Hi', $now + 1800) . 'Z</dd>')
         && str_contains($vatsim, '<dt>STA</dt><dd>' . gmdate('Hi', $now + 5400) . 'Z</dd>')
-        && str_contains($vatsim, 'https://dispatch.simbrief.com/home')
+        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home"')
         && !str_contains($vatsim, 'https://my.vatsim.net/pilots/flightplan')
-        && str_contains($vatsim, 'https://vats.im/vdgs') && !str_contains($vatsim, 'https://fpl.ivao.aero'),
+        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://vats.im/vdgs"') && !str_contains($vatsim, 'https://fpl.ivao.aero'),
         'Show compact UTC times and relevant tools without an unpopulated filing link.');
     $ivao = $render(['network' => 'ivao'] + $flight);
     expect(!str_contains($ivao, 'https://fpl.ivao.aero') && !str_contains($ivao, 'https://vats.im/vdgs')

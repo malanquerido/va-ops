@@ -94,7 +94,7 @@ function handleOpsSignIn(Config $config, OpsAccess $access, string $method, stri
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
         $scope = $config->pilotScope();
-        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600, 'scope' => $scope];
+        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + PilotOAuth::AUTHORIZATION_TTL_SECONDS, 'scope' => $scope];
         redirect($access->authorize($state, $verifier, $scope));
     }
     if ($method === 'GET' && (isset($_GET['code']) || isset($_GET['error']) || isset($_GET['state']))) {

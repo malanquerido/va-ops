@@ -11,7 +11,6 @@ final class OpsAccess
     public const SESSION_LIFETIME = 86400;
     private const SESSION_IDLE_SECONDS = 43200;
     public const ACTOR_CACHE_SECONDS = 120;
-    private const REFRESH_MARGIN = 60;
     private const TOKEN_FIELDS = ['token' => true, 'refresh_token' => true];
     private PilotOAuth $oauth;
     private VamsysTokenCipher $cipher;
@@ -109,7 +108,7 @@ final class OpsAccess
         }
         $tokenExpires = $session['token_expires'] ?? $expires;
         $refreshToken = $session['refresh_token'] ?? null;
-        if ($tokenExpires > $now + self::REFRESH_MARGIN || $refreshToken === null) {
+        if ($tokenExpires > $now + PilotOAuth::TOKEN_REFRESH_MARGIN_SECONDS || $refreshToken === null) {
             return $tokenExpires > $now ? $session : null;
         }
         try {

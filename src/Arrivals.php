@@ -409,7 +409,7 @@ function telexWithWeather(
 ): string {
     $separator = $singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n";
     $wrapField = static fn (string $field): string => $singleLine ? $field
-        : implode("\n", array_map('trim', explode("\n", wrapTelexText($field, 24))));
+        : implode("\n", array_map('trim', explode("\n", wrapTelexText($field, Hoppie::TELEX_LINE_WIDTH))));
     if ($singleLine) {
         $lines = array_map(static fn (string $line): string => preg_replace('/^([A-Z]+) {2,}/', '$1 ', trim($line)), $lines);
     }

@@ -158,7 +158,7 @@ final class NextLeg
             return null;
         }
         $token = $this->connections->pilotToken($this->oauth, $connection, $now, $force);
-        if ($token !== null && ($force || $connection['token_expires'] <= $now + 60 || $token !== $connection['token'])) {
+        if ($token !== null && ($force || $connection['token_expires'] <= $now + PilotOAuth::TOKEN_REFRESH_MARGIN_SECONDS || $token !== $connection['token'])) {
             $latest = $this->connections->connectionById($connection['connection'], $now);
             if ($latest === null || (isset($latest['scope']) && !Config::hasNextPilotScopes($latest['scope']))) {
                 return null;

@@ -14,6 +14,7 @@ final class OpsLog
     public const DEPARTURE_KEY_PREFIX = 'departure:';
     public const LOGON_KEY_PREFIX = 'logon:';
     public const DEPARTURE_WAIT_SECONDS = 7200;
+    private const ARRIVAL_CONTACT_TTL = 86400;
     private const WAITS_AT_GATE = "EXISTS (SELECT 1 FROM automatic_messages queued
         WHERE queued.message_id = m.id AND queued.delivery_key GLOB '" . self::DEPARTURE_KEY_PREFIX . "*')";
     private const UNREAD = "m.status = 'received' AND m.kind = 'manual_in' AND NOT EXISTS (
@@ -318,7 +319,7 @@ final class OpsLog
     public function awaitingContact(string $network, string $callsign, ?int $now = null): bool
     {
         $row = $this->query('SELECT waiting FROM arrival_contacts WHERE network = ? AND aircraft = ? AND landed_at > ?',
-            [$network, $callsign, ($now ?? time()) - 86400])->fetchArray(SQLITE3_NUM);
+            [$network, $callsign, ($now ?? time()) - self::ARRIVAL_CONTACT_TTL])->fetchArray(SQLITE3_NUM);
         return !empty($row[0]);
     }
 
@@ -449,7 +450,7 @@ final class OpsLog
 
     public function pruneContacts(int $now): void
     {
-        $this->query('DELETE FROM arrival_contacts WHERE landed_at <= ?', [$now - 86400]);
+        $this->query('DELETE FROM arrival_contacts WHERE landed_at <= ?', [$now - self::ARRIVAL_CONTACT_TTL]);
     }
 
     public function pruneExpiredMessages(int $now): void
@@ -564,10 +565,10 @@ final class OpsLog
 
     public static function manualTelexBodyLimit(bool $sayIntentions, string $station = 'A'): int
     {
-        return ($sayIntentions ? 128 : Hoppie::TELEX_MAX_LENGTH) - strlen(frameTelex($station, ''));
+        return ($sayIntentions ? SayIntentions::TELEX_MAX_LENGTH : Hoppie::TELEX_MAX_LENGTH) - strlen(frameTelex($station, ''));
     }
 
-    public static function validateTelex(string $text, int $max = 220, bool $allowWrap = false): string
+    public static function validateTelex(string $text, int $max = Hoppie::TELEX_MAX_LENGTH, bool $allowWrap = false): string
     {
         $text = normalizeTelex(trim(str_replace(["\r\n", "\r"], "\n", $text), "\n"));
         if (trim($text) === '' || strlen($text) > $max || preg_match('/[^\x20-\x7e\n]/', $text)) {
@@ -575,12 +576,12 @@ final class OpsLog
         }
         $lineLengths = array_map('strlen', explode("\n", $text));
         if ($allowWrap) {
-            $breaks = array_sum(array_map(static fn (int $length): int => intdiv(max(0, $length - 1), 24), $lineLengths));
+            $breaks = array_sum(array_map(static fn (int $length): int => intdiv(max(0, $length - 1), Hoppie::TELEX_LINE_WIDTH), $lineLengths));
             if (strlen($text) + $breaks > $max) {
                 throw new InvalidArgumentException("The wrapped message exceeds {$max} characters.");
             }
-        } elseif (max($lineLengths) > 24) {
-            throw new InvalidArgumentException('Use at most 24 characters per line.');
+        } elseif (max($lineLengths) > Hoppie::TELEX_LINE_WIDTH) {
+            throw new InvalidArgumentException('Use at most ' . Hoppie::TELEX_LINE_WIDTH . ' characters per line.');
         }
         return $text;
     }

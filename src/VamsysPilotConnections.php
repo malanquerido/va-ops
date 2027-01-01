@@ -110,7 +110,7 @@ final class VamsysPilotConnections
 
     public function pilotToken(PilotOAuth $oauth, array $connection, int $now, bool $force = false): ?string
     {
-        if (!$force && $connection['token_expires'] > $now + 60) {
+        if (!$force && $connection['token_expires'] > $now + PilotOAuth::TOKEN_REFRESH_MARGIN_SECONDS) {
             return $connection['token'];
         }
         // Cron and the pilot's browser share rotating refresh tokens.
@@ -119,7 +119,7 @@ final class VamsysPilotConnections
             if ($latest === null) {
                 return null;
             }
-            if ($latest['token_expires'] > $now + 60 && (!$force || $latest['token'] !== $connection['token'])) {
+            if ($latest['token_expires'] > $now + PilotOAuth::TOKEN_REFRESH_MARGIN_SECONDS && (!$force || $latest['token'] !== $connection['token'])) {
                 return $latest['token'];
             }
             try {

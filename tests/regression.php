@@ -2028,6 +2028,24 @@ function exerciseFlightPhases(Cache $cache): void
     expect($trackerLanded['landing_at'] === $now + 120, 'Use an observed SI landing when the tracker reports a landing rate.');
 }
 
+function exerciseEmptyIncomingTelex(string $directory): void
+{
+    $http = new FakeHttp(['Hoppie poll' => [
+        "ok {EXVEMPTY telex {}} {EXVEMPTY telex { \t\r\n }}",
+        'ok ' . str_repeat('{EXVEMPTY telex {}} ', 16) . '{EXVEMPTY telex {CONTACT DISPATCH}}',
+    ]]);
+    $cache = new Cache($directory);
+    $log = new OpsLog($directory);
+    $requests = new Requests(new Hoppie($http, 'fixture', ['EMPT']), new Vatsim($http, $cache), ['EXV'],
+        static fn (string $message) => throw new RuntimeException($message), new Settings($directory), $cache, $log);
+    expect($requests->poll('EMPT') && $log->history('EXVEMPTY', ['EMPT']) === [],
+        'Ignore empty and whitespace-only TELEX without recording or replying.');
+    $batch = $requests->receive('EMPT');
+    expect(array_column($batch, 'text') === ['CONTACT DISPATCH']
+        && count($log->history('EXVEMPTY', ['EMPT'])) === 1 && count($http->calls) === 2,
+        'Empty TELEX do not consume incoming limits or hide a later real message.');
+}
+
 function exerciseHoppiePollRecovery(string $directory): void
 {
     $file = $directory . '/poll-warning.log';
@@ -4570,6 +4588,7 @@ function runRegressionTests(): void
         exerciseTelexLimits($directory);
         exerciseCommandCooldowns($directory);
         exerciseHoppiePollRecovery($directory);
+        exerciseEmptyIncomingTelex($directory);
         echo "Offline regression checks passed.\n";
     } finally {
         if (is_dir($directory . '/next-leg')) {

@@ -9,7 +9,7 @@ use RuntimeException;
 function telexHeading(string $station, string $type = 'COMPANY MSG'): string
 {
     $heading = "{$type} FROM {$station}";
-    return in_array($type, ['COMPANY MSG', 'SYSINFO'], true) && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
+    return in_array($type, ['COMPANY MSG', 'SYSINFO'], true) && strlen($heading) > Hoppie::TELEX_LINE_WIDTH ? "{$type} FROM\n{$station}" : $heading;
 }
 
 function frameTelex(string $station, string $body, string $type = 'COMPANY MSG', bool $singleLine = false): string
@@ -17,7 +17,7 @@ function frameTelex(string $station, string $body, string $type = 'COMPANY MSG',
     return implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n\n", [telexHeading($station, $type), $body, 'END']);
 }
 
-function telexSentence(string $text, int $width = 24): string
+function telexSentence(string $text, int $width = Hoppie::TELEX_LINE_WIDTH): string
 {
     $text = rtrim($text);
     $last = substr(strrchr("\n" . $text, "\n"), 1);
@@ -53,6 +53,7 @@ final class Hoppie
     public const STATION_PATTERN = '/^[A-Z0-9][A-Z0-9_-]{0,15}$/D';
     public const GROUND_STATION_PATTERN = '/^[A-Z0-9][A-Z0-9_-]{2,5}$/D';
     public const TELEX_MAX_LENGTH = 220;
+    public const TELEX_LINE_WIDTH = 24;
     public const SINGLE_LINE_SEPARATOR = ' / ';
     public const VATSIM = 'hoppie';
     public const IVAO = 'hoppie-ivao';
@@ -96,7 +97,7 @@ final class Hoppie
         private string $logon,
         private array $stations,
         private ?Cache $cache = null,
-        private int $presenceTtl = 300,
+        private int $presenceTtl = Config::DEFAULT_LIVE_DATA_MAX_AGE_SECONDS,
         private string $network = self::VATSIM,
         private ?HoppieThrottle $throttle = null,
     ) {

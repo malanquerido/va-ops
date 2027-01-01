@@ -43,7 +43,7 @@ function beginVamsysConsent(Config $config, PilotOAuth $oauth, ?array $actor = n
     $state = VAMSYS_CONSENT_STATE_PREFIX . bin2hex(random_bytes(32));
     $verifier = bin2hex(random_bytes(32));
     unset($_SESSION['connection']);
-    $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600,
+    $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + PilotOAuth::AUTHORIZATION_TTL_SECONDS,
         'pilot' => $actor['id'] ?? null, 'airline' => $actor['airline'] ?? null, 'from_settings' => $actor !== null && $returnToSettings];
     redirect($oauth->authorize($state, $verifier, Config::nextPilotScope()));
 }
@@ -155,7 +155,9 @@ function renderVamsysConnection(
         http_response_code(404);
     }
     beginPage('/', pilotOAuth: true);
-    echo '<section class="access-portal pilot-connection" aria-labelledby="access-title"><h2 id="access-title">Pilot identity &amp; booking access</h2>';
+    $refresh = $connected && $enabled && $error === '';
+    echo '<section class="access-portal pilot-connection" aria-labelledby="access-title"',
+        $refresh ? ' data-pilot-refresh data-refresh-seconds="' . Settings::DEFAULT_REFRESH_SECONDS . '"' : '', '><h2 id="access-title">Pilot identity &amp; booking access</h2>';
     $example = '<code class="telex-text">NEXT EDDF</code>';
     $missingIds = $networkIds === null ? [] : array_keys(array_filter($networkIds, static fn (?string $id): bool => $id === null));
     if ($error !== '') {
@@ -194,7 +196,7 @@ function renderVamsysConnection(
             '<input type="hidden" name="csrf" value="', escape($csrf), '">';
         if ($connected) {
             if ($missingIds !== []) {
-                echo '<a class="button nav-button" rel="noreferrer" href="', escape(NextLeg::NETWORK_SETTINGS_URL), '">Set network ID</a>';
+                echo '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="', escape(NextLeg::NETWORK_SETTINGS_URL), '">Set network ID</a>';
             }
             if ($reconnect && $enabled) {
                 echo '<button type="submit" name="action" value="reconnect">Reconnect</button>';
@@ -209,7 +211,7 @@ function renderVamsysConnection(
         echo '<p>Once connected, send ', $example, ' by TELEX while airborne to book your next leg to EDDF.</p>';
     }
     echo '<p class="access-back"><a href="/">Back to OPS home</a></p></div></div></section>';
-    endPage();
+    endPage(...($refresh ? ['ops-feedback.js', 'ops.js'] : []));
 }
 
 function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, bool $previewUnavailable): void
@@ -248,11 +250,11 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
     }
     $bookingUrl = $flight['booking_url'] ?? 'https://vamsys.io/phoenix/flight-center/book';
     echo '<div class="button-row">',
-        '<a class="button nav-button" rel="noreferrer" href="', escape($bookingUrl), '">',
+        '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="', escape($bookingUrl), '">',
         $flight !== null ? 'Open vAMSYS booking' : ($enabled && !$previewUnavailable ? 'Create booking' : 'Open vAMSYS'), '</a>',
-        '<a class="button nav-button" rel="noreferrer" href="https://dispatch.simbrief.com/home">SimBrief</a>';
+        '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home">SimBrief</a>';
     if ($network === 'vatsim') {
-        echo '<a class="button nav-button" rel="noreferrer" href="https://vats.im/vdgs">VDGS</a>';
+        echo '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="https://vats.im/vdgs">VDGS</a>';
     }
     echo '</div>';
     if ($network === 'vatsim') {

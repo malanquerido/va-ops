@@ -11,6 +11,7 @@ final class Config
     private const OPS_PILOT_SCOPES = ['identity:basic', 'pilot:read'];
     private const BOOKING_PILOT_SCOPES = [...self::OPS_PILOT_SCOPES, 'flights:read', 'flights:write'];
     private const NEXT_PILOT_SCOPES = [...self::BOOKING_PILOT_SCOPES, 'identity:networks'];
+    public const DEFAULT_LIVE_DATA_MAX_AGE_SECONDS = 300;
     public const DATA_DIRECTORY = 'data';
     public const VAMSYS_CONNECTION_PATH = '/vamsys';
     public const OPS_PILOT_PATTERN = '/^(?:[1-9][0-9]{0,19}|[A-Z][A-Z0-9_-]*)$/D';

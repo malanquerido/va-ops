@@ -100,9 +100,7 @@ final class BookingBoard
                     // Anchor a UTC clock time once so expired bookings cannot reappear the next day.
                     $reference = FlightPhase::timestamp($booking['created_at'] ?? null) ?? ($observations[$id]['seen'] ?? $now);
                     $observations[$id] ??= ['seen' => $reference];
-                    $day = intdiv($reference, 86400) * 86400;
-                    $secondOfDay = (int) substr($eobt, 0, 2) * 3600 + (int) substr($eobt, 2, 2) * 60;
-                    $scheduledAt = $reference + (($day + $secondOfDay - $reference + 129600) % 86400) - 43200;
+                    $scheduledAt = FlightForecast::nearestUtcClock($eobt, $reference);
                 }
                 $details = [
                     'callsign' => $callsign, 'departure' => icaoCode($departure['icao'] ?? null),
@@ -132,23 +130,8 @@ final class BookingBoard
     /** @param 'pilot'|'airport'|'fleet' $kind */
     private function reference(string $kind, mixed $id, Closure $report): array
     {
-        if (!validBookingId($id)) {
-            return [];
-        }
-        $key = 'vamsys-booking-reference:' . $kind . ':' . $id;
-        $cached = $this->cache->cached($key);
-        if ($cached !== null) {
-            return $cached;
-        }
-        if ($this->remainingReferences < 1) {
-            return [];
-        }
-        $this->remainingReferences--;
         try {
-            $data = $this->vamsys->bookingReference($kind, (string) $id);
-            $fields = array_intersect_key($data, ['icao' => true, 'code' => true, 'username' => true, 'name' => true]);
-            $this->cache->store($key, $fields, $fields === [] ? 300 : 86400);
-            return $fields;
+            return $this->vamsys->cachedBookingReference($kind, $id, remaining: $this->remainingReferences);
         } catch (ApiFailure $error) {
             $this->remainingReferences = 0;
             $report($error->getMessage(), $error);

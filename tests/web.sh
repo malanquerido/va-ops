@@ -466,6 +466,7 @@ for id in 105 106 107 108; do
   grep -qF '>Manual<' "$dir/body"
   grep -qF "https:\/\/vamsys.io\/orwell\/flight-centre\/pireps\/$id\/review" "$dir/body"
   grep -qF '>View attachments in Orwell<\/a>' "$dir/body"
+  grep -qF '<p class=\"muted\"><a href=\"https:\/\/vamsys.io\/orwell' "$dir/body"
   case "$id" in
     105) grep -qF '2h 00m (VATSIM estimate)' "$dir/body"
          grep -qF 'data-claim-hours=\"2\" data-claim-minutes=\"0\"' "$dir/body"
@@ -596,6 +597,7 @@ grep -qF 'class="button-row" method="post"' "$dir/body"
 grep -qF 'class="access-options access-options-single"' "$dir/body"
 grep -qF 'class="access-portal pilot-connection" aria-labelledby="access-title"><h2 id="access-title">Pilot identity &amp; booking access</h2>' "$dir/body"
 grep -qF 'name="action" value="allow">Authenticate</button></form><p>Once connected,' "$dir/body"
+if grep -qF 'data-pilot-refresh' "$dir/body"; then exit 1; fi
 if grep -qF '<h3>Next flight</h3>' "$dir/body"; then exit 1; fi
 if grep -qF 'https://dispatch.simbrief.com/home' "$dir/body"; then exit 1; fi
 grep -q 'href="/ops.css?' "$dir/body"
@@ -619,7 +621,7 @@ pilot_cookie=$(sed -nE 's/^Set-Cookie: (vaops_vamsys=[^;]*);.*/\1/p' "$dir/heade
 [[ $(request 'vamsys?secure' -b "$pilot_cookie") == 200 ]]
 grep -q 'Connection established' "$dir/body"
 grep -qF 'Your vAMSYS profile has no VATSIM or IVAO ID.' "$dir/body"
-grep -qF 'href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 if grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF' "$dir/body"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "$pilot_cookie") == 401 ]]
 grep -qF '>Verify pilot identity</a>' "$dir/body"
@@ -656,11 +658,13 @@ grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF</code> by TELE
 grep -qF '<div class="access-options"><div class="access-option"><h3>Next flight</h3>' "$dir/body"
 grep -qF '<dt>Callsign</dt><dd>—</dd>' "$dir/body"
 grep -qF 'Your next booking will appear here once created.' "$dir/body"
+grep -qF 'data-pilot-refresh data-refresh-seconds="60"' "$dir/body"
+grep -qF 'src="ops.js?' "$dir/body"
 grep -qF 'Your vAMSYS profile has no IVAO ID.' "$dir/body"
-grep -qF 'href="https://vamsys.io/phoenix/flight-center/book">Create booking</a>' "$dir/body"
-grep -qF 'href="https://dispatch.simbrief.com/home">SimBrief</a>' "$dir/body"
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/phoenix/flight-center/book">Create booking</a>' "$dir/body"
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home">SimBrief</a>' "$dir/body"
 if grep -qF 'https://vats.im/vdgs' "$dir/body"; then exit 1; fi
-grep -qF 'href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 grep -qF 'name="action" value="disconnect">Disconnect</button>' "$dir/body"
 [[ $(request 'vamsys?secure&booking-unavailable' -b "vaops_vamsys=$vamsys_session") == 200 ]]
 grep -qF 'Booking details are temporarily unavailable.' "$dir/body"
