@@ -9,6 +9,7 @@
 ### Changed
 
 - **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a compact panel.
+- **Manual claims** — Prefill hours and minutes from claimed times when confirmed network observations are unavailable and link directly to the Orwell review.
 - **Pilot overview** — View the current ground booking until take-off, then the next booking (manual or TELEX), with OFP status and flight preparation links.
 - **Scheduled flights** — Current bookings remain eligible for display for four hours after STD in OPS, the public widget and the pilot overview.
 - **Pilot messages** — Standalone logon acknowledgements distinguish already-online callsigns and include a `HELP` hint when enabled. Command references use asterisks. Departure and arrival remarks have shorter defaults.

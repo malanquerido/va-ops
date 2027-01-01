@@ -311,13 +311,17 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
     $claim = ($report['type'] ?? null) === 'claim';
     $claimData = $claim && is_array($report['claim'] ?? null) ? $report['claim'] : [];
     $observedTime = $duration === null ? null : pirepDuration($duration['seconds']) . ' (' . $duration['network'] . ' estimate)';
+    $departure = FlightPhase::timestamp($claimData['departure_time'] ?? null);
+    $arrival = FlightPhase::timestamp($claimData['arrival_time'] ?? null);
+    $claimedSeconds = $departure !== null && $arrival !== null && $arrival > $departure ? $arrival - $departure : null;
+    $awardSeconds = $duration['seconds'] ?? $claimedSeconds;
     echo '<div data-pirep-id="', escape($id), '" data-revision="', pirepRevision($report), '"';
     if ($claim) {
         echo ' data-pirep-claim';
-        if ($duration !== null && $duration['seconds'] >= 0) {
-            $hours = intdiv($duration['seconds'], 3600);
+        if ($awardSeconds !== null && $awardSeconds >= 0) {
+            $hours = intdiv($awardSeconds, 3600);
             if ($hours <= PIREP_CLAIM_MAX_HOURS) {
-                echo ' data-claim-hours="', $hours, '" data-claim-minutes="', intdiv($duration['seconds'] % 3600, 60), '"';
+                echo ' data-claim-hours="', $hours, '" data-claim-minutes="', intdiv($awardSeconds % 3600, 60), '"';
             }
         }
     }
@@ -342,10 +346,13 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
         'Flight time' => pirepDuration($report['flight_length'] ?? null),
         ...($claim && isset($report['credited_time']) ? ['Credited time' => pirepDuration($report['credited_time'])] : []),
         ...($observedTime !== null ? ['Observed flight time' => $observedTime] : []),
+        ...($claim && $observedTime === null && $claimedSeconds !== null ? ['Claimed elapsed time' => pirepDuration($claimedSeconds)] : []),
         'Block time' => pirepDuration($report['block_length'] ?? null),
     ]);
     echo '</div>';
-    renderPirepClaimSubmission($claimData);
+    if ($claim) {
+        renderPirepClaimSubmission($claimData, $id);
+    }
     if ($reviewEnabled && pirepReviewable($report)) {
         echo '<div class="message-action-buttons pirep-decision-buttons">';
         renderPirepDecisionButtons($id, pirepApprovalBlocker($report, $actor));
@@ -368,13 +375,10 @@ function renderPirepDetail(array $report, array $actor, bool $reviewEnabled, ?ar
     echo '</div>';
 }
 
-function renderPirepClaimSubmission(array $claim): void
+function renderPirepClaimSubmission(array $claim, string $id): void
 {
     $message = trim(field($claim, 'message'));
     $proof = is_array($claim['proof'] ?? null) ? $claim['proof'] : [];
-    if ($message === '' && $proof === []) {
-        return;
-    }
     echo '<section class="flight-info-plan" aria-label="Claim submission"><h3>Claim submission</h3>';
     if ($message !== '') {
         echo '<p>', nl2br(escape($message)), '</p>';
@@ -388,9 +392,8 @@ function renderPirepClaimSubmission(array $claim): void
         }
         echo '</ul>';
     }
-    if (count($links) < count($proof)) {
-        echo '<p class="muted">See Orwell for the remaining proof attachments.</p>';
-    }
+    echo '<p><a href="https://vamsys.io/orwell/flight-centre/pireps/', rawurlencode($id),
+        '/review" target="_blank" rel="noopener noreferrer">View attachments in Orwell</a></p>';
     echo '</section>';
 }
 

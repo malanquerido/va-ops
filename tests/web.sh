@@ -130,7 +130,13 @@ function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?a
     if ($action === '') {
         $claim = $reports[$id]['type'] === 'claim' ? ['claim' => [
             'message' => '<b>Manual flight evidence</b>',
-            'departure_time' => '2025-01-27T15:00:00Z', 'arrival_time' => '2025-01-27T17:00:00Z',
+            'departure_time' => $id === '107' ? '2025-01-26T23:35:00Z' : '2025-01-27T15:00:00Z',
+            'arrival_time' => match (true) {
+                isset($_GET['invalid-claim']) => '2025-01-26T12:00:00Z',
+                $id === '105' => '2025-01-27T16:35:00Z',
+                $id === '107' => '2025-01-27T00:12:00Z',
+                default => '2025-01-27T17:00:00Z',
+            },
             'proof' => ['https://example.com/claim-proof', 'storage/other-attachment'],
         ]] : [];
         return ['data' => $reports[$id] + $claim];
@@ -458,17 +464,22 @@ PHP
 for id in 105 106 107 108; do
   [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
   grep -qF '>Manual<' "$dir/body"
+  grep -qF "https:\/\/vamsys.io\/orwell\/flight-centre\/pireps\/$id\/review" "$dir/body"
+  grep -qF '>View attachments in Orwell<\/a>' "$dir/body"
   case "$id" in
     105) grep -qF '2h 00m (VATSIM estimate)' "$dir/body"
          grep -qF 'data-claim-hours=\"2\" data-claim-minutes=\"0\"' "$dir/body"
          grep -qF '&lt;b&gt;Manual flight evidence&lt;\/b&gt;' "$dir/body"
-         grep -qF 'https:\/\/example.com\/claim-proof' "$dir/body"
-         grep -qF 'See Orwell for the remaining proof attachments.' "$dir/body" ;;
+         grep -qF 'https:\/\/example.com\/claim-proof' "$dir/body" ;;
     106) grep -qF '2h 00m (IVAO estimate)' "$dir/body" ;;
-    *) grep -qF '>0h 30m<' "$dir/body"
-       if grep -qF 'data-claim-hours' "$dir/body"; then exit 1; fi ;;
+    107) grep -qF 'Claimed elapsed time' "$dir/body"
+         grep -qF 'data-claim-hours=\"0\" data-claim-minutes=\"37\"' "$dir/body" ;;
+    108) grep -qF 'Claimed elapsed time' "$dir/body"
+         grep -qF 'data-claim-hours=\"2\" data-claim-minutes=\"0\"' "$dir/body" ;;
   esac
 done
+[[ $(request "$pirep_fixture&action=pirep-detail&id=108&invalid-claim" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+if grep -qF 'data-claim-hours' "$dir/body"; then exit 1; fi
 
 # Claims use their own decision endpoints and the reviewer supplies the full award.
 [[ $(request "$pirep_fixture&action=pirep-detail&id=105" -b "$cookie" -H 'Accept: application/json') == 200 ]]

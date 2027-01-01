@@ -62,7 +62,7 @@ For automatic TELEX timing and delivery conditions, see the [Automated Operation
 
 **Weather.** FLT INFO and the `METAR` TELEX command share a five-minute weather refresh interval per airport. If refresh fails, the last successful report is marked cached and can be shown for up to 30 minutes from retrieval.
 
-**PIREPs.** The worker checks the review queue every five minutes. List results are shared for five minutes. **Clear filters** asks for a fresh result when the unfiltered cache is older than 30 seconds. Opening a report refreshes the list if its status changed. Review actions check the report live and refresh the list after submission. During an outage, OPS can serve the last successful results for up to 30 minutes and shows their fetch time. A manual claim can use matched take-off and landing observations for 24 hours after landing. The elapsed time includes any offline gap from a confirmed reconnect.
+**PIREPs.** The worker checks the review queue every five minutes. List results are shared for five minutes. **Clear filters** asks for a fresh result when the unfiltered cache is older than 30 seconds. Opening a report refreshes the list if its status changed. Review actions check the report live and refresh the list after submission. During an outage, OPS can serve the last successful results for up to 30 minutes and shows their fetch time. A manual claim can use matched take-off and landing observations for 24 hours after landing. The observed elapsed time includes any offline gap from a confirmed reconnect. Without confirmed observations, valid claimed departure and arrival timestamps provide the editable time suggestion.
 
 ## `NEXT` diagnostics
 

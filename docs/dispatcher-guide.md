@@ -62,7 +62,7 @@ Open **Details** for flight and block times, points, comments and flight log. In
 
 1. On a Pending review report select **Review**. Choose Accept, Request pilot reply or Reject.
 2. Enter a comment for every decision and confirm. OPS adds your vAMSYS username. Request pilot reply changes the status to Awaiting pilot and blocks new bookings until the pilot replies.
-3. For a report marked Manual, inspect evidence and proof links. To accept it, confirm awarded hours, minutes and points. OPS can prefill elapsed time from confirmed network observations; verify against evidence, especially if the flight reconnected.
+3. For a report marked Manual, inspect evidence and proof links, or select **View attachments in Orwell** to open the report in Orwell. To accept it, confirm awarded hours, minutes and points. OPS prefills elapsed time from confirmed network observations when available, otherwise from the claimed departure and arrival (labelled Claimed elapsed time). Verify against the evidence, especially if the flight reconnected. Points require a manual award.
 
 An administrator can accept their own report or claim. Dispatchers require another eligible reviewer to approve a report they filed. If a pending report only shows Details, ask an administrator to check permissions and API scopes. See [PIREP review settings](admin-guide.md#pireps).
 
