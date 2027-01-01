@@ -76,7 +76,9 @@ final class Requests
                 type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt,
                 expiresAt: $command === 'NEXT' ? $receivedAt + NextLegStore::BOOKING_TTL : null);
             $requests[] = $message + ['enabled' => $enabled,
-                'logon_reply' => $enabled && $command === 'LOGON'];
+                'logon_reply' => $enabled && $command === 'LOGON',
+                'already_online' => $enabled && $command === 'LOGON'
+                    && $this->hoppie->cachedPresence($station, $from) === 'online'];
         }
         return $requests;
     }
@@ -131,7 +133,8 @@ final class Requests
         foreach ($batches as $station => $messages) {
             foreach ($messages as $message) {
                 if ($message['logon_reply'] && !$this->hoppie->awaitingContact($message['from'])) {
-                    $logons[$message['from']] ??= ['station' => $station, 'aircraft' => $message['from']];
+                    $logons[$message['from']] ??= ['station' => $station, 'aircraft' => $message['from'],
+                        'already_online' => $message['already_online'] ?? false];
                 }
             }
         }
@@ -212,7 +215,10 @@ final class Requests
     {
         $station = $logon['station'];
         $aircraft = $logon['aircraft'];
-        $text = $this->settings->telexText('LOGON');
+        $onlineText = 'LINK ACTIVE.';
+        $alreadyOnline = $logon['already_online'] ?? str_starts_with($logon['body'] ?? '',
+            telexHeading($station, 'SYSINFO') . "\n\n" . $onlineText);
+        $text = $alreadyOnline ? $onlineText : $this->settings->telexText('LOGON');
         if ($this->settings->telexEnabled('HELP')) {
             $hint = 'SEND *HELP*';
             $text .= (strlen($text . ' ' . $hint) <= 24 ? ' ' : "\n") . $hint . "\nFOR AVAIL COMMANDS.";

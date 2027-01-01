@@ -14,7 +14,7 @@ Select **Sign in to dispatch** on the OPS home page and sign in with an approved
 
 - **Filter the board.** Select an overview count for scheduled or airborne flights, Flight Watch or tight connections. **Open delays** goes to ACARS. Use column headings on desktop or **Sort by** on mobile.
 - **Open FLT INFO.** View route, flight times, weather, network links and onward options. Hover or tap a time for its source and meaning. If the briefing fails to load, select **Retry**. Origin and destination weather load separately.
-- **Read network indicators.** A check means online, a cross offline, a grey question mark unknown. A yellow question mark indicates an uncertain match or incomplete live reports. The tooltip explains the status and latest observation when available. Tap an unlinked indicator on a touchscreen. When VATSIM or IVAO is active, the board shows that ATC network. Standalone ATC connections appear once a flight plan is available.
+- **Read network indicators.** A check means online, a cross offline, a grey question mark unknown. A yellow question mark indicates an uncertain match or incomplete live reports. The tooltip explains the status, latest observation and individual network callsign when available. Tap an unlinked indicator on a touchscreen. When VATSIM or IVAO is active, the board shows that ATC network. Standalone ATC connections appear once a flight plan is available.
 - **Contact crews.** Select **TELEX** for a reachable callsign to view its recent messages or contact the crew.
 
 See [Flight matching](flight-matching.md) and [Flight times and forecasts](technical-documentation.md#flight-times-and-forecasts).

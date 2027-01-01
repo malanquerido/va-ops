@@ -231,7 +231,8 @@ function renderFlightConnections(string $callsign, array $flight, array $sources
     ];
 
     echo '<div class="flight-info-card"><h3>Networks</h3>';
-    renderFlightNetworks(flightNetworks($flight, $sources, $hoppie, $hoppieObservedAt), $links);
+    renderFlightNetworks(flightNetworks($flight, $sources, $hoppie, $hoppieObservedAt,
+        $hoppie === null ? null : RecipientResolver::address($callsign, $flight)), $links);
     echo '</div>';
 }
 

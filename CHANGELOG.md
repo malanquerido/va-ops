@@ -9,7 +9,8 @@
 ### Changed
 
 - **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a compact panel.
-- **Pilot messages** — Standalone logon acknowledgements include a `HELP` hint when enabled. Command references use asterisks. Departure and arrival remarks have shorter defaults.
+- **Pilot messages** — Standalone logon acknowledgements distinguish already-online callsigns and include a `HELP` hint when enabled. Command references use asterisks. Departure and arrival remarks have shorter defaults.
+- **Network indicators** — Tooltips include each known network callsign for easier comparison.
 - **Arrival information** — `ARRINFO` omits unavailable weather and times. Automatic stand updates and pilot requests use the same `STANDINFO` heading.
 - **Pilot commands** — `HELP` lists commands alphabetically. `NEXT` identity verification points to the OPS home page, and booking confirmations identify the ground station for the next flight.
 - **Documentation** — Separate guides for pilots, dispatchers, automation and administrators. Website-only tutorials stay out of the installation ZIP.

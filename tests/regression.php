@@ -194,6 +194,27 @@ function exercise(string $directory): void
     expect($nextRun->poll('EXC') && end($http->calls)['service'] === 'Hoppie poll',
         'Do not repeat login acknowledgements across workers inside the cooldown.');
 
+    $presenceHttp = new FakeHttp([
+        'Hoppie ping' => ['ok {EXC ABONLINE AB12345678901234}', 'ok {EXC ABONLINE ABNEW AB12345678901234}'],
+        'Hoppie poll' => ['ok {ABONLINE telex {LOGON}} {ABNEW telex {LOGIN}} {AB12345678901234 telex {START}}'],
+        'Hoppie telex' => ['ok', 'ok', 'ok'],
+    ]);
+    $presenceHoppie = new Hoppie($presenceHttp, 'logon-presence-fixture', ['EXC'], $cache);
+    $presenceRoutes = array_fill_keys(['ABONLINE', 'ABNEW', 'AB12345678901234'], 'EXC');
+    $presenceHoppie->refreshPresence('EXC', $presenceRoutes);
+    $presenceRequests = new Requests($presenceHoppie, new Vatsim($presenceHttp, $cache), ['AB'], $report, $settings, $cache);
+    $presenceBatch = $presenceRequests->receive('EXC');
+    // The worker refreshes presence after polling. A newly online callsign still gets LOGON OK.
+    $presenceHoppie->refreshPresence('EXC', $presenceRoutes);
+    $presenceRequests->respond(['EXC' => $presenceBatch ?? []]);
+    $presencePackets = array_column(array_column(array_filter($presenceHttp->calls,
+        static fn (array $call): bool => $call['service'] === 'Hoppie telex'), 'form'), 'packet');
+    expect($presencePackets === [
+        "SYSINFO FROM EXC\n\nLINK ACTIVE. SEND *HELP*\nFOR AVAIL COMMANDS.\n\nEND",
+        "SYSINFO FROM EXC\n\nLOGON OK. SEND *HELP*\nFOR AVAIL COMMANDS.\n\nEND",
+        "SYSINFO FROM EXC\n\nLINK ACTIVE. SEND *HELP*\nFOR AVAIL COMMANDS.\n\nEND",
+    ], 'Use cached Hoppie presence at receipt time for all LOGON aliases, including long callsigns.');
+
     $http = new FakeHttp(['Hoppie ping' => ['ok']]);
     (new Hoppie($http, 'test-logon', ['EXV']))->ping('EXV');
     expect(count($http->calls) === 1 && $http->calls[0]['form']['type'] === 'ping'
@@ -1507,7 +1528,7 @@ function exerciseScheduledMatching(Cache $cache): void
             && $public[0]['arrival_time']['kind'] === ($source === 'sayintentions' ? 'ATA' : 'ETA'),
             "$source: keep the original session and distinguish landing from gate arrival on the Arrived booking in both views.");
         expect(flightNetworks($snap['flights'][$key], $snap['sources'], null)['vamsys'] === [
-            'label' => 'vAMSYS', 'status' => 'Unknown', 'tooltip' => 'Flight is pending completion via Pegasus.',
+            'label' => 'vAMSYS', 'status' => 'Unknown', 'tooltip' => 'Flight is pending completion via Pegasus. – Callsign: ' . $callsign,
         ], "$source: explain why live Pegasus tracking is no longer shown.");
         $hoppieRoute = $source === 'ivao' ? Hoppie::IVAO : Hoppie::VATSIM;
         $ping = $hoppieRoute === Hoppie::IVAO ? 'Hoppie IVAO ping' : 'Hoppie ping';
@@ -2269,8 +2290,8 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     $requests->respond(['EXV' => $requests->receive('EXV') ?? []], board: []);
     $helpPages = array_column(array_column(array_filter(array_slice($http->calls, $firstCall),
         static fn (array $call): bool => $call['service'] === 'Hoppie telex'), 'form'), 'packet');
-    expect(array_shift($helpPages) === "SYSINFO FROM EXV\n\nGRUESSE AN BORD\nSEND *HELP*\nFOR AVAIL COMMANDS.\n\nEND",
-        'START uses the combined LOGON switch and reply text.');
+    expect(array_shift($helpPages) === "SYSINFO FROM EXV\n\nLINK ACTIVE. SEND *HELP*\nFOR AVAIL COMMANDS.\n\nEND",
+        'START uses the LOGON switch and reports previously confirmed Hoppie presence.');
     expect(count($helpPages) === 2
         && str_starts_with($helpPages[0], "SYSINFO FROM EXV\n\nACARS COMMANDS 1/2\n")
         && str_starts_with($helpPages[1], "SYSINFO FROM EXV\n\nACARS COMMANDS 2/2\n"),
@@ -2285,14 +2306,17 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     }
     $settings->setTelexEnabled('HELP', false);
     $noHelpHttp = new FakeHttp([
-        'Hoppie poll' => ['ok {EXV499 telex {LOGON}}'],
-        'Hoppie ping' => ['ok {EXV EXV499}'],
-        'Hoppie telex' => ['ok'],
+        'Hoppie poll' => ['ok {EXV498 telex {LOGON}} {EXV499 telex {LOGON}}'],
+        'Hoppie ping' => ['ok {EXV EXV498}', 'ok {EXV EXV499}'],
+        'Hoppie telex' => ['ok', 'ok'],
     ]);
     $noHelp = new Hoppie($noHelpHttp, 'fixture-without-help', ['EXV']);
+    $noHelp->refreshPresence('EXV', ['EXV498' => 'EXV']);
     (new Requests($noHelp, $vatsim, ['EXV'], $report, $settings, $cache))->poll('EXV');
-    expect(end($noHelpHttp->calls)['form']['packet'] === "SYSINFO FROM EXV\n\nLOGON OK.\n\nEND",
-        'Omit the HELP hint when the command is disabled.');
+    $noHelpPackets = array_column(array_column(array_filter($noHelpHttp->calls,
+        static fn (array $call): bool => $call['service'] === 'Hoppie telex'), 'form'), 'packet');
+    expect($noHelpPackets === ["SYSINFO FROM EXV\n\nLINK ACTIVE.\n\nEND", "SYSINFO FROM EXV\n\nLOGON OK.\n\nEND"],
+        'Omit the HELP hint for both already-online and newly online callsigns when the command is disabled.');
     $settings->setTelexEnabled('HELP', true);
     $cache->expire('vatsim');
 }
@@ -2797,6 +2821,22 @@ function exerciseActiveFlights(Cache $cache, DeliveryState $delivery, \Closure $
     expect(array_column($connections, 'status', 'label') === ['vAMSYS' => 'Online', 'VATSIM' => 'Unknown', 'Hoppie' => 'Offline'],
         'Distinguish stale data and confirmed offline status, and omit unconfigured integrations.');
     $atcSources = ['vatsim' => true, 'ivao' => true, 'vamsys' => true];
+    $different = ['vamsys' => ['callsign' => 'EXV123', 'hoppie_callsign' => 'EXV123H'],
+        'vatsim' => ['callsign' => 'EXV12A', 'observed_at' => $now],
+        'sayintentions' => ['callsign' => 'EXV123S', 'provisional' => true]];
+    $differentSources = $atcSources + ['sayintentions' => true];
+    $differentBadges = flightNetworks($different, $differentSources, 'online', $now, 'EXV123H');
+    expect(str_ends_with($differentBadges['vamsys']['tooltip'], 'Callsign: EXV123')
+        && str_ends_with($differentBadges['vatsim']['tooltip'], 'Callsign: EXV12A')
+        && str_ends_with($differentBadges['hoppie']['tooltip'], 'Callsign: EXV123H')
+        && str_ends_with($differentBadges['sayintentions']['tooltip'], 'Callsign: EXV123S')
+        && str_contains($differentBadges['sayintentions']['tooltip'], 'Provisional match.'),
+        'Show the distinct source callsigns, retaining status, timestamps and match warnings.');
+    $different['vamsys']['preview_sources']['vatsim'] = ['callsign' => 'EXV12A', 'confirmed' => true, 'waiting' => true];
+    unset($different['vatsim']);
+    $heldBadge = flightNetworks($different, $differentSources, null)['vatsim'];
+    expect($heldBadge['status'] === 'Unknown' && str_ends_with($heldBadge['tooltip'], 'Callsign: EXV12A'),
+        'Show a known held callsign without treating its position as live.');
     $warning = flightNetworks(['sayintentions' => ['position_warning' => true]], ['sayintentions' => true], null)['sayintentions'];
     expect(!empty($warning['provisional']) && str_contains($warning['tooltip'], 'remains confirmed'),
         'Explain that a position warning does not split a confirmed flight.');

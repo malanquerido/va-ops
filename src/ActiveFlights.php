@@ -153,7 +153,7 @@ final class ActiveFlights
                             continue;
                         }
                         $snapshot['flights'][$target][$owner]['preview_sources'][$source] = [
-                            'key' => $track === null ? null : $child, 'cid' => $track['cid'] ?? null,
+                            'key' => $track === null ? null : $child, 'callsign' => $call, 'cid' => $track['cid'] ?? null,
                             'observed_at' => $track['observed_at'] ?? null,
                             'live' => $track !== null && !empty($reportedSources[$source]),
                             'confirmed' => $confirmed, 'waiting' => $confirmed && ($preview['waiting'] || $track === null),
