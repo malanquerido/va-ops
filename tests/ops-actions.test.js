@@ -738,12 +738,24 @@ test('message filters debounce callsign input and replace the listing without na
     let dashboardInterval;
     let selection;
     let response = { listing: { rows: '<tr></tr>', pagination: '' }, latest: 0, latestMessage: 7, unread: 0 };
+    const welcome = { hidden: false };
+    let fitNavigation;
+    const navigation = {
+        dataset: { refreshSeconds: '240' }, clientWidth: 1000, children: [],
+        get scrollWidth() { return Math.max(this.clientWidth, welcome.hidden ? 560 : 900); },
+        querySelector: selector => selector === '.welcome' ? welcome : null,
+    };
     const globals = {
+        ResizeObserver: class {
+            constructor(callback) { fitNavigation = callback; }
+            observe() {}
+        },
         document: {
             querySelector: selector => ({
                 '#messages-dashboard': board,
                 '[data-action-notice]': actionNotice.notice,
-                '[data-ops-navigation]': { dataset: { refreshSeconds: '240' }, querySelector: () => null },
+                '.page-header': { querySelector: selector => selector === 'nav' ? navigation : {} },
+                '[data-ops-navigation]': navigation,
             })[selector] ?? null,
             querySelectorAll: findPreviews,
             addEventListener: (event, listener) => { if (event === 'click') handlers.documentClick = listener; },
@@ -776,6 +788,11 @@ test('message filters debounce callsign input and replace the listing without na
         },
     };
     vm.runInNewContext(script, globals);
+    for (const [width, hidden] of [[1000, false], [800, true], [390, true], [1000, false]]) {
+        navigation.clientWidth = width;
+        fitNavigation();
+        assert.equal(welcome.hidden, hidden);
+    }
     const [oneLine, longMessage, otherLongMessage, shortFramed] = boxes.map(box => box.toggle);
     const clickExpand = (selector, button) => handlers.documentClick({ target: { closest: name => name === selector ? button : null } });
     assert.equal(oneLine.hidden, true);

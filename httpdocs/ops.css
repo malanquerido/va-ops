@@ -37,15 +37,11 @@ nav { justify-content: space-between; }
 .page-header > nav { box-sizing: border-box; align-self: center; max-width: 100%; margin-inline-start: auto; margin-inline-end: -.25rem; padding: .25rem; flex-wrap: nowrap; overflow-x: auto; }
 .page-header > nav > div { flex: none; flex-wrap: nowrap; }
 .page-header > nav[data-ops-navigation] {
-    flex: 1 0 max-content;
+    flex: 1 0 100%;
     max-width: calc(100% + .5rem);
     margin-inline: -.25rem;
-    flex-wrap: wrap;
-    overflow: visible;
+    justify-content: flex-start;
 }
-.page-header > nav[data-ops-navigation] > div { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; }
-[data-ops-navigation] .session-controls { justify-content: flex-end; }
-[data-ops-navigation] .welcome { white-space: normal; overflow-wrap: anywhere; }
 .data-health-warning {
     margin: 1rem 0 0;
     padding: .65rem .85rem;
@@ -810,18 +806,14 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         border-radius: 0;
     }
     main { padding: 1rem; }
-    .page-header > nav { flex-basis: 100%; }
-    .page-header > nav:not([data-ops-navigation]) {
-        flex-wrap: nowrap;
+    .page-header > nav {
+        flex-basis: 100%;
         justify-content: flex-start;
         gap: .45rem;
-        overflow-x: auto;
         scrollbar-width: none;
-        padding: .25rem;
         margin-inline: -.25rem;
     }
-    .page-header > nav:not([data-ops-navigation])::-webkit-scrollbar { display: none; }
-    .page-header > nav[data-ops-navigation] { flex-basis: 100%; gap: .45rem; }
+    .page-header > nav::-webkit-scrollbar { display: none; }
     .nav-links, .session-controls { gap: .45rem; }
     .page-header > nav:not([data-ops-navigation]) .welcome { display: none; }
     :root { --control-height: 2.75rem; }

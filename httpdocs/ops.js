@@ -1440,13 +1440,14 @@ if (board) initMessageFilters(board.querySelector('[data-message-filters]'));
 if (acarsAlerts) showUnread(Number(acarsAlerts.dataset.unread));
 const pageHeader = document.querySelector('.page-header');
 const headerNav = pageHeader?.querySelector('nav');
-const welcome = opsNavigation ? null : headerNav?.querySelector('.welcome');
+const welcome = headerNav?.querySelector('.welcome');
 if (welcome) {
     const branding = pageHeader.querySelector('.branding');
     const fitNavigation = () => {
         welcome.hidden = false;
-        const gap = parseFloat(getComputedStyle(pageHeader).columnGap);
-        welcome.hidden = branding.offsetWidth + headerNav.scrollWidth + gap > pageHeader.clientWidth;
+        const availableWidth = opsNavigation ? headerNav.clientWidth
+            : pageHeader.clientWidth - branding.offsetWidth - parseFloat(getComputedStyle(pageHeader).columnGap);
+        welcome.hidden = headerNav.scrollWidth > availableWidth;
     };
     const observer = new ResizeObserver(fitNavigation);
     for (const element of [pageHeader, branding, ...headerNav.children]) observer.observe(element);
