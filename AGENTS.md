@@ -6,7 +6,7 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 
 - Check the branch and working tree first. Preserve existing edits and keep commits focused. Follow [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests) for branches, reviews and approvals.
 - Agree on substantial changes before implementation. Verify that Git uses the intended contributor identity. Obtain authorization before pushing, merging, tagging or publishing.
-- Write public documentation in concise English. Keep the overview in [README.md](README.md) and route readers from there to the Quick Setup Guide, User Guide (including admin settings), and Technical Documentation. Keep development guidance here or in [CONTRIBUTING.md](CONTRIBUTING.md). Keep personal instructions and deployment-specific details outside the repository.
+- Write public documentation in concise English. Keep the overview in [README.md](README.md) and route readers to the role-based guides, Quick Setup Guide and Technical Documentation. Keep product guides in `docs/` and website-only tutorials in `knowledge-base/`; use concise, stable Markdown headings and link to the leading description rather than duplicating it. Keep development guidance here or in [CONTRIBUTING.md](CONTRIBUTING.md). Keep personal instructions and deployment-specific details outside the repository.
 - Record user-facing changes under the upcoming version marked `(Unreleased)` in [CHANGELOG.md](CHANGELOG.md). Use short bullets with a bold topic and one clear outcome. Put required upgrade steps first and link to detailed instructions.
 
 ## Releases
@@ -31,16 +31,17 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 ## Behavior to preserve
 
 - Read [flight matching](docs/flight-matching.md) before changing flight identity, previews, diversions or routing. A callsign can be reused. Keep message history tied to the confirmed flight. A provisional display link alone cannot authorize delivery.
-- Keep estimates and time selection in `FlightForecast` and `FlightTimes`. Follow [the time and connection rules](docs/technical-documentation.md#flight-times-and-forecasts). ARRINFO uses ELDT for cockpit ETA and CONX uses EIBT.
+- Keep estimates and time selection in `FlightForecast` and `FlightTimes`. Follow [the time and connection rules](docs/technical-documentation.md#flight-times-and-forecasts). `ARRINFO` uses ELDT for cockpit ETA and `CONX` uses EIBT.
 - Follow [the pilot command guide](CONTRIBUTING.md#adding-pilot-commands) for every new command. Preserve shared limits, cooldowns, opt-outs and the need for fresh contact after landing.
-- Match company callsigns by configured prefix. Station overrides apply to sending and receiving. Optional integrations stay disabled when their required configuration is absent.
+- Match company callsigns by configured prefix. Station overrides apply to sending and receiving. Configured OPS ground stations must have 3–6 characters; aircraft callsigns use their separate validation rules. Optional integrations stay disabled when their required configuration is absent.
 - Refresh live feeds in the worker. Use freshness rules for dashboard **Unknown** states and retain the last successful long-lived catalogue until a replacement is available. Report outages at onset, hourly while ongoing, and on recovery through cron output.
 - Send manual **Send** and **Resend** requests immediately. The worker handles automatic notifications and pilot-command replies. Use the existing Hoppie reachability checks before sending. Route departure and arrival runway parsing through general ATIS rules.
-- Use uppercase **OPS**, **ACARS** and **TELEX** in English UI copy. Keep the shared TELEX framing and manual length limits. Preserve original message formatting in expanded views, history and resends.
+- Use uppercase **OPS**, **ACARS** and **TELEX** in English UI copy. Format pilot TELEX commands as inline code in Markdown, including in tables and headings; leave network names unformatted when referring to the networks. In automated TELEX, enclose referenced pilot commands (including arguments) in asterisks, but leave the `HELP` command list and references to message types (including headings) unmarked. Keep the shared TELEX framing and manual length limits. Preserve original message formatting in expanded views, history and resends.
 - Keep ordinary controls aligned to the shared input height. Use compact, labelled icons for view controls and destructive actions, with confirmation before deleting a message from the log. Preserve keyboard access, visible focus, selectable message text and narrow-screen layouts. Keep controls pending during requests and use shared success and error feedback.
 
 ## Verification
 
+- Extend existing scenarios and reuse fixtures before adding new tests. Prefer table-driven cases for repeated behavior and protect security, data integrity and meaningful edge cases. Verify small copy and CSS changes in the existing UI checks instead of creating standalone tests.
 - Run `php tests/regression.php`, `node --test tests/ops-actions.test.js` and syntax checks on changed PHP and JavaScript before an approved push. See [the checks guide](CONTRIBUTING.md#checks) for web, Apache, PHPStan and ESLint checks. CI covers PHP 8.2 and 8.5. Report any checks skipped.
 - Use `php cli.php check` to validate configuration and initialize SQLite. Use `php cli.php smoke` on a configured deployment to run regression checks and verify provider connectivity.
 - For UI changes, check the normal signed-in workflow and a narrow mobile viewport, around 390 px wide. Exercise pending, success and error behavior when the change involves a request. Report what you verified and any checks still pending.

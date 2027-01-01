@@ -166,7 +166,7 @@ function renderActiveFlights(
     ?OpsLog $log = null,
 ): void {
     echo '<section>';
-    renderDashboardHeading('Company flights', $snapshot['updated'] ?? null);
+    renderHeading('Company flights', $snapshot['updated'] ?? null);
     if ($snapshot === null) {
         echo '<p>No recent flight data. Check that the worker is running.</p></section>';
         return;
@@ -304,7 +304,8 @@ function renderActiveFlights(
         echo '</td>';
         echo '<td data-label="Networks" class="flight-networks-cell">';
         $networkRow = isset($flight['vamsys']) ? ($snapshot['networkRows'][$flightKey] ?? $flight) : $flight;
-        renderFlightNetworks(flightNetworks($networkRow, $snapshot['sources'], $presence, $presenceInfo['observed_at'] ?? null));
+        renderFlightNetworks(flightNetworks($networkRow, $snapshot['sources'], $presence, $presenceInfo['observed_at'] ?? null,
+            $presence === null ? null : $recipient));
         $flightId = FlightRegistry::briefingId($snapshot['networkRows'][$flightKey] ?? $flight, $snapshot['sources']);
         echo '</td><td class="flight-action" data-label="Actions"><div class="flight-actions">',
             '<button type="button" aria-haspopup="dialog" data-flight-info="', escape($flightKey), '"',

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A private copy keeps these requests away from real configuration and runtime data.
-set -eu
+set -Eeu
+trap 'printf "Web check failed at line %s\n" "$LINENO" >&2' ERR
 dir=$(mktemp -d)
 pid=
 cleanup() {
@@ -15,6 +16,7 @@ cat >>"$dir/.env" <<'ENV'
 
 OPS_ENABLED=1
 OPS_REDIRECT_URI="https://ops.example.com/"
+OPS_NAME="Example ACARS & OPS"
 OPS_ADMINS="123"
 OPS_DISPATCHERS="456"
 VAMSYS_CLIENT_ID="fixture"
@@ -38,7 +40,7 @@ if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fi
         {
             $pilot = isset($_GET['dispatcher']) ? 123 : 456;
             $recordId = $service === 'vAMSYS Operations pilot' ? (int) basename($url) : $pilot;
-            $name = $recordId === 123 ? 'Example Pilot' : 'Example Dispatcher';
+            $name = match ($recordId) { 123 => 'Example Pilot', 789 => 'Jörg Lévesque', default => 'Example Dispatcher' };
             $scopes = isset($_GET['partial-grant']) ? ['scope' => 'identity:basic pilot:read flights:read'] : [];
             $result = match ($service) {
                 'vAMSYS Pilot OAuth' => ($form['client_id'] ?? null) === 'fixture'
@@ -61,6 +63,8 @@ if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fi
                 ],
                 'vAMSYS PIREPs', 'vAMSYS PIREP', 'vAMSYS PIREP comment', 'vAMSYS PIREP decision' =>
                     pirepFixture($url, $query, $form, $json),
+                'vAMSYS NEXT pilot bookings' => isset($_GET['booking-unavailable'])
+                    ? throw new VaAcars\ApiFailure('Fixture bookings unavailable.', 503) : ['data' => []],
                 'vAMSYS Pilot user' => ['data' => match (true) {
                     in_array('Authorization: Bearer offline-fixture', $headers, true) => [
                         'pilot' => ['id' => 789, 'airline_id' => 1], 'networks' => ['vatsim_id' => 123456, 'ivao_id' => null],
@@ -127,7 +131,13 @@ function pirepFixture(string $url, array $query, ?array $form, ?array $json): ?a
     if ($action === '') {
         $claim = $reports[$id]['type'] === 'claim' ? ['claim' => [
             'message' => '<b>Manual flight evidence</b>',
-            'departure_time' => '2025-01-27T15:00:00Z', 'arrival_time' => '2025-01-27T17:00:00Z',
+            'departure_time' => $id === '107' ? '2025-01-26T23:35:00Z' : '2025-01-27T15:00:00Z',
+            'arrival_time' => match (true) {
+                isset($_GET['invalid-claim']) => '2025-01-26T12:00:00Z',
+                $id === '105' => '2025-01-27T16:35:00Z',
+                $id === '107' => '2025-01-27T00:12:00Z',
+                default => '2025-01-27T17:00:00Z',
+            },
             'proof' => ['https://example.com/claim-proof', 'storage/other-attachment'],
         ]] : [];
         return ['data' => $reports[$id] + $claim];
@@ -205,6 +215,9 @@ grep -q 'temporarily unavailable' "$dir/body"
 mv "$dir/configured.env" "$dir/.env"
 [[ $(request 'index.php') == 403 ]]
 [[ $(request 'index.php?secure&action=settings') == 401 ]]
+grep -qF '>Sign in to dispatch</a>' "$dir/body"
+[[ $(grep -oF 'class="access-option"' "$dir/body" | wc -l) == 1 ]]
+if grep -qF '>Sign in as pilot</a>' "$dir/body"; then exit 1; fi
 grep -q 'https://github.com/malanquerido' "$dir/body"
 grep -q "ops.css?v=$(stat -c %Y "$dir/httpdocs/ops.css")" "$dir/body"
 [[ $(request 'index.php?secure' -H 'Accept: application/json') == 401 ]]
@@ -452,17 +465,23 @@ PHP
 for id in 105 106 107 108; do
   [[ $(request "$pirep_fixture&action=pirep-detail&id=$id" -b "$cookie" -H 'Accept: application/json') == 200 ]]
   grep -qF '>Manual<' "$dir/body"
+  grep -qF "https:\/\/vamsys.io\/orwell\/flight-centre\/pireps\/$id\/review" "$dir/body"
+  grep -qF '>View attachments in Orwell<\/a>' "$dir/body"
+  grep -qF '<p class=\"muted\"><a href=\"https:\/\/vamsys.io\/orwell' "$dir/body"
   case "$id" in
     105) grep -qF '2h 00m (VATSIM estimate)' "$dir/body"
          grep -qF 'data-claim-hours=\"2\" data-claim-minutes=\"0\"' "$dir/body"
          grep -qF '&lt;b&gt;Manual flight evidence&lt;\/b&gt;' "$dir/body"
-         grep -qF 'https:\/\/example.com\/claim-proof' "$dir/body"
-         grep -qF 'See Orwell for the remaining proof attachments.' "$dir/body" ;;
+         grep -qF 'https:\/\/example.com\/claim-proof' "$dir/body" ;;
     106) grep -qF '2h 00m (IVAO estimate)' "$dir/body" ;;
-    *) grep -qF '>0h 30m<' "$dir/body"
-       if grep -qF 'data-claim-hours' "$dir/body"; then exit 1; fi ;;
+    107) grep -qF 'Claimed elapsed time' "$dir/body"
+         grep -qF 'data-claim-hours=\"0\" data-claim-minutes=\"37\"' "$dir/body" ;;
+    108) grep -qF 'Claimed elapsed time' "$dir/body"
+         grep -qF 'data-claim-hours=\"2\" data-claim-minutes=\"0\"' "$dir/body" ;;
   esac
 done
+[[ $(request "$pirep_fixture&action=pirep-detail&id=108&invalid-claim" -b "$cookie" -H 'Accept: application/json') == 200 ]]
+if grep -qF 'data-claim-hours' "$dir/body"; then exit 1; fi
 
 # Claims use their own decision endpoints and the reviewer supplies the full award.
 [[ $(request "$pirep_fixture&action=pirep-detail&id=105" -b "$cookie" -H 'Accept: application/json') == 200 ]]
@@ -526,6 +545,18 @@ grep -qF 'name="quiet_start" value="22:00"' "$dir/body"
 
 cp "$dir/.env" "$dir/base.env"
 printf '\nVAMSYS_PILOT_SCOPE="identity:basic identity:networks pilot:read flights:read flights:write"\n' >> "$dir/.env"
+# The public home page offers both role-specific entry points without creating a session.
+[[ $(request '?secure') == 401 ]]
+grep -qF 'href="https://ops.example.com/?action=login">Sign in to dispatch</a>' "$dir/body"
+grep -qF 'href="https://ops.example.com/vamsys">Sign in as pilot</a>' "$dir/body"
+[[ $(grep -oF 'class="access-option"' "$dir/body" | wc -l) == 2 ]]
+grep -q '</svg>Pilot</h3>.*</svg>Dispatch</h3>' "$dir/body"
+grep -qF 'For authorized dispatchers and administrators.' "$dir/body"
+grep -qF 'No staff access needed.' "$dir/body"
+if grep -qi '^Set-Cookie:' "$dir/headers"; then exit 1; fi
+[[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
+grep -qF 'href="https://ops.example.com/vamsys" title="Pilot access and next flight">Pilot</a>' "$dir/body"
+
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
 grep -qF 'name="telex_name" value="NEXT"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
 grep -qF '<div class="personal-settings"><div class="settings-fields"><div class="settings-toggles"><form method="post" class="setting" data-save="navigate"' "$dir/body"
@@ -561,8 +592,14 @@ echo session_id();
 PHP
 )
 [[ $(request 'VAMSYS?secure' -b "VAOPSNEXT=$vamsys_session") == 200 ]]
-grep -q 'Do you want this App to be able to create bookings for you?' "$dir/body"
-grep -qF 'class="button-row vamsys-connection-actions"' "$dir/body"
+grep -q 'Verify your vAMSYS identity and allow OPS to create onward bookings on your behalf. This does not grant dispatch access.' "$dir/body"
+grep -qF 'class="button-row" method="post"' "$dir/body"
+grep -qF 'class="access-options access-options-single"' "$dir/body"
+grep -qF 'class="access-portal pilot-connection" aria-labelledby="page-title"><header class="heading"><h2 tabindex="-1" id="page-title">Booking, Briefing &amp; Pilot Identity</h2></header>' "$dir/body"
+grep -qF 'name="action" value="allow">Authenticate</button></form><p>Once connected,' "$dir/body"
+if grep -qF 'data-pilot-refresh' "$dir/body"; then exit 1; fi
+if grep -qF '<h3>Next flight</h3>' "$dir/body"; then exit 1; fi
+if grep -qF 'https://dispatch.simbrief.com/home' "$dir/body"; then exit 1; fi
 grep -q 'href="/ops.css?' "$dir/body"
 vamsys_cookie=$(sed -nE 's/^Set-Cookie: (vaops_vamsys=[^;]*);.*/\1/p' "$dir/headers")
 vamsys_csrf=$(sed -nE 's/.*name="csrf" value="([^"]+)".*/\1/p' "$dir/body")
@@ -583,10 +620,14 @@ grep -q '^Location: https://ops.example.com/vamsys' "$dir/headers"
 pilot_cookie=$(sed -nE 's/^Set-Cookie: (vaops_vamsys=[^;]*);.*/\1/p' "$dir/headers")
 [[ $(request 'vamsys?secure' -b "$pilot_cookie") == 200 ]]
 grep -q 'Connection established' "$dir/body"
+grep -qF '<span class="welcome">Welcome, Example Dispatcher</span><a class="button nav-button" href="/">Example ACARS &amp; OPS</a>' "$dir/body"
+grep -qF 'name="action" value="logout">Sign out</button>' "$dir/body"
 grep -qF 'Your vAMSYS profile has no VATSIM or IVAO ID.' "$dir/body"
-grep -qF 'href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 if grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF' "$dir/body"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "$pilot_cookie") == 401 ]]
+grep -qF '>Sign in as pilot</a>' "$dir/body"
+if grep -qF 'Welcome,' "$dir/body"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "vaops_login=${pilot_cookie#vaops_vamsys=}") == 401 ]]
 [[ ! -e "$dir/sessions/sess_${pilot_cookie#vaops_vamsys=}" ]]
 
@@ -616,12 +657,28 @@ grep -q '^Location: https://ops.example.com/vamsys' "$dir/headers"
 [[ $(request 'vamsys?secure' -b "vaops_vamsys=$vamsys_session") == 200 ]]
 grep -qF 'Connection established.' "$dir/body"
 grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF</code> by TELEX to book your next leg to EDDF.' "$dir/body"
-grep -qF 'During preflight, open the vAMSYS booking, generate a SimBrief OFP if needed, and file your network flight plan.' "$dir/body"
+grep -qF '<div class="access-options"><div class="access-option"><h3>Next flight</h3>' "$dir/body"
+grep -qF '<dt>C/S</dt><dd>—</dd>' "$dir/body"
+grep -qF 'Your next booking will appear here once created.</p><p>While airborne, send <code class="telex-text">NEXT EDDF</code>' "$dir/body"
+grep -qF '<span class="welcome">Welcome, Jörg Lévesque</span><form' "$dir/body"
+if grep -qF 'href="/">Example ACARS &amp; OPS</a>' "$dir/body"; then exit 1; fi
+if grep -qF 'Back to OPS home' "$dir/body"; then exit 1; fi
+grep -qF 'data-pilot-refresh data-refresh-seconds="60"' "$dir/body"
+grep -qF 'src="ops.js?' "$dir/body"
 grep -qF 'Your vAMSYS profile has no IVAO ID.' "$dir/body"
-grep -qF 'href="https://vamsys.io/phoenix/flight-center/book">Open vAMSYS</a>' "$dir/body"
-grep -qF 'href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/phoenix/flight-center/book">Create booking</a>' "$dir/body"
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home">SimBrief</a>' "$dir/body"
+if grep -qF 'https://vats.im/vdgs' "$dir/body"; then exit 1; fi
+grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 grep -qF 'name="action" value="disconnect">Disconnect</button>' "$dir/body"
+[[ $(request 'vamsys?secure&booking-unavailable' -b "vaops_vamsys=$vamsys_session") == 200 ]]
+grep -qF 'Booking details are temporarily unavailable.' "$dir/body"
+if grep -qF '>Create booking</a>' "$dir/body"; then exit 1; fi
 (cd "$dir" && php -r 'require "src/Runtime.php"; VaAcars\loadRuntime("ops"); (new VaAcars\Settings(__DIR__ . "/data"))->setTelexEnabled("NEXT", false);')
+[[ $(request '?secure') == 401 ]]
+if grep -qF '>Sign in as pilot</a>' "$dir/body"; then exit 1; fi
+[[ $(request '?secure' -b "vaops_vamsys=$vamsys_session") == 401 ]]
+grep -qF '>Manage pilot access</a>' "$dir/body"
 [[ $(request 'vamsys?secure') == 404 ]]
 [[ $(request 'vamsys?secure' -b "vaops_vamsys=$vamsys_session") == 200 ]]
 grep -qF 'Next flight booking is disabled.' "$dir/body"
@@ -659,23 +716,47 @@ if grep -Eq 'encrypted_tokens|offline-shared-(access|refresh)' "$ops_session_fil
 grep -qF 'Connection established.' "$dir/body"
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 grep -qF 'name="setting" value="booking_access"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
-ops_csrf=$(csrf_from_body)
-[[ -n "$ops_csrf" ]]
-[[ $(request 'index.php?secure' -b "$ops_cookie" -d "action=logout&csrf=$ops_csrf") == 303 ]]
-[[ $(request 'index.php?secure' -b "$ops_cookie") == 401 ]]
+first_ops_cookie=$ops_cookie
+first_pilot_cookie=$dispatcher_vamsys_cookie
+first_csrf=$(csrf_from_body)
+[[ -n "$first_csrf" ]]
+# A second browser keeps the first dispatcher and pilot sessions valid; logout is browser-specific.
+ops_login
+[[ -n "$dispatcher_vamsys_cookie" && "$first_ops_cookie" != "$ops_cookie" ]]
+[[ $(request "$settings_fixture" -b "$first_ops_cookie") == 200 ]]
+for pilot_cookie in "$first_pilot_cookie" "$dispatcher_vamsys_cookie"; do
+  [[ $(request 'vamsys?secure' -b "$pilot_cookie") == 200 ]]
+  grep -qF 'Connection established.' "$dir/body"
+  grep -qF '<span class="welcome">Welcome, Example Pilot <span class="muted">(Admin)</span></span><a class="button nav-button" href="/">Example ACARS &amp; OPS</a>' "$dir/body"
+done
+# Pilot sign-out ends only that browser's pilot session, not the shared grant or dispatcher login.
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie") == 200 ]]
+pilot_csrf=$(csrf_from_body)
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie" -d 'action=logout&csrf=wrong') == 403 ]]
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie" -d "action=logout&csrf=$pilot_csrf") == 303 ]]
+grep -q '^Location: https://ops.example.com/vamsys' "$dir/headers"
+[[ ! -e "$dir/sessions/vamsys/sess_${first_pilot_cookie#vaops_vamsys=}" ]]
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie") == 200 ]]
+grep -qF 'value="allow">Authenticate' "$dir/body"
 [[ $(request 'vamsys?secure' -b "$dispatcher_vamsys_cookie") == 200 ]]
 grep -qF 'Connection established.' "$dir/body"
-ops_login
-[[ -n "$dispatcher_vamsys_cookie" ]]
+[[ $(request "$settings_fixture" -b "$first_ops_cookie") == 200 ]]
+grep -qF 'name="setting" value="booking_access"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
+[[ $(request 'index.php?secure' -b "$first_ops_cookie" -d "action=logout&csrf=$first_csrf") == 303 ]]
+[[ $(request 'index.php?secure' -b "$first_ops_cookie") == 401 ]]
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 ops_csrf=$(csrf_from_body)
+[[ $(request "$settings_fixture" -b "$ops_cookie" -d 'setting=booking_access&csrf=wrong') == 403 ]]
 [[ $(request "$settings_fixture" -b "$ops_cookie" -H 'Accept: application/json' -d "setting=booking_access&csrf=$ops_csrf") == 200 ]]
 grep -qF 'settings?notice=booking-access-disabled' "$dir/body"
-[[ $(request 'index.php?secure' -b "$ops_cookie") == 401 ]]
+# Disabling booking access must keep the original dispatcher cookie and encrypted credentials.
+[[ $(request 'index.php?secure' -b "$ops_cookie") == 200 ]]
+ops_session_file="$dir/sessions/sess_${ops_cookie#vaops_login=}"
+grep -qF 'encrypted_tokens' "$ops_session_file"
+if grep -Eq 'pilot_connection|offline-shared-(access|refresh)' "$ops_session_file"; then exit 1; fi
 [[ $(request 'vamsys?secure' -b "$dispatcher_vamsys_cookie") == 200 ]]
-grep -qF 'value="allow">Allow' "$dir/body"
-ops_login
-[[ -z "$dispatcher_vamsys_cookie" ]]
+grep -qF 'value="allow">Authenticate' "$dir/body"
+# Re-enabling requires a fresh booking grant, not a second dispatcher login.
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 ops_csrf=$(csrf_from_body)
 grep -qF 'name="setting" value="booking_access"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1">' "$dir/body"

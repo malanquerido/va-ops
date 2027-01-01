@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
-/** Read the next confirmed NEXT booking using the connected pilot's read scope. */
+/** Read the next current booking using the connected pilot's read scope. */
 final class NextLegPreview
 {
     public function __construct(
         private Http $http,
         private Cache $cache,
         private Vamsys $operations,
-        private NextLegStore $store,
         private NextLeg $next,
+        private Config $config,
     ) {
     }
 
     public function flight(array $connection, int $now): ?array
     {
         $token = $this->next->bookingToken($connection, $now);
-        if ($token === null || !$this->store->hasConfirmedBookings($now)) {
-            return null;
+        if ($token === null) {
+            throw new ApiFailure('vAMSYS pilot booking access is unavailable.');
         }
         try {
             $bookings = $this->bookings($token);
@@ -30,35 +30,96 @@ final class NextLegPreview
             }
             $token = $this->next->bookingToken(['token' => $token] + $connection, $now, force: true);
             if ($token === null) {
-                return null;
+                throw new ApiFailure('vAMSYS pilot booking access is unavailable.');
             }
             $bookings = $this->bookings($token);
         }
 
+        $progress = BookingBoard::progress($this->cache);
         $candidates = [];
         foreach ($bookings as $booking) {
             $departure = FlightPhase::timestamp($booking['departure_time'] ?? null);
             if (!validBookingId($booking['id'] ?? null) || (string) ($booking['pilot_id'] ?? '') !== $connection['pilot']
                 || (string) ($booking['airline_id'] ?? '') !== $connection['airline'] || !empty($booking['deleted_at'])
-                || !empty($booking['pirep_id']) || $departure === null || $departure < $now
+                || !empty($booking['pirep_id']) || $departure === null
                 || (FlightPhase::timestamp($booking['valid_to'] ?? null) ?? PHP_INT_MAX) <= $now) {
                 continue;
             }
-            $candidates[(string) $booking['id']] = ['time' => $departure, 'booking' => $booking];
+            $observed = $progress[(string) $booking['id']] ?? [];
+            if (BookingBoard::takenOff($observed)) {
+                continue;
+            }
+            $active = ($observed['live_at'] ?? 0) > $now - $this->config->liveDataMaxAgeSeconds();
+            if (!$active && FlightPhase::scheduledExpired($departure, $now)) {
+                continue;
+            }
+            $candidates[(string) $booking['id']] = ['time' => $departure, 'booking' => $booking, 'active' => $active];
         }
 
-        $confirmed = $this->store->confirmedBookings(array_map('strval', array_keys($candidates)), $now);
-        $upcoming = array_intersect_key($candidates, $confirmed);
-        uasort($upcoming, static fn (array $a, array $b): int => $a['time'] <=> $b['time']);
-        $next = reset($upcoming);
+        // Keep the tracked ground leg first, then the earliest eligible departure, even if delayed.
+        uasort($candidates, static fn (array $a, array $b): int =>
+            [!$a['active'], $a['time']] <=> [!$b['active'], $b['time']]);
+        $next = reset($candidates);
         if ($next === false) {
             return null;
         }
         $booking = $next['booking'];
         $id = (string) $booking['id'];
-        return $this->details($booking, $next['time']) + [
+        $details = $this->details($booking);
+        $ofp = $this->next->ofp($id, $token);
+        return $details + $this->departureBriefing($id, $details, $now) + [
             'booking_url' => 'https://vamsys.io/phoenix/flight-center/booking/' . $id,
+            'has_ofp' => $ofp !== null, 'pdf_url' => $ofp['pdf_url'] ?? null,
         ];
+    }
+
+    private function departureBriefing(string $id, array $details, int $now): array
+    {
+        $airport = $details['origin'];
+        if (!Vatsim::weatherStation($airport)) {
+            return [];
+        }
+        $networks = $this->config->flightNetworks();
+        $network = $details['network'];
+        $age = $this->config->liveDataMaxAgeSeconds();
+        $briefing = match (true) {
+            $network === 'vatsim' && $networks['vatsim'] => Vatsim::cachedDepartureAtis($this->cache, $airport, $now, $age),
+            $network === 'ivao' && $networks['ivao'] => Ivao::cachedDepartureAtis($this->cache, $airport, $now, $age),
+            default => [],
+        };
+        if (isset($briefing['runway'])) {
+            $briefing['runway'] .= ' (ATIS)';
+        }
+        if ($network === 'vatsim' && $networks['vatsim']) {
+            $snapshot = (new ActiveFlights($this->cache, $age))->snapshot($now, $networks);
+            if (!empty($snapshot['sources']['vamsys']) && !empty($snapshot['sources']['vatsim'])) {
+                foreach ($snapshot['flights'] as $row) {
+                    $leg = $row['vamsys'] ?? [];
+                    $track = $row['vatsim'] ?? [];
+                    if (($leg['session'] ?? null) !== $id || empty($track['viff_session']) || !empty($track['provisional'])
+                        || ($track['observed_at'] ?? 0) <= $now - $age || ($track['departure'] ?? null) !== $airport
+                        || ($track['arrival'] ?? null) !== $details['destination']) {
+                        continue;
+                    }
+                    $times = (new DeliveryState($this->config->dataDirectory()))->viffTimings($track['viff_session'], $now, $row);
+                    foreach (['tobt', 'tsat', 'ctot', 'runway', 'sid'] as $field) {
+                        if (isset($times[$field]) && ($field !== 'tsat' || $times['is_cdm'] !== false)) {
+                            $briefing[$field] = $times[$field] . (in_array($field, ['tobt', 'tsat', 'ctot'], true) ? 'Z' : '');
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        try {
+            $weather = (new Vatsim($this->http, $this->cache, $age, enabled: $networks['vatsim']))->briefingMetar($airport);
+            $briefing['metar'] = $weather['text'];
+            $briefing['weather'] = compactWeather($weather['text']);
+            $briefing['metar_cached'] = !empty($weather['fallback']);
+        } catch (ApiFailure) {
+            // Weather is optional and cannot prevent a pilot from opening the booking.
+        }
+        return $briefing;
     }
 
     private function bookings(string $token): array
@@ -74,7 +135,7 @@ final class NextLegPreview
         return $data['data'];
     }
 
-    private function details(array $booking, int $departure): array
+    private function details(array $booking): array
     {
         $origin = $this->reference('airport', $booking['departure_id'] ?? null);
         $destination = $this->reference('airport', $booking['arrival_id'] ?? null);
@@ -87,33 +148,19 @@ final class NextLegPreview
             'destination' => icaoCode($destination['icao'] ?? null),
             'registration' => (string) ($aircraft['registration'] ?? ''),
             'type' => (string) ($fleet['code'] ?? ''),
-            'departure' => gmdate('d M · H:i', $departure) . 'Z',
+            'departure' => FlightPhase::utcTime($booking['departure_time'] ?? null),
+            'arrival' => FlightPhase::utcTime($booking['arrival_time'] ?? null),
             'network' => strtolower((string) ($booking['network'] ?? '')),
         ];
     }
 
+    /** @param 'aircraft'|'airport'|'fleet' $kind */
     private function reference(string $kind, mixed $id, mixed $fleetId = null): array
     {
-        if (!validBookingId($id) || ($kind === 'aircraft' && !validBookingId($fleetId))) {
-            return [];
-        }
-        $key = "vamsys-booking-reference:{$kind}:{$id}" . ($kind === 'aircraft' ? ':' . $fleetId : '');
-        $cached = $this->cache->cached($key);
-        if ($cached !== null) {
-            return $cached;
-        }
         try {
-            $record = match ($kind) {
-                'aircraft' => $this->operations->bookingAircraft((string) $fleetId, (string) $id),
-                'airport' => $this->operations->bookingReference('airport', (string) $id),
-                'fleet' => $this->operations->bookingReference('fleet', (string) $id),
-                default => [],
-            };
+            return $this->operations->cachedBookingReference($kind, $id, $fleetId);
         } catch (ApiFailure) {
             return [];
         }
-        $fields = array_intersect_key($record, ['icao' => true, 'registration' => true, 'code' => true, 'name' => true]);
-        $this->cache->store($key, $fields, $fields === [] ? 300 : 3600);
-        return $fields;
     }
 }

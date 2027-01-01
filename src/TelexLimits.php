@@ -50,10 +50,11 @@ final class TelexLimits
     private function admit(string $key, array $batchSenders, int $now): array
     {
         $accepted = [];
-        $this->cache->update($key, static function (array $history) use ($batchSenders, $now, &$accepted) {
+        $maxWindow = max(array_keys(self::WINDOWS));
+        $this->cache->update($key, static function (array $history) use ($batchSenders, $now, $maxWindow, &$accepted) {
             $totals = $senders = [];
             foreach ($history as $stamp => $batch) {
-                if ($stamp <= $now - 3600) {
+                if ($stamp <= $now - $maxWindow) {
                     unset($history[$stamp]);
                     continue;
                 }
@@ -84,7 +85,7 @@ final class TelexLimits
                 $history[$now][$sender] = ($history[$now][$sender] ?? 0) + 1;
             }
             return $history;
-        }, static fn () => 3600);
+        }, static fn () => $maxWindow);
         return $accepted;
     }
 

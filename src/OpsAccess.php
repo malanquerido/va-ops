@@ -11,19 +11,14 @@ final class OpsAccess
     public const SESSION_LIFETIME = 86400;
     private const SESSION_IDLE_SECONDS = 43200;
     public const ACTOR_CACHE_SECONDS = 120;
-    private const REFRESH_MARGIN = 60;
     private const TOKEN_FIELDS = ['token' => true, 'refresh_token' => true];
     private PilotOAuth $oauth;
     private VamsysTokenCipher $cipher;
-    private array $allowedPilots;
-    private array $adminPilots;
     public readonly string $redirectUri;
 
     /** @param Closure(): Vamsys $operations */
     public function __construct(Http $http, private Config $config, private Closure $operations)
     {
-        $this->allowedPilots = $config->list('OPS_DISPATCHERS', Config::OPS_PILOT_PATTERN);
-        $this->adminPilots = $config->list('OPS_ADMINS', Config::OPS_PILOT_PATTERN);
         $this->redirectUri = $config->opsRedirectUri();
         $this->oauth = PilotOAuth::configured($http, $config);
         $this->cipher = new VamsysTokenCipher($config, VamsysTokenCipher::OPS_SESSION);
@@ -70,6 +65,17 @@ final class OpsAccess
         return array_intersect_key($credentials, self::TOKEN_FIELDS) + $stored;
     }
 
+    /** Detach an authenticated dispatcher session before deleting background booking consent. */
+    public function withdrawBookingAccess(array $stored, string $sessionId, string $pilot, string $airline): array
+    {
+        $tokens = (new VamsysPilotConnections($this->config))->stopBookings($pilot, $airline, $stored['pilot_connection'] ?? null);
+        if ($tokens === null) {
+            return $stored;
+        }
+        unset($stored['pilot_connection']);
+        return $this->sealSession($tokens + $stored, $sessionId);
+    }
+
     public function maintainSession(array $session, ?int $now = null): ?array
     {
         $now ??= time();
@@ -98,7 +104,7 @@ final class OpsAccess
         }
         $tokenExpires = $session['token_expires'] ?? $expires;
         $refreshToken = $session['refresh_token'] ?? null;
-        if ($tokenExpires > $now + self::REFRESH_MARGIN || $refreshToken === null) {
+        if ($tokenExpires > $now + PilotOAuth::TOKEN_REFRESH_MARGIN_SECONDS || $refreshToken === null) {
             return $tokenExpires > $now ? $session : null;
         }
         try {
@@ -159,20 +165,28 @@ final class OpsAccess
         } catch (ApiFailure) {
             throw new ApiFailure('vAMSYS Operations pilot: unable to verify the pilot account.');
         }
+        $actor = self::pilotActor($this->config, (string) $pilot, $record, $profile['airline_id'] ?? null);
+        if ($actor === null || !$actor['dispatcher']) {
+            return null;
+        }
+        unset($actor['dispatcher']);
+        return $actor;
+    }
+
+    /** @return array{id: string, name: string, admin: bool, dispatcher: bool, username?: string, airline?: string}|null */
+    public static function pilotActor(Config $config, string $pilot, ?array $record, mixed $airline): ?array
+    {
         if ($record === null || !empty($record['deleted_at']) || !empty($record['permanent_remove'])
             || !empty($record['airline_ban']) || !empty($record['platform_ban'])) {
             return null;
         }
         $username = is_string($record['username'] ?? null) ? strtoupper($record['username']) : '';
-        $admin = in_array((string) $pilot, $this->adminPilots, true) || in_array($username, $this->adminPilots, true);
-        $allowed = $admin || in_array((string) $pilot, $this->allowedPilots, true)
-            || in_array($username, $this->allowedPilots, true);
-        if (!$allowed) {
-            return null;
-        }
+        $admins = $config->list('OPS_ADMINS', Config::OPS_PILOT_PATTERN);
+        $dispatchers = $config->list('OPS_DISPATCHERS', Config::OPS_PILOT_PATTERN);
+        $admin = in_array($pilot, $admins, true) || in_array($username, $admins, true);
+        $allowed = $admin || in_array($pilot, $dispatchers, true) || in_array($username, $dispatchers, true);
         $name = is_string($record['name'] ?? null) ? trim($record['name']) : '';
-        $airline = $profile['airline_id'] ?? null;
-        return ['id' => (string) $pilot, 'name' => $name === '' ? $username : $name, 'admin' => $admin]
+        return ['id' => $pilot, 'name' => $name === '' ? $username : $name, 'admin' => $admin, 'dispatcher' => $allowed]
             + (Vamsys::validPilotUsername($username) ? ['username' => $username] : [])
             + (validBookingId($airline) ? ['airline' => (string) $airline] : []);
     }

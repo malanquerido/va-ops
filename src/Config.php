@@ -11,6 +11,7 @@ final class Config
     private const OPS_PILOT_SCOPES = ['identity:basic', 'pilot:read'];
     private const BOOKING_PILOT_SCOPES = [...self::OPS_PILOT_SCOPES, 'flights:read', 'flights:write'];
     private const NEXT_PILOT_SCOPES = [...self::BOOKING_PILOT_SCOPES, 'identity:networks'];
+    public const DEFAULT_LIVE_DATA_MAX_AGE_SECONDS = 300;
     public const DATA_DIRECTORY = 'data';
     public const VAMSYS_CONNECTION_PATH = '/vamsys';
     public const OPS_PILOT_PATTERN = '/^(?:[1-9][0-9]{0,19}|[A-Z][A-Z0-9_-]*)$/D';
@@ -198,8 +199,8 @@ final class Config
         }
         foreach ($prefixes as $prefix) {
             $routes[$prefix] ??= $prefix . 'OPS';
-            if (!preg_match(Hoppie::STATION_PATTERN, $routes[$prefix])) {
-                throw new RuntimeException('A prefix in CALLSIGN_PREFIXES requires a shorter Hoppie station in CALLSIGN_STATION_ROUTES.');
+            if (!preg_match(Hoppie::GROUND_STATION_PATTERN, $routes[$prefix])) {
+                throw new RuntimeException("Hoppie ground station for {$prefix} must have 3 to 6 characters. Set a valid CALLSIGN_STATION_ROUTES override.");
             }
         }
         uksort($routes, static fn (string $left, string $right): int => strlen($right) <=> strlen($left));
@@ -211,10 +212,15 @@ final class Config
         return $this->enabled('OPS_ENABLED') && $this->opsMissingSettings() === [] && $this->routes() !== [];
     }
 
-    public function vamsysConnectionUrl(): string
+    public function opsOrigin(): string
     {
         $parts = parse_url($this->opsRedirectUri());
-        return 'https://' . ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '') . self::VAMSYS_CONNECTION_PATH;
+        return 'https://' . ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '');
+    }
+
+    public function vamsysConnectionUrl(): string
+    {
+        return $this->opsOrigin() . self::VAMSYS_CONNECTION_PATH;
     }
 
     public function opsRedirectUri(): string

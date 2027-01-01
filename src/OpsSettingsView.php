@@ -17,7 +17,7 @@ function renderSettingsHeader(
 function renderAdminSettings(
     string $url, string $csrf, Settings $settings, Vamsys $vamsys, array $policy, array $unavailable,
 ): void {
-    echo '<div class="admin-heading"><h2>Admin settings</h2></div>';
+    renderHeading('Admin settings');
     echo '<section id="pirep-settings"><h2>PIREPs</h2><div class="settings-toggles">';
     settingsCheckbox($url, $csrf, 'pireps_enabled', $settings->pirepsEnabled(), 'Show PIREPs management');
     settingsCheckbox($url, $csrf, 'pireps_admins_only', $settings->pirepsAdminsOnly(), 'Allow only admins to manage PIREPs');
@@ -252,7 +252,7 @@ function renderTemplateSettings(string $url, string $csrf, array $templates): vo
     }
     echo '</select></label><div class="template-fields settings-fields">',
         '<label>Title<input name="title" maxlength="80" required value="', escape($selected['title'] ?? ''), '"></label>',
-        '<label>Text<textarea class="telex-text" name="body" cols="24" rows="4" maxlength="',
+        '<label>Text<textarea class="telex-text" name="body" cols="', Hoppie::TELEX_LINE_WIDTH, '" rows="4" maxlength="',
         OpsLog::manualTelexBodyLimit(false), '" required>',
         escape($selected['body'] ?? ''), '</textarea></label>',
         '<div class="button-row"><button name="setting" value="save_template">Save template</button>',
@@ -273,11 +273,7 @@ function renderTelexSetting(string $url, string $csrf, Settings $settings, strin
         $settings->telexEnabled($name) ? ' checked' : '', '> ', settingLabel($label, isset(Settings::TELEX_REPLIES[$name]) ? $name : null), '</label>',
         '<noscript><button type="submit">Save</button></noscript></form>';
     if ($text !== null) {
-        $caption = match ($text) {
-            'HELP' => 'Intro text',
-            'arr_remark', 'dep_remark' => 'Remark',
-            default => 'Reply text',
-        };
+        $caption = $text === 'HELP' ? 'Intro text' : 'Remark';
         echo '<form method="post" class="telex-text-setting" data-save="inline" data-pending="Saving…" action="', escape($url), '">',
             $controls, '<input type="hidden" name="setting" value="telex_text">',
             '<input type="hidden" name="telex_name" value="', escape($text), '">',

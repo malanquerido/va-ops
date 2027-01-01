@@ -9,6 +9,7 @@ use RuntimeException;
 final class SayIntentions
 {
     public const OPS_TELEX_ENABLED = false;
+    public const TELEX_MAX_LENGTH = 128;
 
     private const SAPI_URL = 'https://apipri.sayintentions.ai/sapi/';
 
@@ -55,8 +56,8 @@ final class SayIntentions
     public function send(string $station, string $text): void
     {
         if (!preg_match(Hoppie::STATION_PATTERN, $station)
-            || trim($text) === '' || strlen($text) > 128 || preg_match('/[^\x20-\x7e\r\n]/', $text)) {
-            throw new RuntimeException('SayIntentions requires a valid station and 1–128 ASCII characters.');
+            || trim($text) === '' || strlen($text) > self::TELEX_MAX_LENGTH || preg_match('/[^\x20-\x7e\r\n]/', $text)) {
+            throw new RuntimeException('SayIntentions requires a valid station and 1–' . self::TELEX_MAX_LENGTH . ' ASCII characters.');
         }
         $response = $this->request('sayAs', [
             'channel' => 'ACARS_IN',

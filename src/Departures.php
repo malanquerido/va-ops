@@ -312,14 +312,8 @@ final class Departures
         if ($timestamp !== null) {
             return $timestamp;
         }
-        $clock = FlightPhase::utcTime($value);
-        if ($clock === null) {
-            return null;
-        }
-        $minute = (int) substr($clock, 0, 2) * 60 + (int) substr($clock, 2, 2);
         // Anchor time-only schedules to the nearest UTC day at first sighting.
-        $difference = $minute * 60 - $firstSeen % 86400;
-        return $firstSeen + ($difference + 129600) % 86400 - 43200;
+        return FlightForecast::nearestUtcClock(FlightPhase::utcTime($value), $firstSeen);
     }
 
     public function message(

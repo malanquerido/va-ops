@@ -25,7 +25,7 @@ A yellow question mark identifies a possible match while OPS waits for more data
 
 A known ATC pilot can reconnect or change callsign on the same leg. A changed SI session requires a fresh check. Switching ATC networks requires 120 seconds of verified absence and two observations of the matching flight within 10 NM. Confirmation expires at the end of the leg or after 24 hours without contact.
 
-When a confirmed source stops reporting fresh positions, Flights and FLT INFO keep the group together and mark the affected source with a yellow question mark. This also covers a booking briefly omitted from an otherwise healthy vAMSYS flight map. The next fresh report for the same flight clears the warning. TELEX routing and NEXT still require the usual live evidence. Conflicting evidence, such as a different pilot or a new leg, can separate the tracks.
+When a confirmed source stops reporting fresh positions, Flights and FLT INFO keep the group together and mark the affected source with a yellow question mark. This also covers a booking briefly omitted from an otherwise healthy vAMSYS flight map. The next fresh report for the same flight clears the warning. TELEX routing and `NEXT` still require the usual live evidence. Conflicting evidence, such as a different pilot or a new leg, can separate the tracks.
 
 OPS marks an ATC connection offline once successful feed snapshots spanning at least two minutes omit it. Repeated VATSIM snapshots with the same publication timestamp do not advance that interval. A feed outage resets the interval. The confirmed match remains available for a reconnect on the same leg.
 
@@ -45,7 +45,7 @@ Flights, FLT INFO, and the public feed use the available sources for the cached 
 
 OPS uses the ATC callsign for operational lookups and selects the delivery address from the latest cached Hoppie presence on the relevant network. For flight-specific requests an ambiguous address, a blocked leg or a stale alias produces `CHECK ACTIVE FLIGHT`. Only an unknown address can fall back to a standalone plan lookup where supported.
 
-After a VATSIM or IVAO disconnect, a fresh vAMSYS airborne leg can retain its established Hoppie address. OPS checks that address on the same Hoppie route with the regular worker ping and pauses flight-linked delivery if the ping stops confirming it, the ATC feed is unavailable, or another flight claims the address. Manual TELEX and ARRINFO can continue on the retained address. NEXT can also continue if OPS previously cross-checked the live network ID for this leg with the ID on the pilot's vAMSYS account and the same grant is still valid. OPS expires the cached verification after 24 hours.
+After a VATSIM or IVAO disconnect, a fresh vAMSYS airborne leg can retain its established Hoppie address. OPS checks that address on the same Hoppie route with the regular worker ping and pauses flight-linked delivery if the ping stops confirming it, the ATC feed is unavailable, or another flight claims the address. Manual TELEX and `ARRINFO` can continue on the retained address. `NEXT` can also continue if OPS previously cross-checked the live network ID for this leg with the ID on the pilot's vAMSYS account and the same grant is still valid. OPS expires the cached verification after 24 hours.
 
 ## Operational flight records
 

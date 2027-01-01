@@ -24,13 +24,13 @@ OPS admins see a notice when the scheduled worker finds a newer GitHub release. 
 
 **Upgrading from v1.0.2 or earlier** requires explicit values for every required setting. Compare your existing `.env` with [.env.example](../.env.example), keep your valid custom values and fill in missing or blank required entries. Set `TAXI_OUT_MIN` and `TAXI_IN_MIN` to whole minutes from 0 to 30 and `CONX_MIN_TRANSFER_MIN` to a whole number from 1 to 180.
 
-Before uploading v1.1.0, pause the worker, back up the installation and rename the existing `db/` directory to `data/`. If both directories exist, identify the live databases before moving files. [SQLite upgrade procedure](database-upgrades.md#deploying-a-release)
+When upgrading from a version before v1.1.0, pause the worker, back up the installation and rename the existing `db/` directory to `data/`. If both directories exist, identify the live databases before moving files. [SQLite upgrade procedure](database-upgrades.md#deploying-a-release)
 
 Download `va-ops.zip` or run `git archive --format=zip --output=../va-ops.zip HEAD`. Upload over the existing installation. Preserve `.env`, `data/`, `sessions/` and the server’s ACME challenge directory. Keep private runtime files outside the `httpdocs/` document root, and disable deletion of destination files absent from the archive. [GitHub Releases](https://github.com/malanquerido/va-ops/releases)
 
 Set `MAINTENANCE=1` to deliberately pause OPS, cron and deployment checks.
 
-OPS uses each local stylesheet and script’s modification time as its URL version. Deploy changed files with updated timestamps so browsers refresh them even within the same release. The footer, other assets and the fallback for unavailable timestamps use the shipped `VERSION` file. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.1.0`, to refresh a previously cached script.
+OPS uses each local stylesheet and script’s modification time as its URL version. Deploy changed files with updated timestamps so browsers refresh them even within the same release. The footer, other assets and the fallback for unavailable timestamps use the shipped `VERSION` file. For widgets embedded on another site, update the script URL with the release version, for example `/widgets/events.js?v=v1.1.2`, to refresh a previously cached script.
 
 ## Diagnostics
 

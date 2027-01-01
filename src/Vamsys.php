@@ -117,6 +117,30 @@ final class Vamsys
         return is_array($data) ? $data : [];
     }
 
+    /** @param 'pilot'|'airport'|'fleet'|'aircraft' $kind */
+    public function cachedBookingReference(string $kind, mixed $id, mixed $fleetId = null, ?int &$remaining = null): array
+    {
+        if (!validBookingId($id) || ($kind === 'aircraft' && !validBookingId($fleetId))) {
+            return [];
+        }
+        $key = "vamsys-booking-reference:{$kind}:{$id}" . ($kind === 'aircraft' ? ':' . $fleetId : '');
+        $cached = $this->cache->cached($key);
+        if ($cached !== null) {
+            return $cached;
+        }
+        if ($remaining !== null) {
+            if ($remaining < 1) {
+                return [];
+            }
+            --$remaining;
+        }
+        $data = $kind === 'aircraft' ? $this->bookingAircraft((string) $fleetId, (string) $id)
+            : $this->bookingReference($kind, (string) $id);
+        $fields = array_intersect_key($data, ['icao' => true, 'code' => true, 'username' => true, 'name' => true, 'registration' => true]);
+        $this->cache->store($key, $fields, $fields === [] ? 300 : ($kind === 'aircraft' ? 3600 : 86400));
+        return $fields;
+    }
+
     public function airportId(string $icao): ?string
     {
         $response = $this->get('vAMSYS timetable airports', '/airports', ['filter[icao]' => $icao]);

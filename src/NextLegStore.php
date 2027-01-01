@@ -26,27 +26,6 @@ final class NextLegStore
             ->fetchArray(SQLITE3_ASSOC) ?: null;
     }
 
-    public function hasConfirmedBookings(int $now): bool
-    {
-        return $this->query('SELECT 1 FROM next_leg_bookings WHERE booking_id IS NOT NULL AND requested_at > ? LIMIT 1',
-            [$now - self::BOOKING_TTL])->fetchArray() !== false;
-    }
-
-    /** @param list<string> $ids IDs returned by the authenticated pilot's current bookings. */
-    public function confirmedBookings(array $ids, int $now): array
-    {
-        if ($ids === []) {
-            return [];
-        }
-        $marks = implode(',', array_fill(0, count($ids), '?'));
-        $result = $this->query("SELECT booking_id FROM next_leg_bookings WHERE requested_at > ? AND booking_id IN ({$marks})", [$now - self::BOOKING_TTL, ...$ids]);
-        $confirmed = [];
-        while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
-            $confirmed[$row['booking_id']] = true;
-        }
-        return $confirmed;
-    }
-
     public function claim(string $source, string $destination, array $request, int $now, string $connection): bool
     {
         // Persist before the POST so an interrupted worker cannot submit it again.

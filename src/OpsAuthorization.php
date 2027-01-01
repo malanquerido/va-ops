@@ -6,15 +6,42 @@ namespace VaAcars;
 
 const OPS_LOGIN_COOKIE = 'vaops_login';
 
-function denyStaff(): never
+function denyStaff(OpsAccess $access): never
 {
     unset($_SESSION['access'], $_SESSION['verified_actor']);
-    page(403, 'This vAMSYS pilot account is not authorized to use OPS.');
+    opsSignInPage($access, 'This vAMSYS pilot account is not authorized to use OPS.', 403);
 }
 
-function opsSignInPage(OpsAccess $access, string $message): never
+function opsSignInPage(OpsAccess $access, string $message, int $status = 401): never
 {
-    page(401, $message, $access->redirectUri . '?action=login');
+    if (wantsJson()) {
+        page($status, $message);
+    }
+    $config = opsConfig();
+    $pilotAccess = pilotAccessMode($config);
+    http_response_code($status);
+    beginPage('/');
+    echo '<section class="access-portal" aria-labelledby="page-title">';
+    renderHeading('Connect with vAMSYS', id: 'page-title');
+    if ($message !== 'Sign in with vAMSYS to use OPS.') {
+        echo '<p class="access-notice" role="alert">', escape($message), '</p>';
+    }
+    echo '<div class="access-options', $pilotAccess !== null ? '' : ' access-options-single', '">';
+    if ($pilotAccess !== null) {
+        echo '<div class="access-option"><h3><svg class="access-role-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">',
+            '<path d="M12 3c-1.1 0-1.7 1-1.7 2.2V9L3 13v2l7.3-2.2v4.6L7.5 19v2l4.5-1.4 4.5 1.4v-2l-2.8-1.6v-4.6L21 15v-2l-7.3-4V5.2C13.7 4 13.1 3 12 3Z"/></svg>Pilot</h3>',
+            $pilotAccess === 'verify'
+                ? '<p>View your next booking and departure briefing, verify your vAMSYS identity and allow next-flight bookings by TELEX. No staff access needed.</p>'
+                : '<p>Next-flight booking is currently disabled. You can still manage your existing booking access.</p>',
+            '<a class="button access-button" href="', escape($config->vamsysConnectionUrl()), '">',
+            $pilotAccess === 'verify' ? 'Sign in as pilot' : 'Manage pilot access', '</a></div>';
+    }
+    echo '<div class="access-option"><h3><svg class="access-role-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">',
+        '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5M3 12h2m14 0h2M12 3v2m0 14v2"/><circle cx="12" cy="12" r=".7" fill="currentColor"/><circle cx="15.5" cy="8.5" r=".9" fill="currentColor"/></svg>Dispatch</h3>',
+        '<p>Monitor flights, exchange company TELEX and manage operations. For authorized dispatchers and administrators.</p>',
+        '<a class="button access-button" href="', escape($access->redirectUri . '?action=login'), '">Sign in to dispatch</a></div>';
+    echo '</div></section>';
+    endPage();
 }
 
 function rejectOpsSession(OpsAccess $access): never
@@ -28,6 +55,14 @@ function writeBrowserSessionCookie(string $name, string $value, int $expires): v
     $options = session_get_cookie_params();
     unset($options['lifetime']);
     setcookie($name, $value, ['expires' => $expires] + $options);
+}
+
+function endOpsBrowserSession(string $cookie, string $url): never
+{
+    $_SESSION = [];
+    session_destroy();
+    writeBrowserSessionCookie($cookie, '', 1);
+    redirect($url);
 }
 
 function startOpsBrowserSession(string $cookie, string $directory, int $lifetime): void
@@ -70,7 +105,7 @@ function handleOpsSignIn(Config $config, OpsAccess $access, string $method, stri
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
         $scope = $config->pilotScope();
-        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + 600, 'scope' => $scope];
+        $_SESSION['oauth'] = ['state' => $state, 'verifier' => $verifier, 'expires' => time() + PilotOAuth::AUTHORIZATION_TTL_SECONDS, 'scope' => $scope];
         redirect($access->authorize($state, $verifier, $scope));
     }
     if ($method === 'GET' && (isset($_GET['code']) || isset($_GET['error']) || isset($_GET['state']))) {
@@ -79,13 +114,13 @@ function handleOpsSignIn(Config $config, OpsAccess $access, string $method, stri
         $code = field($_GET, 'code');
         if (($oauth['expires'] ?? 0) <= time() || $code === '' || strlen($code) > 4096
             || !hash_equals($oauth['state'], field($_GET, 'state')) || isset($_GET['error'])) {
-            page(403, 'The vAMSYS sign-in request is invalid or has expired.', $access->redirectUri . '?action=login');
+            opsSignInPage($access, 'The vAMSYS sign-in request is invalid or has expired.', 403);
         }
         $session = $access->exchange($code, $oauth['verifier'], $oauth['scope'] ?? null);
         $profile = $access->profile($session['token']);
         $actor = $access->actor($session['token'], $profile);
         if ($actor === null) {
-            denyStaff();
+            denyStaff($access);
         }
         if (!session_regenerate_id(true)) {
             throw new \RuntimeException('Could not renew the OPS session ID.');
@@ -121,10 +156,7 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
         page(403, 'Invalid request. Reload the page and try again.');
     }
     if ($method === 'POST' && field($_POST, 'action') === 'logout') {
-        $_SESSION = [];
-        session_destroy();
-        writeBrowserSessionCookie(OPS_LOGIN_COOKIE, '', 1);
-        redirect($access->redirectUri);
+        endOpsBrowserSession(OPS_LOGIN_COOKIE, $access->redirectUri);
     }
 
     try {
@@ -154,7 +186,7 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
         throw $error;
     }
     if ($actor === null) {
-        denyStaff();
+        denyStaff($access);
     }
     if (!$canReuseActor) {
         $_SESSION['verified_actor'] = ['actor' => $actor, 'until' => time() + OpsAccess::ACTOR_CACHE_SECONDS];
@@ -163,6 +195,11 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
     if ($expires > $renewed['expires']) {
         $_SESSION['access']['expires'] = $expires;
         writeBrowserSessionCookie(OPS_LOGIN_COOKIE, session_id(), $expires);
+    }
+    // Keep the session locked until a personal booking opt-out has detached its credentials.
+    if ($method === 'POST' && $action === 'settings' && field($_POST, 'setting') === 'booking_access'
+        && field($_POST, 'enabled') !== '1') {
+        disablePersonalBookingAccess($access, $actor);
     }
     session_write_close();
     return [$actor, $csrf];

@@ -61,6 +61,7 @@ jobs:
         run: |
           unpacked="$(mktemp -d)"
           unzip -q "$RUNNER_TEMP/va-ops.zip" -d "$unpacked"
+          python3 .github/quality/check-doc-links.py "$unpacked"
           cd "$unpacked"
           if [[ "$(tr -d '\r' < VERSION)" != "$RELEASE_TAG" ]] ||
              [[ "$(head -n 1 httpdocs/widgets/events.js | tr -d '\r')" != "// ACARS & OPS Events Widget $RELEASE_TAG" ]] ||
@@ -84,7 +85,10 @@ jobs:
           test -f .maintenance
           test -f .htaccess
           test -f httpdocs/.htaccess
-          for excluded in .git .github .gitignore .gitattributes .build .env .well-known cache .local-runtime-backup; do
+          for guide in ops-guide pilot-guide dispatcher-guide automation-guide admin-guide quick-setup technical-documentation; do
+            test -f "docs/$guide.md"
+          done
+          for excluded in .git .github .gitignore .gitattributes .build .env .well-known cache .local-runtime-backup knowledge-base website AGENTS.md CONTRIBUTING.md; do
             if [[ -e "$excluded" || -L "$excluded" ]]; then
               echo "Unexpected release entry: $excluded"
               exit 1

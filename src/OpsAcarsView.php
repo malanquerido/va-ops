@@ -122,7 +122,7 @@ function renderAcarsTable(
         (int) $preferences['alerts'], '" data-latest="', $unread['latest'], '" data-unread="', $unread['count'],
         '" data-latest-message="', $log->latestMessageId(),
         '" data-flight-update="', (int) ($flights['updated'] ?? 0), '">';
-    renderDashboardHeading('ACARS', time());
+    renderHeading('ACARS', time());
     echo '<div class="message-summary" role="status">',
         '<a data-message-notice href="./acars?type=unread#messages-dashboard" hidden></a>',
         '</div><div class="mobile-message-actions">',
