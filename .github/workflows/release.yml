@@ -3,10 +3,6 @@ name: Publish Release
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing Git tag to publish (for example v1.0.0)
-        required: true
-        type: string
       latest:
         description: Mark this release as Latest (disable for fixes to older releases)
         default: true
@@ -18,23 +14,29 @@ permissions:
 jobs:
   package:
     name: Build and verify ZIP
+    if: github.ref == 'refs/heads/main' && github.actor_id == github.repository_owner_id && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       commit: ${{ steps.archive.outputs.commit }}
+      tag: ${{ steps.archive.outputs.tag }}
     steps:
-      - name: Validate release tag format
+      - name: Require successful checks on main
         shell: bash
         env:
-          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          number='(0|[1-9][0-9]*)'
-          if [[ ! "$RELEASE_TAG" =~ ^v${number}\.${number}\.${number}(-[1-9][0-9]*)?$ ]]; then
-            echo 'Expected a version like v1.0.0 or a hotfix like v1.0.0-1.'
+          checks="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f status=success --jq .total_count)"
+          if [[ "$checks" -lt 1 ]]; then
+            echo 'Wait for Checks to pass on this main commit before publishing.'
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
@@ -50,14 +52,20 @@ jobs:
             echo 'Ignored runtime files are tracked. Refusing to package this release.'
             exit 1
           fi
+          tag="$(tr -d '\r' < VERSION)"
+          number='(0|[1-9][0-9]*)'
+          if [[ ! "$tag" =~ ^v${number}\.${number}\.${number}(-[1-9][0-9]*)?$ ]]; then
+            echo 'VERSION must contain a release version like v1.0.0 or v1.0.0-1.'
+            exit 1
+          fi
           commit="$(git rev-parse --verify HEAD)"
           git archive --format=zip --output="$RUNNER_TEMP/va-ops.zip" "$commit"
-          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          printf 'commit=%s\ntag=%s\n' "$commit" "$tag" >> "$GITHUB_OUTPUT"
       - name: Verify the packaged installation
         shell: bash
         env:
           HOPPIE_LOGON_VATSIM: offline-fixture
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ steps.archive.outputs.tag }}
         run: |
           unpacked="$(mktemp -d)"
           unzip -q "$RUNNER_TEMP/va-ops.zip" -d "$unpacked"
@@ -118,7 +126,11 @@ jobs:
   publish:
     name: Publish with the checked ZIP
     needs: package
+    if: github.ref == 'refs/heads/main' && github.actor_id == github.repository_owner_id && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -130,12 +142,21 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ needs.package.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.package.outputs.commit }}
           RELEASE_LATEST: ${{ inputs.latest }}
         run: |
+          main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$main" != "$RELEASE_COMMIT" ]]; then
+            echo 'main has moved since packaging. Start a new release run.'
+            exit 1
+          fi
           ref="$(jq -nr --arg tag "$RELEASE_TAG" '"refs/tags/" + $tag | @uri')"
-          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)"
+          if ! commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha 2>/dev/null)"; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_COMMIT"
+            commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)"
+          fi
           if [[ "$commit" != "$RELEASE_COMMIT" ]]; then
             echo 'The release tag no longer points to the checked commit.'
             exit 1

@@ -13,7 +13,7 @@ ACARS & OPS runs on shared hosting with PHP 8.2, SQLite, plain JavaScript and CS
 
 - Follow [the release guide](CONTRIBUTING.md#releases). Test builds with a letter suffix skip tagging and publication.
 - Finalize the changelog heading, `VERSION` and both widget headers before the release PR. Prefer one squash commit per release on `main`. Wait for **Merge checks** and owner approval.
-- Verify the merged commit and checks before tagging. Run **Publish Release** and verify the ZIP, embedded commit ID, notes and Latest status. Keep published tags fixed.
+- Verify the merged commit and checks before running **Publish Release** on `main`. The owner-only workflow derives the tag from `VERSION` and creates it after package verification. Verify the ZIP, embedded commit ID, notes and Latest status. Keep published tags fixed.
 - Compare branch contents and history after a squash merge. Preserve new development work. Obtain explicit approval before rewriting history and back up affected refs first. Report push, CI, publication and deployment status separately.
 
 ## Configuration and deployment

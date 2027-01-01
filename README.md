@@ -2,6 +2,8 @@
 
 ACARS & OPS connects virtual airline pilots and dispatchers using vAMSYS and Hoppie TELEX. Pilots can communicate with their operations team directly from the cockpit, while dispatchers monitor company flights, coordinate operations and review PIREPs in a self-hosted dashboard.
 
+![Example Air Flights dashboard with Flight Watch, delays and network status](docs/images/ops-dashboard.png)
+
 ## What you can do
 
 ### For pilots
@@ -18,8 +20,6 @@ ACARS & OPS connects virtual airline pilots and dispatchers using vAMSYS and Hop
 - **Review pilot reports.** Search PIREPs and manual claims, check points and flight details, and accept or reject reports or request more information.
 
 [Explore the Dispatcher Guide](docs/dispatcher-guide.md)
-
-![Example Air Flights dashboard with Flight Watch, delays and network status](docs/images/ops-dashboard.png)
 
 ### For airline owners and administrators
 

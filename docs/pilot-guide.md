@@ -55,17 +55,6 @@ Replace `ICAO` with a four-letter airport code. Enabled commands provide a `SYSI
 
 A delay acknowledgement confirms receipt, not dispatcher action; the report does not change the schedule or ETA. In a `CONX` result such as `EXV305 EDDM 0015Z 25M!`, 25M is the transfer time and ! flags a tight connection. Stand assignments are advisory: follow ATC instructions. See the [VATSIM UK stand guide](https://www.vatsim.uk/pilots/stand-guide).
 
-## `NEXT` bookings
-
-If enabled:
-
-1. Connect to Hoppie and fly on VATSIM or IVAO with the matching network ID in your vAMSYS profile. Send `NEXT ICAO` with the intended destination while airborne. If OPS asks you to verify your identity, open the airline's OPS home page, select **Sign in as pilot**, then **Authenticate** and grant access in vAMSYS. Resend the same command before landing.
-2. Once OPS has verified your network ID on this leg, `NEXT` can continue after logging off ATC while still airborne. Keep Hoppie online on the same route; the network feed must be available and the callsign unclaimed. If verification is missing, log on to VATSIM or IVAO and retry. If your ID is missing or differs, use **Set network ID** on the pilot access page. See [vAMSYS network settings](https://vamsys.io/user/social).
-3. Check the TELEX confirmation for the new callsign. OPS can book one flight per active leg. It uses the same aircraft and network, starting from your current destination 45 minutes after estimated gate arrival. vAMSYS assigns the callsign for the selected company route. If a request times out, check your bookings in vAMSYS before retrying.
-4. Open the [booking and briefing](#booking-and-briefing) to prepare your new flight. Log on with the new callsign for the next departure.
-
-Book manually after touchdown or when OPS replies `PLS BOOK MANUALLY.` If there is no company route, try another destination.
-
 ## Booking and briefing
 
 Open your airline's OPS website and select **Sign in as pilot** (or open `/vamsys` directly). Select **Authenticate** to connect your vAMSYS account if required. The **Booking, Briefing & Pilot Identity** page complements `DEPINFO` in the cockpit, even when your aircraft is not connected to Hoppie. It shows the next current booking, whether created manually in vAMSYS or by `NEXT`.
@@ -93,6 +82,17 @@ OFP       AVAIL SIMBRIEF
 - **SimBrief / VDGS:** open SimBrief or, for VATSIM bookings, use VDGS to update TOBT and report ready at supported airports. External tools open in a new tab.
 
 The overview refreshes every minute while visible and catches up when you return to it. Your tracked ground flight stays visible until confirmed take-off, even during taxi or the take-off roll. OPS then shows the earliest remaining valid booking. Untracked scheduled bookings remain eligible for four hours after STD while still current in vAMSYS. Availability depends on the airline enabling `NEXT` and your [booking access](#booking-access).
+
+## `NEXT` bookings
+
+If enabled:
+
+1. Connect to Hoppie and fly on VATSIM or IVAO with the matching network ID in your vAMSYS profile. Send `NEXT ICAO` with the intended destination while airborne. If OPS asks you to verify your identity, open the airline's OPS home page, select **Sign in as pilot**, then **Authenticate** and grant access in vAMSYS. Resend the same command before landing.
+2. Once OPS has verified your network ID on this leg, `NEXT` can continue after logging off ATC while still airborne. Keep Hoppie online on the same route; the network feed must be available and the callsign unclaimed. If verification is missing, log on to VATSIM or IVAO and retry. If your ID is missing or differs, use **Set network ID** on the pilot access page. See [vAMSYS network settings](https://vamsys.io/user/social).
+3. Check the TELEX confirmation for the new callsign. OPS can book one flight per active leg. It uses the same aircraft and network, starting from your current destination 45 minutes after estimated gate arrival. vAMSYS assigns the callsign for the selected company route. If a request times out, check your bookings in vAMSYS before retrying.
+4. Open the [booking and briefing](#booking-and-briefing) to prepare your new flight. Log on with the new callsign for the next departure.
+
+Book manually after touchdown or when OPS replies `PLS BOOK MANUALLY.` If there is no company route, try another destination.
 
 ## Booking access
 
