@@ -9,15 +9,16 @@ use RuntimeException;
 function telexHeading(string $station, string $type = 'COMPANY MSG'): string
 {
     $heading = "{$type} FROM {$station}";
-    return in_array($type, ['COMPANY MSG', 'SYSINFO'], true) && strlen($heading) > 24 ? "{$type} FROM\n{$station}" : $heading;
+    return in_array($type, ['COMPANY MSG', 'SYSINFO'], true) && strlen($heading) > Hoppie::TELEX_LINE_WIDTH ? "{$type} FROM\n{$station}" : $heading;
 }
 
 function frameTelex(string $station, string $body, string $type = 'COMPANY MSG', bool $singleLine = false): string
 {
-    return implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n\n", [telexHeading($station, $type), $body, 'END']);
+    return implode($singleLine ? Hoppie::SINGLE_LINE_SEPARATOR : "\n\n",
+        [telexHeading($station, $type), $singleLine ? $body : wrapTelexText($body), 'END']);
 }
 
-function telexSentence(string $text, int $width = 24): string
+function telexSentence(string $text, int $width = Hoppie::TELEX_LINE_WIDTH): string
 {
     $text = rtrim($text);
     $last = substr(strrchr("\n" . $text, "\n"), 1);
@@ -31,10 +32,15 @@ function telexSentence(string $text, int $width = 24): string
 }
 
 /** Preserve report data and omit a period when wrapping would leave it on its own line. */
-function wrapTelexText(string $text, int $width): string
+function wrapTelexText(string $text, int $width = Hoppie::TELEX_LINE_WIDTH): string
 {
-    $lines = explode("\n", wordwrap($text, $width, "\n", true));
-    return implode("\n", array_filter($lines, static fn (string $line): bool => trim($line) !== '.'));
+    return implode("\n", array_map(static function (string $line) use ($width): string {
+        if (strlen($line) <= $width) {
+            return $line;
+        }
+        $parts = explode("\n", wordwrap($line, $width, "\n", true));
+        return implode("\n", array_filter($parts, static fn (string $part): bool => trim($part) !== '.'));
+    }, explode("\n", $text)));
 }
 
 function normalizeTelex(string $text): string
@@ -51,7 +57,9 @@ final class Hoppie
 {
     private const URL = 'https://www.hoppie.nl/acars/system/connect.html';
     public const STATION_PATTERN = '/^[A-Z0-9][A-Z0-9_-]{0,15}$/D';
+    public const GROUND_STATION_PATTERN = '/^[A-Z0-9][A-Z0-9_-]{2,5}$/D';
     public const TELEX_MAX_LENGTH = 220;
+    public const TELEX_LINE_WIDTH = 24;
     public const SINGLE_LINE_SEPARATOR = ' / ';
     public const VATSIM = 'hoppie';
     public const IVAO = 'hoppie-ivao';
@@ -95,7 +103,7 @@ final class Hoppie
         private string $logon,
         private array $stations,
         private ?Cache $cache = null,
-        private int $presenceTtl = 300,
+        private int $presenceTtl = Config::DEFAULT_LIVE_DATA_MAX_AGE_SECONDS,
         private string $network = self::VATSIM,
         private ?HoppieThrottle $throttle = null,
     ) {

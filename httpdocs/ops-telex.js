@@ -5,8 +5,11 @@ function normalizeTelex(text) {
         .replace(/[a-z]/g, letter => letter.toUpperCase());
 }
 
-function wrapTelex(text) {
-    return text.split('\n').map(line => line.match(/[\s\S]{1,24}/gu)?.join('\n') ?? '').join('\n');
+const telexLineWidth = 24;
+
+function wrapTelex(text, width = telexLineWidth) {
+    const chunk = new RegExp(`[\\s\\S]{1,${width}}`, 'gu');
+    return text.split('\n').map(line => line.match(chunk)?.join('\n') ?? '').join('\n');
 }
 
 function resizeTelex(editor, wrapped) {
@@ -33,8 +36,9 @@ function placeTelexCaret(editor, event) {
         const bounds = editor.getBoundingClientRect();
         const lineHeight = parseFloat(getComputedStyle(editor).lineHeight);
         const row = Math.floor((event.clientY - bounds.top) / lineHeight);
-        const line = wrapTelex(editor.value).split('\n')[row] ?? '';
-        if (event.clientX - bounds.left < line.length * bounds.width / 24) return;
+        const width = editor.cols || telexLineWidth;
+        const line = wrapTelex(editor.value, width).split('\n')[row] ?? '';
+        if (event.clientX - bounds.left < line.length * bounds.width / width) return;
     }
 
     const frame = event.currentTarget;
@@ -54,13 +58,13 @@ function initTelexEditor(editor, multiline = true) {
         editor.closest('.telex-frame').addEventListener('click', event => placeTelexCaret(editor, event));
     }
     let previous = editor.value;
-    const initial = multiline ? wrapTelex(previous) : previous;
+    const initial = multiline ? wrapTelex(previous, editor.cols) : previous;
     let previousLength = initial.length;
     if (multiline) resizeTelex(editor, initial);
 
     const update = allowShorter => {
         const normalized = normalizeTelex(editor.value);
-        const wrapped = multiline ? wrapTelex(normalized) : normalized;
+        const wrapped = multiline ? wrapTelex(normalized, editor.cols) : normalized;
         const limit = editor.maxLength >= 0 ? editor.maxLength : Infinity;
         // A shorter network limit may apply to an existing draft. Allow the user to shorten it.
         const allowed = allowShorter && normalized.length < previous.length ? Math.max(limit, previousLength - 1) : limit;

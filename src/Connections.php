@@ -138,7 +138,7 @@ final class Connections
         foreach ($result['options'] as $out) {
             $line = $out['callsign'] . ' ' . $out['to'] . ' ' . gmdate('Hi', $out['at']) . 'Z ' . $out['minutes'] . 'M'
                 . ($out['tight'] ? '!' : '');
-            if (strlen($line) > 24) {
+            if (strlen($line) > Hoppie::TELEX_LINE_WIDTH) {
                 $line = $out['callsign'] . "\n" . substr($line, strlen($out['callsign']) + 1);
             }
             $packet = frameTelex($station, implode("\n", [...$lines, $line, ...$footer]), 'CONX');

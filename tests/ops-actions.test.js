@@ -207,7 +207,7 @@ test('fleet refresh stays disabled for the server-provided cooldown', async () =
     assert.equal(view.timers[1].delay, 60000);
 });
 
-function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH OPS' } = {}) {
+function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH OPS', cols = 24 } = {}) {
     const script = sharedScripts + fs.readFileSync(path.join(__dirname, '../httpdocs/ops.js'), 'utf8');
     const listeners = {};
     const attributes = new Map([['action', 'https://ops.example.com/?aircraft=DLH123']]);
@@ -217,7 +217,7 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
     let insertTemplate;
     let input;
     const editor = {
-        disabled: false, value, selectionStart: value.length, maxLength: networks.includes('sayintentions') ? 97 : 189, dataset: { framed: 'true' },
+        disabled: false, value, cols, selectionStart: value.length, maxLength: networks.includes('sayintentions') ? 97 : 189, dataset: { framed: 'true' },
         addEventListener(event, listener) { input = listener; },
         closest: () => ({ addEventListener() {} }),
         setSelectionRange(start) { this.selectionStart = start; }, focus() {},
@@ -266,7 +266,7 @@ function composerHarness(fetch, { networks = ['hoppie'], value = 'CHECK IN WITH 
     return {
         submit: () => listeners.submit({ preventDefault() {} }),
         insertTemplate, input,
-        wrapped: () => globals.wrapTelex(editor.value),
+        wrapped: () => globals.wrapTelex(editor.value, editor.cols),
         inQuietHours: globals.inQuietHours,
         initTemplateEditor: globals.initTemplateEditor,
         initComposerHistory: globals.initComposerHistory,
@@ -342,6 +342,17 @@ test('the composer uppercases text and wraps to 24 columns without extra rows be
     assert.equal(view.editor.value, 'A'.repeat(77));
     assert.equal(view.editor.rows, 4);
     assert.equal(view.editor.selectionStart, 77);
+});
+
+test('TELEX editor and submission use the column width declared by the server', async () => {
+    let sent;
+    const view = composerHarness(async (url, options) => {
+        sent = options.body.get('message');
+        return { ok: true, json: async () => ({ success: false }) };
+    }, { value: 'ABCDEFGHIJKL', cols: 5 });
+    assert.equal(view.editor.rows, 3);
+    await view.submit();
+    assert.equal(sent, 'ABCDE\nFGHIJ\nKL');
 });
 
 test('editing before a soft wrap reflows the draft and preserves explicit breaks and the caret', async () => {
@@ -1026,4 +1037,47 @@ test('flight pagination and sorting share the URL and ignore a refresh started b
     assert.equal(requests[3].searchParams.get('flight_order'), 'desc');
     assert.equal(requests[3].searchParams.get('flight_page'), '3');
     assert.equal(requests[3].searchParams.has('message_page'), false);
+});
+
+test('pilot overview uses the supplied default refresh interval only when visible and catches up on return', () => {
+    const script = sharedScripts + fs.readFileSync(path.join(__dirname, '../httpdocs/ops.js'), 'utf8');
+    let now = 0;
+    let reloads = 0;
+    const listeners = {};
+    const timers = [];
+    const document = {
+        hidden: false,
+        querySelector: selector => selector === '[data-pilot-refresh]' ? { dataset: { refreshSeconds: '120' } } : null,
+        querySelectorAll: () => [],
+        addEventListener: (event, listener) => { listeners[event] = listener; },
+    };
+    vm.runInNewContext(script, {
+        document,
+        window: { addEventListener: (event, listener) => { listeners[event] = listener; }, location: { reload: () => { reloads++; } } },
+        Date: { now: () => now },
+        setInterval: (callback, delay) => timers.push({ callback, delay }),
+    });
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].delay, 120000);
+    now = 60000;
+    document.hidden = true;
+    listeners.visibilitychange();
+    document.hidden = false;
+    listeners.visibilitychange();
+    assert.equal(reloads, 0);
+    now = 120000;
+    timers[0].callback();
+    assert.equal(reloads, 1);
+    document.hidden = true;
+    now = 360000;
+    timers[0].callback();
+    assert.equal(reloads, 1);
+    document.hidden = false;
+    listeners.visibilitychange();
+    assert.equal(reloads, 2);
+    timers[0].callback();
+    assert.equal(reloads, 2);
+    now = 480000;
+    listeners.pageshow({ persisted: true });
+    assert.equal(reloads, 3);
 });

@@ -4,6 +4,20 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
+function disablePersonalBookingAccess(OpsAccess $access, array $actor): never
+{
+    if (!isset($actor['airline'])) {
+        page(409, 'Your vAMSYS pilot account could not be identified.');
+    }
+    try {
+        $_SESSION['access'] = $access->withdrawBookingAccess($_SESSION['access'], session_id(), $actor['id'], $actor['airline']);
+    } catch (ApiFailure) {
+        page(409, 'Could not update booking access. Try again shortly.');
+    }
+    session_write_close();
+    redirect('./settings?notice=booking-access-disabled');
+}
+
 function fleetSettings(
     string $method,
     Settings $settings,
@@ -39,10 +53,6 @@ function fleetSettings(
             page(409, 'Your vAMSYS pilot account could not be identified.');
         }
         $connections = new VamsysPilotConnections($config);
-        if (!$enabled) {
-            $connections->stopBookings($actor['id'], $actor['airline']);
-            redirect($url . '?notice=booking-access-disabled');
-        }
         if (!$nextEnabled) {
             page(409, 'Next flight booking is disabled.');
         }

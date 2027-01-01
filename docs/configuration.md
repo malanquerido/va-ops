@@ -1,16 +1,16 @@
 # Configuration Reference
 
-Use the [Quick Setup Guide](quick-setup.md) for a first installation and the [User Guide](ops-guide.md#airline-settings) for airline-wide features and permissions.
+Use the [Quick Setup Guide](quick-setup.md) for a first installation and the [Administrator Guide](admin-guide.md#settings) for airline-wide features and permissions.
 
 ## Sign-in and token storage
 
-OPS has one **Sign in with vAMSYS** button. It requests the scopes configured in `VAMSYS_PILOT_SCOPE`. Orwell defines which scopes vAMSYS may grant. The Operations client uses its own credentials in the background.
+The OPS home page has separate entry points. **Sign in to dispatch** requests the scopes configured in `VAMSYS_PILOT_SCOPE`. **Sign in as pilot** opens `/vamsys` for booking consent when available; it does not grant staff access. Orwell defines which scopes vAMSYS may grant. The Operations client uses its own credentials in the background.
 
-OPS requires PHP Sodium and generates the private key at `data/vamsys.key` the first time it stores tokens. OPS-only sessions and saved vAMSYS Pilot grants use the same key file with separate encryption contexts. An OPS session that shares a Pilot grant stores a reference to that grant. Preserve `data/` across deployments. If the key is lost or the Pilot Client ID changes, sign in again and renew booking access as needed.
+OPS requires PHP Sodium and generates the private key at `data/vamsys.key` the first time it stores tokens. OPS-only sessions and saved vAMSYS Pilot grants use the same key file with separate encryption contexts. An OPS session that shares a Pilot grant stores a reference to that grant. Withdrawing booking consent in Personal settings transfers the latest credentials to the encrypted dispatcher session and removes the worker’s grant; normal dispatcher session expiry rules still apply, and the rotating refresh token remains in one place. Preserve `data/` across deployments. If the key is lost or the Pilot Client ID changes, sign in again and renew booking access as needed.
 
 OPS sign-in uses the `vaops_login` cookie and stores browser sessions in `sessions/`. The `/vamsys` connection uses `vaops_vamsys` and `sessions/vamsys/`. Sign in to OPS again or reconnect at `/vamsys` if you still have a session from before the cookie rename. Saved vAMSYS grants can be used by the worker after the browser closes.
 
-An OPS sign-in lasts 24 hours initially. Active use extends the remaining time to at least 12 hours, up to seven days after sign-in. Background Flights and ACARS refreshes leave the deadline alone. Signing out ends the browser session.
+An OPS sign-in lasts 24 hours initially. Active use extends the remaining time to at least 12 hours, up to seven days after sign-in. Background Flights and ACARS refreshes leave the deadline alone. Signing in on another browser keeps existing valid sessions active. Signing out ends only the current dispatcher browser session. Withdrawing shared booking consent still removes the grant for all linked devices.
 
 ## Provider credentials
 
@@ -22,7 +22,7 @@ An OPS sign-in lasts 24 hours initially. Active use extends the remaining time t
 
 - **Hoppie** handles TELEX delivery, inbox polling and reachability checks. Each configured logon enables its own route. The dispatcher station and the pilot's ACARS client must use the same Hoppie subnetwork. Both routes use the airline's prefix and station mapping. Leave both logons empty to run OPS with TELEX disabled. [Hoppie ACARS FAQ](https://www.hoppie.nl/acars/system/faq.html)
 - **vAMSYS** provides OPS sign-in, airline flight data, fleet eligibility and the events feed. [vAMSYS API setup](https://vamsys.co.uk/docs/orwell/api)
-- **VATSIM and vIFF** work without separate credentials. Set `VATSIM_ENABLED=0` to stop VATSIM tracking, UKCP stand lookups and vIFF departure lookups. METAR requests then use the Aviation Weather Center. A vIFF API key is optional. [VATSIM Data API](https://vatsim.dev/api/data-api/vatsim-data-api/) · [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation) · [Aviation Weather Center Data API](https://aviationweather.gov/data/api/)
+- **VATSIM and vIFF** work without separate credentials. Set `VATSIM_ENABLED=0` to stop VATSIM tracking, UKCP stand lookups and vIFF departure lookups. `METAR` requests then use the Aviation Weather Center. A vIFF API key is optional. [VATSIM Data API](https://vatsim.dev/api/data-api/vatsim-data-api/) · [vIFF API documentation](https://github.com/rpuig2001/CDM/wiki/vIFF-API-Documentation) · [Aviation Weather Center Data API](https://aviationweather.gov/data/api/)
 - **IVAO** is off in the example configuration. Set `IVAO_ENABLED=1` to include matching flights in Active Flights, FLT INFO, the live-flights widget and `FRIENDS` replies. Pilots can send `IVAO` for the IVAO company flight list when the command is enabled in OPS. Its public feed needs no key. TELEX still uses the configured Hoppie subnetwork. [IVAO Tracker API](https://api.ivao.aero/docs?api=tracker)
 - **SayIntentions.AI** currently adds live flights when configured. TELEX from the OPS web app via SayIntentions is planned. [SayIntentions Active Flights API](https://kb.sayintentions.ai/article/active-flights-api)
 
@@ -55,12 +55,12 @@ An OPS sign-in lasts 24 hours initially. Active use extends the remaining time t
 | `SAYINTENTIONS_TELEX_PILOTS` | Reserved | `""` | Leave empty. SayIntentions TELEX delivery from OPS is disabled. |
 | `HOPPIE_LOGON_VATSIM` | Optional | `"<VATSIM logon code>"` | Enables Hoppie TELEX on VATSIM. New Hoppie logons use VATSIM by default. [Hoppie registration](https://www.hoppie.nl/acars/system/register.html) |
 | `HOPPIE_LOGON_IVAO` | Optional | `"<IVAO logon code>"` | Enables Hoppie TELEX on IVAO. Set the code's **Network Affiliation** to **IVAO** in [My ACARS Account](https://www.hoppie.nl/acars/system/account.html) before using it. |
-| `CALLSIGN_STATION_ROUTES` | Optional | `""` | Override the ACARS ground station used for both sending and receiving. Use `PREFIX=STATION` and separate multiple overrides with commas. By default, the station name is the prefix followed by `OPS`. |
+| `CALLSIGN_STATION_ROUTES` | Optional | `""` | Override the ACARS ground station used for both sending and receiving. Use `PREFIX=STATION` and separate multiple overrides with commas. Ground stations must be 3–6 characters long. By default, the station name is the prefix followed by `OPS`; prefixes longer than three characters require an explicit override (e.g. `EXLONG=EXLOPS`). This limit does not apply to aircraft callsigns. |
 | `VAMSYS_CLIENT_ID` | For Arrival Info or OPS | `"123"` | vAMSYS Operations API client ID. |
 | `VAMSYS_CLIENT_SECRET` | For Arrival Info or OPS | `"<Operations client secret>"` | Secret for the Operations API client. |
 | `VAMSYS_SCOPE` | Yes | `"ops:read ops:flights:write ops:moderation:write"` | Space-separated [scopes requested for the Operations client](#vamsys-oauth-scopes). |
 | `OPS_REDIRECT_URI` | For OPS | `"https://ops.example.com/"` | Exact HTTPS callback URL registered with the Pilot API client. |
-| `VAMSYS_PILOT_CLIENT_ID` | For OPS | `"456"` | Pilot API client ID for OPS and optional NEXT consent. |
+| `VAMSYS_PILOT_CLIENT_ID` | For OPS | `"456"` | Pilot API client ID for OPS and optional `NEXT` consent. |
 | `VAMSYS_PILOT_SCOPE` | Yes | `"identity:basic identity:networks pilot:read flights:read flights:write"` | Space-separated [scopes requested at OPS sign-in](#vamsys-oauth-scopes). |
 | `ARRIVAL_MIN_ALTITUDE_FT` | Yes | `10000` | Initially trigger Arrival Info above this altitude in feet (0–60,000). |
 | `ARRIVAL_MAX_DISTANCE_NM` | Yes | `150` | Initially trigger Arrival Info below this remaining distance in nautical miles (1–2,000). |
@@ -70,7 +70,7 @@ An OPS sign-in lasts 24 hours initially. Active use extends the remaining time t
 
 ## vAMSYS OAuth scopes
 
-The OAuth client in Orwell defines which scopes vAMSYS may grant. `.env` specifies the scopes OPS requests for Operations API access and OPS sign-in. The NEXT connection at `/vamsys` requests its required booking scopes on the same Pilot client. vAMSYS applies the pilot's authorization and the client permissions to the issued token.
+The OAuth client in Orwell defines which scopes vAMSYS may grant. `.env` specifies the scopes OPS requests for Operations API access and OPS sign-in. The `NEXT` connection at `/vamsys` requests its required booking scopes on the same Pilot client. vAMSYS applies the pilot's authorization and the client permissions to the issued token.
 
 | API client | Scope | Used by OPS |
 | --- | --- | --- |
@@ -78,9 +78,9 @@ The OAuth client in Orwell defines which scopes vAMSYS may grant. `.env` specifi
 | Operations | `ops:flights:write` | Post PIREP comments and request replies. |
 | Operations | `ops:moderation:write` | Accept and reject PIREPs. |
 | Pilot | `identity:basic` | Authorize the base identity. vAMSYS requires it for Pilot OAuth. |
-| Pilot | `identity:networks` | Read the pilot's VATSIM or IVAO ID from `/api/v3/pilot/user` to cross-check the matched flight for NEXT. |
-| Pilot | `pilot:read` | Read the airline pilot profile to identify the pilot during OPS sign-in and NEXT connection. |
-| Pilot | `flights:read` | Read pilot booking data, including any linked SimBrief OFP for NEXT. |
-| Pilot | `flights:write` | Create the follow-on booking for NEXT. |
+| Pilot | `identity:networks` | Read the pilot's VATSIM or IVAO ID from `/api/v3/pilot/user` to cross-check the matched flight for `NEXT`. |
+| Pilot | `pilot:read` | Read the airline pilot profile to identify the pilot during OPS sign-in and `NEXT` connection. |
+| Pilot | `flights:read` | Read pilot booking data, including any linked SimBrief OFP for `NEXT`. |
+| Pilot | `flights:write` | Create the follow-on booking for `NEXT`. |
 
-The example configuration requests the full scope lists. For read-only Operations access, set `VAMSYS_SCOPE="ops:read"`. For OPS sign-in without NEXT, set `VAMSYS_PILOT_SCOPE="identity:basic pilot:read"`. NEXT requires `identity:networks`, `flights:read` and `flights:write` in both `.env` and Orwell. Pilots who authorized NEXT before the network ID check was introduced need to grant `identity:networks` as well. [Orwell API setup](https://vamsys.co.uk/docs/orwell/api) · [Pilot API reference](https://vamsys.io/docs/pilot)
+The example configuration requests the full scope lists. For read-only Operations access, set `VAMSYS_SCOPE="ops:read"`. For OPS sign-in without `NEXT`, set `VAMSYS_PILOT_SCOPE="identity:basic pilot:read"`. `NEXT` requires `identity:networks`, `flights:read` and `flights:write` in both `.env` and Orwell. Pilots who authorized `NEXT` before the network ID check was introduced need to grant `identity:networks` as well. [Orwell API setup](https://vamsys.co.uk/docs/orwell/api) · [Pilot API reference](https://vamsys.io/docs/pilot)

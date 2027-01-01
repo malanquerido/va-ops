@@ -10,6 +10,7 @@ use Exception;
 
 final class FlightPhase
 {
+    private const SCHEDULED_GRACE_SECONDS = 4 * 3600;
     private const TAXI_SPEED_LIMIT = 45;
     private const MOTION_THRESHOLD_METRES = 3;
     private const POSITION_TOLERANCE_METRES = 25;
@@ -75,6 +76,19 @@ final class FlightPhase
     public static function beforeOffBlocks(?string $phase): bool
     {
         return self::rank($phase) < 2;
+    }
+
+    /** Unlike the general airborne flag, Departing may still be the take-off roll. */
+    public static function takeoffConfirmed(array $flight): bool
+    {
+        $rank = self::rank($flight['phase'] ?? null);
+        return isset($flight['takeoff_at']) || isset($flight['landing_at']) || !empty($flight['landed'])
+            || ($rank >= 5 && $rank !== PHP_INT_MAX);
+    }
+
+    public static function scheduledExpired(?int $departure, int $now): bool
+    {
+        return $departure !== null && $departure < $now - self::SCHEDULED_GRACE_SECONDS;
     }
 
     public static function utcTime(mixed $value): ?string

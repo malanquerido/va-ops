@@ -8,6 +8,7 @@ use Closure;
 
 final class Requests
 {
+    private const LOGON_ACKNOWLEDGEMENT = 'LOGON OK.';
     private const CPDLC_LOGON_NOTICE = "CPDLC LOGON TO COMPANY\nNOT POSSIBLE. INSTEAD\nSEND *START* VIA TELEX.";
     private const CPDLC_LOGON_COOLDOWN = 900;
     private const INVALID_COMMAND_NOTICE = "YOUR LAST MESSAGE COULD\nNOT BE AUTO-PROCESSED.\nPLS RESEND OR WAIT FOR\nMANUAL RPLY BY DISPATCH.";
@@ -56,7 +57,8 @@ final class Requests
         $receivedAt = time();
         $requests = [];
         $company = array_filter($messages, fn (array $message) =>
-            $message['from'] !== 'ACARS' && $this->isCompanyCallsign($message['from']));
+            $message['from'] !== 'ACARS' && $this->isCompanyCallsign($message['from'])
+            && ($message['type'] !== 'telex' || trim($message['text']) !== ''));
         foreach ($this->limits->incoming(array_map(self::classify(...), $company), $receivedAt) as $message) {
             $from = $message['from'];
             $command = $message['command'];
@@ -76,7 +78,9 @@ final class Requests
                 type: $message['type'], network: $this->hoppie->network(), stamp: $receivedAt,
                 expiresAt: $command === 'NEXT' ? $receivedAt + NextLegStore::BOOKING_TTL : null);
             $requests[] = $message + ['enabled' => $enabled,
-                'logon_reply' => $enabled && $command === 'LOGON'];
+                'logon_reply' => $enabled && $command === 'LOGON',
+                'already_online' => $enabled && $command === 'LOGON'
+                    && $this->hoppie->cachedPresence($station, $from) === 'online'];
         }
         return $requests;
     }
@@ -131,7 +135,8 @@ final class Requests
         foreach ($batches as $station => $messages) {
             foreach ($messages as $message) {
                 if ($message['logon_reply'] && !$this->hoppie->awaitingContact($message['from'])) {
-                    $logons[$message['from']] ??= ['station' => $station, 'aircraft' => $message['from']];
+                    $logons[$message['from']] ??= ['station' => $station, 'aircraft' => $message['from'],
+                        'already_online' => $message['already_online'] ?? false];
                 }
             }
         }
@@ -174,7 +179,7 @@ final class Requests
         if ($waiting === [] || $sendDepartures === null || $ops === null) {
             return null;
         }
-        $text = $this->settings->telexText('LOGON');
+        $text = self::LOGON_ACKNOWLEDGEMENT;
         $notices = $sendDepartures(function (array $departure, Closure $buildBody, bool $singleLine) use ($ops, &$waiting, $text): ?string {
             $aircraft = $departure['aircraft'];
             $station = $departure['station'];
@@ -212,7 +217,14 @@ final class Requests
     {
         $station = $logon['station'];
         $aircraft = $logon['aircraft'];
-        $body = frameTelex($station, $this->settings->telexText('LOGON'), 'SYSINFO');
+        $onlineText = 'LINK ACTIVE.';
+        $alreadyOnline = $logon['already_online'] ?? str_starts_with($logon['body'] ?? '',
+            telexHeading($station, 'SYSINFO') . "\n\n" . $onlineText);
+        $text = $alreadyOnline ? $onlineText : self::LOGON_ACKNOWLEDGEMENT;
+        if ($this->settings->telexEnabled('HELP')) {
+            $text .= " SEND *HELP*\nFOR AVAIL COMMANDS.";
+        }
+        $body = frameTelex($station, $text, 'SYSINFO');
         if (isset($logon['id'])) {
             if ($this->ops !== null) {
                 retryAutomaticTelex($this->ops, $this->hoppie, $logon, $this->report, isReply: true, refreshBody: static fn () => $body);
@@ -256,7 +268,7 @@ final class Requests
         }
         if ($message['format_issue'] !== null) {
             $hint = $message['format_issue'] === 'placeholder'
-                ? "TO USE {$command} ICAO\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND."
+                ? "TO USE *{$command} ICAO*\nPLS REPLACE ICAO WITH\nYOUR DESIRED ICAO CODE\nAND RESEND."
                 : self::INVALID_COMMAND_NOTICE;
             $this->sendReplies($station, $from, [frameTelex($station, $hint, 'SYSINFO')],
                 $this->replyUnavailableReason($station, $from), defer: false,
@@ -362,8 +374,8 @@ final class Requests
         $intro = $this->settings->telexText('HELP');
         $lines = $intro === '' ? [] : [$intro];
         $commands = [
-            'CONX' => 'CONX - ONWARD FLIGHTS',
             'ARRINFO' => 'ARRINFO - ARRIVAL INFO',
+            'CONX' => 'CONX - ONWARD FLIGHTS',
             'DEPINFO' => 'DEPINFO - DEPARTURE INFO',
             'DLY' => 'DLY 20 WX - DELAY MIN',
             'FRIENDS' => 'FRIENDS - ALL FLIGHTS',
@@ -376,6 +388,7 @@ final class Requests
             'TEST' => 'TEST - ACARS LINK',
             'VATSIM' => 'VATSIM - VATSIM FLIGHTS',
         ];
+        ksort($commands);
         foreach ($commands as $command => $line) {
             if (!$this->settings->telexEnabled($command) || !$this->flightFeedAvailable($command)) {
                 continue;
@@ -389,7 +402,7 @@ final class Requests
     {
         try {
             return self::pages($station, 'METAR', 'METAR ' . $icao,
-                explode("\n", wrapTelexText($this->vatsim->metar($icao), 24)));
+                explode("\n", wrapTelexText($this->vatsim->metar($icao), Hoppie::TELEX_LINE_WIDTH)));
         } catch (ApiFailure $error) {
             ($this->report)($error->getMessage(), $error);
             return [frameTelex($station, "METAR NOT AVAILABLE\nFOR {$icao}.", 'METAR')];
@@ -614,10 +627,10 @@ final class Requests
         };
         $maxPages = count($lines);
         $pageOverhead = $inlinePageNumber ? strlen(frameTelex($station, $pageTitle($maxPages, $maxPages), $type))
-            : strlen(frameTelex($station, $title, $type)) + 24;
+            : strlen(frameTelex($station, $title, $type)) + Hoppie::TELEX_LINE_WIDTH;
         $size = $pageOverhead;
         foreach ($lines as $line) {
-            $length = strlen($line) + 1;
+            $length = strlen(wrapTelexText($line)) + 1;
             if ($size + $length > Hoppie::TELEX_MAX_LENGTH) {
                 $pages[] = $page;
                 $page = [];

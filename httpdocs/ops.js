@@ -456,7 +456,7 @@ function initComposer(dialog) {
         normalizeTelexField(editor);
         const body = new FormData(form);
         const limit = editor.maxLength;
-        const message = wrapTelex(editor.value.replace(/^\n+|\n+$/g, ''));
+        const message = wrapTelex(editor.value.replace(/^\n+|\n+$/g, ''), editor.cols);
         if (!message.trim() || message.length > limit || /[^\x20-\x7e\n]/.test(message)) {
             beginActionFeedback(notice)('error', `Enter between 1 and ${limit} characters in the message body using plain ASCII.`);
             return;
@@ -1427,8 +1427,21 @@ if (opsNavigation) {
         const overflow = activeTab.getBoundingClientRect().right - opsNavigation.getBoundingClientRect().right;
         if (overflow > 0) opsNavigation.scrollLeft += overflow + 4;
     }
-    const pollPage = board || activeFlightsPanel ? pollMessages : (pollPireps ?? pollNavigation);
-    setInterval(pollPage, Number(opsNavigation.dataset.refreshSeconds) * 1000 || 60000);
+}
+const pilotRefresh = document.querySelector('[data-pilot-refresh]');
+const refreshMs = Number((pilotRefresh ?? opsNavigation)?.dataset.refreshSeconds) * 1000;
+if (refreshMs > 0) {
+    let lastRefresh = Date.now();
+    const pollPilot = () => {
+        if (document.hidden || Date.now() - lastRefresh < refreshMs) return;
+        lastRefresh = Date.now();
+        window.location.reload();
+    };
+    const pollPage = pilotRefresh ? pollPilot : (board || activeFlightsPanel ? pollMessages : (pollPireps ?? pollNavigation));
+    setInterval(pollPage, refreshMs);
+    if (pilotRefresh) window.addEventListener('pageshow', event => {
+        if (event.persisted) pollPilot();
+    });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) pollPage();
     });

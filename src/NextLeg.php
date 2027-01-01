@@ -75,7 +75,8 @@ final class NextLeg
                 return $this->connectionNotice($station, $destination);
             }
             $key = self::verificationKey($flight, $network, (string) $match['pilot_id']);
-            if (($this->cache->cached($key)['connection'] ?? null) !== $connection['connection']) {
+            $verified = $this->cache->cached($key);
+            if (($verified['authorization'] ?? $verified['connection'] ?? null) !== ($connection['authorization'] ?? $connection['connection'])) {
                 $ids = $this->networkIds($connection, $now, $token);
                 if ($ids === null) {
                     return $this->connectionNotice($station, $destination);
@@ -85,10 +86,10 @@ final class NextLeg
                 }
                 $networkName = strtoupper($network);
                 if (!$live) {
-                    return frameTelex($station, "UNABLE TO VERIFY YOUR\n{$networkName} ID FOR NEXT.\nLOG ON TO {$networkName}\nAND RESEND NEXT {$destination}.", 'SYSINFO');
+                    return frameTelex($station, "UNABLE TO VERIFY YOUR\n{$networkName} ID FOR NEXT.\nLOG ON TO {$networkName}\nAND RESEND *NEXT {$destination}*.", 'SYSINFO');
                 }
                 if ($ids[$network] !== (string) $match['pilot_id']) {
-                    return frameTelex($station, "{$networkName} ID DOES NOT MATCH\nYOUR VAMSYS PROFILE.\nCHECK ID AND RESEND\nNEXT {$destination}.", 'SYSINFO');
+                    return frameTelex($station, "{$networkName} ID DOES NOT MATCH\nYOUR VAMSYS PROFILE.\nCHECK ID AND RESEND\n*NEXT {$destination}*.", 'SYSINFO');
                 }
                 $this->rememberVerification($key, $connection);
                 // Reading the identity may have refreshed the access token.
@@ -141,7 +142,9 @@ final class NextLeg
 
             $request = ['route_id' => $route, 'aircraft_id' => (int) $aircraftId,
                 'departure_time' => gmdate(DATE_ATOM, $departure), 'network' => strtolower($network)];
-            if (!$this->settings->telexEnabled('NEXT')
+            $current = $this->connections->connectionById($connection['connection'], $now);
+            if (!$this->settings->telexEnabled('NEXT') || $current === null
+                || ($current['authorization'] ?? $current['connection']) !== ($connection['authorization'] ?? $connection['connection'])
                 || !$this->store->claim($source, $destination, $request, $now, $connection['connection'])) {
                 return null;
             }
@@ -158,7 +161,7 @@ final class NextLeg
             return null;
         }
         $token = $this->connections->pilotToken($this->oauth, $connection, $now, $force);
-        if ($token !== null && ($force || $connection['token_expires'] <= $now + 60 || $token !== $connection['token'])) {
+        if ($token !== null && ($force || $connection['token_expires'] <= $now + PilotOAuth::TOKEN_REFRESH_MARGIN_SECONDS || $token !== $connection['token'])) {
             $latest = $this->connections->connectionById($connection['connection'], $now);
             if ($latest === null || (isset($latest['scope']) && !Config::hasNextPilotScopes($latest['scope']))) {
                 return null;
@@ -226,7 +229,8 @@ final class NextLeg
             $verification = self::verificationKey($flight, $network, $pilotId);
             $verified = $this->cache->cached($verification);
             if ($verified !== null) {
-                if ($this->connections->connected($verified['connection'], $now)) {
+                $current = $this->connections->connectionById($verified['connection'], $now);
+                if ($current !== null && ($verified['authorization'] ?? $verified['connection']) === ($current['authorization'] ?? $current['connection'])) {
                     continue;
                 }
                 $this->cache->expire($verification);
@@ -279,7 +283,8 @@ final class NextLeg
 
     private function rememberVerification(string $key, array $connection): void
     {
-        $this->cache->store($key, ['connection' => $connection['connection']], NextLegStore::BOOKING_TTL);
+        $this->cache->store($key, ['connection' => $connection['connection'],
+            'authorization' => $connection['authorization'] ?? $connection['connection']], NextLegStore::BOOKING_TTL);
     }
 
     private function create(
@@ -316,7 +321,7 @@ final class NextLeg
             if ($error->providerCode !== 'duplicate_booking' && in_array($error->status, [400, 401, 403, 404, 422, 429], true)) {
                 $this->store->rejected($source);
                 if (in_array($error->status, [401, 403], true)) {
-                    $this->connections->disconnect($connection['connection']);
+                    $this->connections->disconnect($connection['connection'], $token, $now);
                     return $this->connectionNotice($station, $destination);
                 }
                 return self::notice($station, $destination, 'PLS BOOK MANUALLY');
@@ -419,9 +424,9 @@ final class NextLeg
 
     private function connectionNotice(string $station, string $destination): string
     {
-        $link = substr($this->config->vamsysConnectionUrl(), strlen('https://'));
+        $link = substr($this->config->opsOrigin(), strlen('https://'));
         return frameTelex($station, "PLS VERIFY IDENTITY AT\n" . implode("\n", str_split($link, 23))
-            . "\n\nAFT VERIFY PLS RESEND\nNEXT {$destination}");
+            . "\n\nAFT VERIFY PLS RESEND\n*NEXT {$destination}*");
     }
 
     private static function notice(string $station, string $destination, string $message): string
@@ -429,19 +434,30 @@ final class NextLeg
         return frameTelex($station, telexSentence("NEXT FLT TO {$destination}") . "\n" . telexSentence($message));
     }
 
-    private function hasOfp(string $id, string $token): bool
+    public function hasOfp(string $id, string $token): bool
+    {
+        return $this->ofp($id, $token) !== null;
+    }
+
+    /** @return array{pdf_url: ?string}|null */
+    public function ofp(string $id, string $token): ?array
     {
         try {
             $service = 'vAMSYS NEXT OFP';
             $body = $this->http->request($service, self::BOOKING_URL . '/' . $id . '/simbrief',
                 headers: ['Accept: application/json', 'Authorization: Bearer ' . $token]);
             $data = jsonResponse($body, $service)['data'] ?? null;
-            return is_array($data) && $data !== [];
+            if (!is_array($data) || $data === []) {
+                return null;
+            }
+            $url = $data['pdf_url'] ?? null;
+            return ['pdf_url' => is_string($url) && filter_var($url, FILTER_VALIDATE_URL)
+                && parse_url($url, PHP_URL_SCHEME) === 'https' && parse_url($url, PHP_URL_USER) === null ? $url : null];
         } catch (ApiFailure $error) {
             if ($error->status !== 404) {
                 ($this->report)($error->getMessage(), $error);
             }
-            return false;
+            return null;
         }
     }
 
@@ -453,9 +469,10 @@ final class NextLeg
             $lines[] = telexSentence('CREATE OFP IN VAMSYS');
         }
         $lines[] = telexSentence('ATCFP NEEDS SUBMISSION');
-        if ($policy['active'] && $this->settings->departureInfoEnabled()
+        $nextStation = Config::stationForCallsign($callsign, $this->config->routes());
+        if ($nextStation !== null && $policy['active'] && $this->settings->departureInfoEnabled()
             && (!$policy['enabled'] || !empty($policy['aircraft'][$registration]['selected']))) {
-            $lines[] = telexSentence('EXPECT DEPINFO AFT LOGON');
+            $lines[] = "EXPECT DEPINFO AFT\n*LOGON* TO {$nextStation}";
         }
         return frameTelex($station, implode("\n", $lines));
     }

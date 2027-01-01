@@ -78,13 +78,14 @@ function canOpenFlightTelex(Config $config, array $flight, array $sources, ?stri
         || (!empty($sources['sayintentions']) && opsSayRecipient($config, $flight) !== null);
 }
 
-function flightNetworks(array $flight, array $sources, ?string $presence, ?int $hoppieObservedAt = null): array
+function flightNetworks(array $flight, array $sources, ?string $presence, ?int $hoppieObservedAt = null,
+    ?string $hoppieCallsign = null): array
 {
     foreach ($flight as $data) {
         foreach ($data['preview_sources'] ?? [] as $source => $preview) {
             $flight[$source] ??= ['provisional' => empty($preview['confirmed']), 'position_pending' => true,
                 'waiting' => !empty($preview['waiting']), 'listed' => !empty($preview['live']),
-                'observed_at' => $preview['observed_at'] ?? null];
+                'observed_at' => $preview['observed_at'] ?? null, 'callsign' => $preview['callsign'] ?? null];
         }
     }
     $atcNetwork = match (true) {
@@ -153,6 +154,14 @@ function flightNetworks(array $flight, array $sources, ?string $presence, ?int $
             $networks[$key]['tooltip'] .= ' – Provisional match. ' . $reason;
         }
     }
+    foreach ($networks as $key => &$network) {
+        $callsign = $key === 'hoppie' ? $hoppieCallsign : ($flight[$key]['callsign'] ?? null);
+        if ($callsign !== null && $callsign !== '') {
+            $network['tooltip'] = ($network['tooltip'] ?? ($network['label'] . ': ' . $network['status']))
+                . ' – Callsign: ' . $callsign;
+        }
+    }
+    unset($network);
     return $networks;
 }
 

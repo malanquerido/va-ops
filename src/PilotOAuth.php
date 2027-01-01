@@ -8,6 +8,9 @@ use RuntimeException;
 
 final class PilotOAuth
 {
+    public const TOKEN_REFRESH_MARGIN_SECONDS = 60;
+    public const AUTHORIZATION_TTL_SECONDS = 600;
+
     private const BASE_URL = 'https://vamsys.io';
 
     private function __construct(
