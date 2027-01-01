@@ -1166,7 +1166,7 @@ function exerciseBookingBoard(Cache $cache): void
 {
     $now = time();
     $booking = ['id' => 8701, 'callsign' => 'EXV8701', 'departure_id' => 6101, 'arrival_id' => 6102,
-        'fleet_id' => 6103, 'pilot_id' => 6104, 'departure_time' => gmdate('c', $now - 7200), 'network' => 'VATSIM'];
+        'fleet_id' => 6103, 'pilot_id' => 6104, 'departure_time' => gmdate('c', $now - 14400), 'network' => 'VATSIM'];
     $responses = [
         'vAMSYS OAuth' => [['access_token' => 'booking-board-token', 'expires_in' => 600]],
         'vAMSYS current bookings' => [
@@ -1215,7 +1215,7 @@ function exerciseBookingBoard(Cache $cache): void
         'The public widget includes Scheduled flights while keeping pilot and booking details private.');
     $expired = $board->snapshot(now: $now + 1, includeBookings: true);
     expect($expired['flights'] === [] && PublicFlights::response($expired, $routes, false)['flights'] === [],
-        'A booking remains Scheduled through the deadline and disappears from OPS and the widget after two hours.');
+        'A booking remains Scheduled through the deadline and disappears from OPS and the widget after four hours.');
 
     $live = ['bookingId' => 8701, 'booking' => ['callsign' => 'EXV8701', 'network' => 'VATSIM'],
         'departureAirport' => ['icao' => 'EDLW'], 'arrivalAirport' => ['icao' => 'EDDF'],
@@ -1337,7 +1337,7 @@ function exerciseScheduledMatching(Cache $cache): void
         $network = strtoupper($source);
         $booking = ['id' => $id, 'callsign' => $callsign, 'network' => $network,
             'departure_id' => 8810, 'arrival_id' => 8811, 'fleet_id' => 8812,
-            'departure_time' => gmdate('c', $now - 7200 + 15)];
+            'departure_time' => gmdate('c', $now - 14400 + 15)];
         $clientId = 'scheduled-matching-' . $source;
         $cache->store('vamsys-current-bookings:' . $clientId, ['checked' => $now + 90, 'bookings' => [$booking]], 300);
         foreach (['airport:8810' => ['icao' => 'EDDH'], 'airport:8811' => ['icao' => 'EDDF'], 'fleet:8812' => ['code' => 'A319']] as $ref => $value) {

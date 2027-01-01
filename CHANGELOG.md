@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.1.1
+## v1.1.1 (Unreleased)
 
 ### Before upgrading
 
@@ -9,6 +9,8 @@
 ### Changed
 
 - **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a compact panel.
+- **Pilot overview** — View the current ground booking until take-off, then the next booking (manual or TELEX), with OFP status and flight preparation links.
+- **Scheduled flights** — Current bookings remain eligible for display for four hours after STD in OPS, the public widget and the pilot overview.
 - **Pilot messages** — Standalone logon acknowledgements distinguish already-online callsigns and include a `HELP` hint when enabled. Command references use asterisks. Departure and arrival remarks have shorter defaults.
 - **Network indicators** — Tooltips include each known network callsign for easier comparison.
 - **Arrival information** — `ARRINFO` omits unavailable weather and times. Automatic stand updates and pilot requests use the same `STANDINFO` heading.

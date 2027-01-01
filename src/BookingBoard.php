@@ -25,9 +25,19 @@ final class BookingBoard
     {
     }
 
+    public static function progress(Cache $cache): array
+    {
+        return $cache->cached(self::OBSERVATIONS) ?? [];
+    }
+
+    public static function takenOff(array $observation): bool
+    {
+        return !empty($observation['taken_off']) || FlightPhase::takeoffConfirmed($observation['flight'] ?? []);
+    }
+
     public function publish(array $flights, array $prefixes, Closure $report, int $now, array $networkLandings): array
     {
-        $observations = $this->cache->cached(self::OBSERVATIONS) ?? [];
+        $observations = self::progress($this->cache);
         $live = [];
         foreach ($flights as $flight) {
             $details = $flight['vamsys'] ?? [];
@@ -42,7 +52,15 @@ final class BookingBoard
             if (empty($details['landed']) && !empty($observations[$id]['flight']['landed'])) {
                 continue;
             }
-            $observations[$id] = ['flight' => array_intersect_key($details, self::PROGRESS_FIELDS), 'seen' => $now];
+            $takenOff = self::takenOff($observations[$id] ?? []) || FlightPhase::takeoffConfirmed($details);
+            $observations[$id] = ['flight' => array_intersect_key($details, self::PROGRESS_FIELDS), 'seen' => $now,
+                'live_at' => $details['stamp'] ?? null, 'taken_off' => $takenOff];
+            if (isset($details['crew']['session'])) {
+                $crew = $details['crew']['session'];
+                $observations[$crew]['taken_off'] = $takenOff || self::takenOff($observations[$crew] ?? []);
+                $observations[$crew]['live_at'] = $details['stamp'] ?? null;
+                $observations[$crew]['seen'] = $now;
+            }
         }
         foreach ($networkLandings as $id => $event) {
             if (isset($observations[$id]['flight']) && empty($observations[$id]['flight']['landed'])) {

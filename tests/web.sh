@@ -61,6 +61,8 @@ if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fi
                 ],
                 'vAMSYS PIREPs', 'vAMSYS PIREP', 'vAMSYS PIREP comment', 'vAMSYS PIREP decision' =>
                     pirepFixture($url, $query, $form, $json),
+                'vAMSYS NEXT pilot bookings' => isset($_GET['booking-unavailable'])
+                    ? throw new VaAcars\ApiFailure('Fixture bookings unavailable.', 503) : ['data' => []],
                 'vAMSYS Pilot user' => ['data' => match (true) {
                     in_array('Authorization: Bearer offline-fixture', $headers, true) => [
                         'pilot' => ['id' => 789, 'airline_id' => 1], 'networks' => ['vatsim_id' => 123456, 'ivao_id' => null],
@@ -540,7 +542,7 @@ grep -qF 'For authorized dispatchers and administrators.' "$dir/body"
 grep -qF 'No staff access needed.' "$dir/body"
 if grep -qi '^Set-Cookie:' "$dir/headers"; then exit 1; fi
 [[ $(request 'index.php?secure' -b "$cookie") == 200 ]]
-grep -qF 'href="https://ops.example.com/vamsys">Pilot access</a>' "$dir/body"
+grep -qF 'href="https://ops.example.com/vamsys" title="Pilot access and next flight">Pilot</a>' "$dir/body"
 
 [[ $(request "$settings_fixture" -b "$cookie") == 200 ]]
 grep -qF 'name="telex_name" value="NEXT"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
@@ -578,7 +580,12 @@ PHP
 )
 [[ $(request 'VAMSYS?secure' -b "VAOPSNEXT=$vamsys_session") == 200 ]]
 grep -q 'Verify your vAMSYS identity and allow OPS to create onward bookings on your behalf. This does not grant dispatch access.' "$dir/body"
-grep -qF 'class="button-row vamsys-connection-actions"' "$dir/body"
+grep -qF 'class="button-row" method="post"' "$dir/body"
+grep -qF 'class="access-options access-options-single"' "$dir/body"
+grep -qF 'class="access-portal pilot-connection" aria-labelledby="access-title"><h2 id="access-title">Pilot identity &amp; booking access</h2>' "$dir/body"
+grep -qF 'name="action" value="allow">Authenticate</button></form><p>Once connected,' "$dir/body"
+if grep -qF '<h3>Next flight</h3>' "$dir/body"; then exit 1; fi
+if grep -qF 'https://dispatch.simbrief.com/home' "$dir/body"; then exit 1; fi
 grep -q 'href="/ops.css?' "$dir/body"
 vamsys_cookie=$(sed -nE 's/^Set-Cookie: (vaops_vamsys=[^;]*);.*/\1/p' "$dir/headers")
 vamsys_csrf=$(sed -nE 's/.*name="csrf" value="([^"]+)".*/\1/p' "$dir/body")
@@ -634,11 +641,18 @@ grep -q '^Location: https://ops.example.com/vamsys' "$dir/headers"
 [[ $(request 'vamsys?secure' -b "vaops_vamsys=$vamsys_session") == 200 ]]
 grep -qF 'Connection established.' "$dir/body"
 grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF</code> by TELEX to book your next leg to EDDF.' "$dir/body"
-grep -qF 'During preflight, open the vAMSYS booking, generate a SimBrief OFP if needed, and file your network flight plan.' "$dir/body"
+grep -qF '<div class="access-options"><div class="access-option"><h3>Next flight</h3>' "$dir/body"
+grep -qF '<dt>Callsign</dt><dd>—</dd>' "$dir/body"
+grep -qF 'Your next booking will appear here once created.' "$dir/body"
 grep -qF 'Your vAMSYS profile has no IVAO ID.' "$dir/body"
-grep -qF 'href="https://vamsys.io/phoenix/flight-center/book">Open vAMSYS</a>' "$dir/body"
+grep -qF 'href="https://vamsys.io/phoenix/flight-center/book">Create booking</a>' "$dir/body"
+grep -qF 'href="https://dispatch.simbrief.com/home">SimBrief</a>' "$dir/body"
+if grep -qF 'https://vats.im/vdgs' "$dir/body"; then exit 1; fi
 grep -qF 'href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 grep -qF 'name="action" value="disconnect">Disconnect</button>' "$dir/body"
+[[ $(request 'vamsys?secure&booking-unavailable' -b "vaops_vamsys=$vamsys_session") == 200 ]]
+grep -qF 'Booking details are temporarily unavailable.' "$dir/body"
+if grep -qF '>Create booking</a>' "$dir/body"; then exit 1; fi
 (cd "$dir" && php -r 'require "src/Runtime.php"; VaAcars\loadRuntime("ops"); (new VaAcars\Settings(__DIR__ . "/data"))->setTelexEnabled("NEXT", false);')
 [[ $(request '?secure') == 401 ]]
 if grep -qF '>Verify pilot identity</a>' "$dir/body"; then exit 1; fi

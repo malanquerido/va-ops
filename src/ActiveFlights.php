@@ -10,7 +10,6 @@ final class ActiveFlights
 {
     private const CACHE_KEY = 'ops-active-flights';
     private const MATCH_CACHE_KEY = 'ops-flight-matching';
-    private const SCHEDULED_GRACE_SECONDS = 2 * 3600;
 
     public function __construct(
         private Cache $cache,
@@ -124,7 +123,7 @@ final class ActiveFlights
                         null, 'On ground' => 'Preflight',
                         default => $online['sample']['phase'],
                     };
-                } elseif (($booking['vamsys']['scheduled_off_blocks_at'] ?? PHP_INT_MAX) < $now - self::SCHEDULED_GRACE_SECONDS) {
+                } elseif (FlightPhase::scheduledExpired($booking['vamsys']['scheduled_off_blocks_at'] ?? null, $now)) {
                     unset($snapshot['bookings'][$key]);
                 }
             }

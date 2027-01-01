@@ -429,7 +429,7 @@ final class NextLeg
         return frameTelex($station, telexSentence("NEXT FLT TO {$destination}") . "\n" . telexSentence($message));
     }
 
-    private function hasOfp(string $id, string $token): bool
+    public function hasOfp(string $id, string $token): bool
     {
         try {
             $service = 'vAMSYS NEXT OFP';

@@ -174,7 +174,7 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
         $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
         $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '', '</span>';
     if (pilotAccessMode($config, $settings) !== null) {
-        echo '<a class="button nav-button" href="', escape($config->vamsysConnectionUrl()), '">Pilot access</a>';
+        echo '<a class="button nav-button" href="', escape($config->vamsysConnectionUrl()), '" title="Pilot access and next flight">Pilot</a>';
     }
     echo '<a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>',
         '<form method="post" action="', escape($home),

@@ -118,7 +118,6 @@ main:has(.access-portal) .branding h1 { min-width: 0; overflow-wrap: anywhere; }
     .access-button { width: 100%; }
 }
 .access-notice { padding: .8rem 1rem; border: 1px solid #b75e60; border-radius: .35rem; background: var(--status-error-background); color: var(--status-error); }
-.pilot-connection { max-width: 44rem; margin-inline: auto; }
 .access-back { margin-bottom: 0; }
 .dashboard-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
 .dashboard-heading h2:focus, .ops-dialog h2[tabindex="-1"]:focus { outline: none; }
@@ -246,25 +245,19 @@ button.message-callsign {
     text-underline-offset: .15em;
 }
 .message-dispatcher { display: block; white-space: normal; overflow-wrap: anywhere; }
-.next-flight {
-    margin-block: 1rem;
-    padding: .8rem 1rem;
-    border: 1px solid #39515c;
-    border-radius: .6rem;
-}
-.next-flight h3 { margin-top: 0; }
 .next-flight-details {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
-    gap: .65rem 1rem;
-    margin-block: .6rem 1rem;
+    align-self: stretch;
+    margin: 0;
+    padding: .6rem .8rem;
+    background: #10191e;
+    border: 1px solid #39515c;
+    border-radius: .35rem;
+    font: .9rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
 }
-.next-flight-details dt { font-size: .85em; }
+.next-flight-details > div { display: grid; grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr); gap: .5rem; padding-block: .2rem; }
+.next-flight-details dt { color: #b6c8ce; }
 .next-flight-details dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-
 .button-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
-.vamsys-connection-actions { flex-wrap: nowrap; align-items: stretch; }
-.vamsys-connection-actions > .button { min-width: 0; text-align: center; }
 .mobile-message-actions, .mobile-sort, .messages .message-mobile-sort { display: none; }
 .message-filter-row, .responsive-table thead th, .mobile-sort { background: #14222a; }
 .message-filter-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }

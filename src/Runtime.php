@@ -14,7 +14,7 @@ function loadRuntime(string $entry): void
     $next = ['NextLegStore', 'NextLeg'];
     $modules = match ($entry) {
         'ops-bootstrap' => $web,
-        'ops' => [...$web, ...$core, ...$pilotAuth, ...$next, 'VamsysConnect', 'NextLegPreview', 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
+        'ops' => [...$web, ...$core, ...$pilotAuth, ...$next, 'VamsysConnect', 'NextLegPreview', 'BookingBoard', 'TelexLimits', 'Vatsim', 'WorkerState', 'DeliveryState', 'Settings', 'Vamsys', 'SayIntentions', 'OpsLog',
             'OpsAccess', 'OpsAuthorization', 'OpsRequest', 'OpsDispatch', 'OpsSettingsRequest', 'OpsPirepsRequest', 'FlightObservations',
             'OpsDashboard', 'OpsNetworks', 'OpsFlightsView', 'OpsAcarsView', 'OpsComposerView', 'OpsSettingsView', 'OpsPirepsView',
             'FlightInfo', 'ReleaseUpdates'],

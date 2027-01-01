@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace VaAcars;
 
-/** Read the next confirmed NEXT booking using the connected pilot's read scope. */
+/** Read the next current booking using the connected pilot's read scope. */
 final class NextLegPreview
 {
     public function __construct(
         private Http $http,
         private Cache $cache,
         private Vamsys $operations,
-        private NextLegStore $store,
         private NextLeg $next,
+        private int $liveDataMaxAgeSeconds = 300,
     ) {
     }
 
     public function flight(array $connection, int $now): ?array
     {
         $token = $this->next->bookingToken($connection, $now);
-        if ($token === null || !$this->store->hasConfirmedBookings($now)) {
-            return null;
+        if ($token === null) {
+            throw new ApiFailure('vAMSYS pilot booking access is unavailable.');
         }
         try {
             $bookings = $this->bookings($token);
@@ -30,34 +30,44 @@ final class NextLegPreview
             }
             $token = $this->next->bookingToken(['token' => $token] + $connection, $now, force: true);
             if ($token === null) {
-                return null;
+                throw new ApiFailure('vAMSYS pilot booking access is unavailable.');
             }
             $bookings = $this->bookings($token);
         }
 
+        $progress = BookingBoard::progress($this->cache);
         $candidates = [];
         foreach ($bookings as $booking) {
             $departure = FlightPhase::timestamp($booking['departure_time'] ?? null);
             if (!validBookingId($booking['id'] ?? null) || (string) ($booking['pilot_id'] ?? '') !== $connection['pilot']
                 || (string) ($booking['airline_id'] ?? '') !== $connection['airline'] || !empty($booking['deleted_at'])
-                || !empty($booking['pirep_id']) || $departure === null || $departure < $now
+                || !empty($booking['pirep_id']) || $departure === null
                 || (FlightPhase::timestamp($booking['valid_to'] ?? null) ?? PHP_INT_MAX) <= $now) {
                 continue;
             }
-            $candidates[(string) $booking['id']] = ['time' => $departure, 'booking' => $booking];
+            $observed = $progress[(string) $booking['id']] ?? [];
+            if (BookingBoard::takenOff($observed)) {
+                continue;
+            }
+            $active = ($observed['live_at'] ?? 0) > $now - $this->liveDataMaxAgeSeconds;
+            if (!$active && FlightPhase::scheduledExpired($departure, $now)) {
+                continue;
+            }
+            $candidates[(string) $booking['id']] = ['time' => $departure, 'booking' => $booking, 'active' => $active];
         }
 
-        $confirmed = $this->store->confirmedBookings(array_map('strval', array_keys($candidates)), $now);
-        $upcoming = array_intersect_key($candidates, $confirmed);
-        uasort($upcoming, static fn (array $a, array $b): int => $a['time'] <=> $b['time']);
-        $next = reset($upcoming);
+        // Keep the tracked ground leg first, then the earliest eligible departure, even if delayed.
+        uasort($candidates, static fn (array $a, array $b): int =>
+            [!$a['active'], $a['time']] <=> [!$b['active'], $b['time']]);
+        $next = reset($candidates);
         if ($next === false) {
             return null;
         }
         $booking = $next['booking'];
         $id = (string) $booking['id'];
-        return $this->details($booking, $next['time']) + [
+        return $this->details($booking) + [
             'booking_url' => 'https://vamsys.io/phoenix/flight-center/booking/' . $id,
+            'has_ofp' => $this->next->hasOfp($id, $token),
         ];
     }
 
@@ -74,7 +84,7 @@ final class NextLegPreview
         return $data['data'];
     }
 
-    private function details(array $booking, int $departure): array
+    private function details(array $booking): array
     {
         $origin = $this->reference('airport', $booking['departure_id'] ?? null);
         $destination = $this->reference('airport', $booking['arrival_id'] ?? null);
@@ -87,7 +97,8 @@ final class NextLegPreview
             'destination' => icaoCode($destination['icao'] ?? null),
             'registration' => (string) ($aircraft['registration'] ?? ''),
             'type' => (string) ($fleet['code'] ?? ''),
-            'departure' => gmdate('d M · H:i', $departure) . 'Z',
+            'departure' => FlightPhase::utcTime($booking['departure_time'] ?? null),
+            'arrival' => FlightPhase::utcTime($booking['arrival_time'] ?? null),
             'network' => strtolower((string) ($booking['network'] ?? '')),
         ];
     }

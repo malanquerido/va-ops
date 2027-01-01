@@ -124,7 +124,10 @@ function connectVamsys(Config $config, Http $http, string $method, bool $callbac
         try {
             $networkIds = $next->networkIds($identity, time());
             $reconnect = $networkIds === null;
-            $flight = (new NextLegPreview($http, $cache, $operations, new NextLegStore($config), $next))->flight($identity, time());
+            $previewUnavailable = $reconnect;
+            if (!$reconnect) {
+                $flight = (new NextLegPreview($http, $cache, $operations, $next, $config->liveDataMaxAgeSeconds()))->flight($identity, time());
+            }
         } catch (ApiFailure) {
             $previewUnavailable = true;
         }
@@ -152,12 +155,19 @@ function renderVamsysConnection(
         http_response_code(404);
     }
     beginPage('/', pilotOAuth: true);
-    echo '<section class="pilot-connection"><h2>Pilot identity &amp; booking access</h2>';
+    echo '<section class="access-portal pilot-connection" aria-labelledby="access-title"><h2 id="access-title">Pilot identity &amp; booking access</h2>';
     $example = '<code class="telex-text">NEXT EDDF</code>';
     $missingIds = $networkIds === null ? [] : array_keys(array_filter($networkIds, static fn (?string $id): bool => $id === null));
     if ($error !== '') {
-        echo '<p role="alert">', escape($error), '</p>';
+        echo '<p class="access-notice" role="alert">', escape($error), '</p>';
     }
+    echo '<div class="access-options', $connected ? '' : ' access-options-single', '">';
+    if ($connected) {
+        echo '<div class="access-option">';
+        renderNextLegFlight($flight, $connected, $enabled, $previewUnavailable);
+        echo '</div>';
+    }
+    echo '<div class="access-option"><h3>vAMSYS access</h3>';
     if ($connected) {
         echo '<p>Connection established.</p>';
         if (!$enabled) {
@@ -174,25 +184,15 @@ function renderVamsysConnection(
             echo '<p>Your vAMSYS profile has no ', escape($missing), ' ID. ', count($missingIds) === 2
                 ? 'Set one to use NEXT.' : 'Set it to use NEXT on ' . escape($missing) . '.', '</p>';
         }
-        if ($enabled) {
-            echo '<p>During preflight, open the vAMSYS booking, generate a SimBrief OFP if needed, and file your network flight plan.</p>';
-        }
-        if ($flight !== null) {
-            renderNextLegFlight($flight);
-        }
     } elseif ($enabled) {
-        echo '<p>Verify your vAMSYS identity and allow OPS to create onward bookings on your behalf. This does not grant dispatch access.</p>',
-            '<p>Once connected, send ', $example, ' by TELEX while airborne to book your next leg to EDDF.</p>';
+        echo '<p>Verify your vAMSYS identity and allow OPS to create onward bookings on your behalf. This does not grant dispatch access.</p>';
     } elseif ($error === '') {
         echo '<p>Next flight booking is disabled.</p>';
     }
     if ($connected || $enabled) {
-        echo '<form class="button-row vamsys-connection-actions" method="post" action="', escape($url), '">',
+        echo '<form class="button-row" method="post" action="', escape($url), '">',
             '<input type="hidden" name="csrf" value="', escape($csrf), '">';
         if ($connected) {
-            $bookingUrl = $flight['booking_url'] ?? 'https://vamsys.io/phoenix/flight-center/book';
-            echo '<a class="button nav-button" rel="noreferrer" href="', escape($bookingUrl), '">',
-                $flight === null ? 'Open vAMSYS' : 'Open VAMSYS booking', '</a>';
             if ($missingIds !== []) {
                 echo '<a class="button nav-button" rel="noreferrer" href="', escape(NextLeg::NETWORK_SETTINGS_URL), '">Set network ID</a>';
             }
@@ -201,27 +201,61 @@ function renderVamsysConnection(
             }
             echo '<button type="submit" class="delete-button" name="action" value="disconnect">Disconnect</button>';
         } else {
-            echo '<button type="submit" name="action" value="allow">Allow</button>';
+            echo '<button type="submit" name="action" value="allow">Authenticate</button>';
         }
         echo '</form>';
     }
-    echo '<p class="access-back"><a href="/">Back to OPS home</a></p></section>';
+    if (!$connected && $enabled) {
+        echo '<p>Once connected, send ', $example, ' by TELEX while airborne to book your next leg to EDDF.</p>';
+    }
+    echo '<p class="access-back"><a href="/">Back to OPS home</a></p></div></div></section>';
     endPage();
 }
 
-function renderNextLegFlight(array $flight): void
+function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, bool $previewUnavailable): void
 {
+    if (!$connected) {
+        return;
+    }
+    $flight = $enabled ? $flight : null;
+    $network = $flight['network'] ?? '';
+    $hasOfp = !empty($flight['has_ofp']);
     $fields = [
-        'Callsign' => $flight['callsign'],
+        'Callsign' => $flight['callsign'] ?? '',
         'Route' => ($flight['origin'] ?? '—') . ' → ' . ($flight['destination'] ?? '—'),
-        'Aircraft' => $flight['registration'],
-        'Type' => $flight['type'],
-        'ETD' => $flight['departure'],
-        'Network' => strtoupper($flight['network']),
+        'Aircraft' => $flight['registration'] ?? '',
+        'Type' => $flight['type'] ?? '',
+        'STD' => $flight['departure'] ?? '',
+        ...(!empty($flight['arrival']) ? ['STA' => $flight['arrival']] : []),
+        'Network' => strtoupper($network),
+        'OFP' => $flight === null ? '' : ($hasOfp ? 'Available' : 'Not confirmed'),
     ];
-    echo '<div class="next-flight"><h3>Next flight</h3><dl class="next-flight-details">';
+    echo '<h3>Next flight</h3><dl class="next-flight-details">';
     foreach ($fields as $label => $value) {
         echo '<div><dt>', escape($label), '</dt><dd>', escape($value !== '' ? $value : '—'), '</dd></div>';
     }
-    echo '</dl></div>';
+    echo '</dl>';
+    if ($flight === null) {
+        echo '<p>', match (true) {
+            !$enabled => 'Next flight booking is disabled.',
+            $previewUnavailable => 'Booking details are temporarily unavailable.',
+            default => 'Your next booking will appear here once created.',
+        }, '</p>';
+    } else {
+        echo '<p>', $hasOfp
+            ? 'Open the vAMSYS booking to review your OFP and file your flight plan.'
+            : 'Open the vAMSYS booking to generate your SimBrief OFP before filing your network flight plan.', '</p>';
+    }
+    $bookingUrl = $flight['booking_url'] ?? 'https://vamsys.io/phoenix/flight-center/book';
+    echo '<div class="button-row">',
+        '<a class="button nav-button" rel="noreferrer" href="', escape($bookingUrl), '">',
+        $flight !== null ? 'Open vAMSYS booking' : ($enabled && !$previewUnavailable ? 'Create booking' : 'Open vAMSYS'), '</a>',
+        '<a class="button nav-button" rel="noreferrer" href="https://dispatch.simbrief.com/home">SimBrief</a>';
+    if ($network === 'vatsim') {
+        echo '<a class="button nav-button" rel="noreferrer" href="https://vats.im/vdgs">VDGS</a>';
+    }
+    echo '</div>';
+    if ($network === 'vatsim') {
+        echo '<p>Use VDGS to update TOBT and report ready at supported airports.</p>';
+    }
 }
