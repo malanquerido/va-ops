@@ -488,6 +488,10 @@ select option { font-weight: 400; }
 }
 .ops-dialog::backdrop { background: rgb(5 12 16 / 55%); }
 .ops-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.dialog-close { width: var(--control-height); padding: 0; font-size: 1.35rem; line-height: 1; }
+.ofp-dialog { width: min(70rem, calc(100% - 1rem)); height: 90dvh; }
+.ofp-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: .75rem; }
+.ofp-dialog iframe { width: 100%; height: 100%; border: 0; background: #fff; }
 .flight-info {
     /* Keep mobile browsers from enlarging only the full-width text blocks. */
     -webkit-text-size-adjust: 100%;

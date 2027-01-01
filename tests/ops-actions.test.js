@@ -1045,14 +1045,27 @@ test('pilot overview uses the supplied default refresh interval only when visibl
     let reloads = 0;
     const listeners = {};
     const timers = [];
+    const ofpEvents = {};
+    const pdf = { removeAttribute: name => { delete pdf[name]; } };
+    const external = { addEventListener: (event, listener) => { ofpEvents.external = listener; } };
+    const ofpLink = { href: 'https://www.simbrief.com/ofp/flightplans/example.pdf',
+        addEventListener: (event, listener) => { ofpEvents.preview = listener; } };
+    const ofpDialog = {
+        open: false, querySelector: selector => selector === 'iframe' ? pdf : external,
+        addEventListener: (event, listener) => { ofpEvents[event] = listener; },
+        showModal() { this.open = true; }, close() { this.open = false; ofpEvents.close(); },
+    };
     const document = {
         hidden: false,
-        querySelector: selector => selector === '[data-pilot-refresh]' ? { dataset: { refreshSeconds: '120' } } : null,
+        querySelector: selector => ({
+            '[data-pilot-refresh]': { dataset: { refreshSeconds: '120' } },
+            '[data-ofp-dialog]': ofpDialog, '[data-ofp-preview]': ofpLink,
+        })[selector] ?? null,
         querySelectorAll: () => [],
         addEventListener: (event, listener) => { listeners[event] = listener; },
     };
     vm.runInNewContext(script, {
-        document,
+        document, navigator: { pdfViewerEnabled: true, maxTouchPoints: 0 },
         window: { addEventListener: (event, listener) => { listeners[event] = listener; }, location: { reload: () => { reloads++; } } },
         Date: { now: () => now },
         setInterval: (callback, delay) => timers.push({ callback, delay }),
@@ -1078,6 +1091,18 @@ test('pilot overview uses the supplied default refresh interval only when visibl
     timers[0].callback();
     assert.equal(reloads, 2);
     now = 480000;
+    let prevented = false;
+    ofpEvents.preview({ button: 0, ctrlKey: true, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, false);
+    ofpEvents.preview({ button: 0, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(pdf.src, ofpLink.href);
+    assert.equal(ofpDialog.open, true);
+    timers[0].callback();
+    assert.equal(reloads, 2);
+    ofpEvents.external();
+    assert.equal(ofpDialog.open, false);
+    assert.equal(pdf.src, undefined);
     listeners.pageshow({ persisted: true });
     assert.equal(reloads, 3);
 });

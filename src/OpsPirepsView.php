@@ -279,7 +279,7 @@ function renderPirepDialog(string $csrf, bool $reviewEnabled): void
 {
     echo '<dialog class="ops-dialog flight-info" data-pirep-dialog aria-labelledby="pirep-title">
         <header><h2 id="pirep-title" tabindex="-1" autofocus>PIREP</h2>
-        <form method="dialog"><button data-pirep-close>Close</button></form></header>';
+        <form method="dialog"><button class="dialog-close" aria-label="Close" title="Close" data-pirep-close>×</button></form></header>';
     renderActionNotice();
     echo '<div data-pirep-body></div>';
     if ($reviewEnabled) {

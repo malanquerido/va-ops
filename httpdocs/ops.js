@@ -543,7 +543,7 @@ async function openFlightInfo(button) {
     composerHost.innerHTML = `
         <dialog class="ops-dialog flight-info" aria-labelledby="flight-info-title">
             <header><h2 id="flight-info-title" tabindex="-1" autofocus>FLT INFO</h2>
-                <form method="dialog"><button>Close</button></form></header>
+                <form method="dialog"><button class="dialog-close" aria-label="Close" title="Close">×</button></form></header>
             ${detailPlaceholder('Loading flight info')}
             <p role="alert"></p><button type="button" hidden>Retry</button>
         </dialog>`;
@@ -1459,12 +1459,25 @@ if (opsNavigation) {
         if (overflow > 0) opsNavigation.scrollLeft += overflow + 4;
     }
 }
+const ofpDialog = document.querySelector('[data-ofp-dialog]');
+const ofpLink = document.querySelector('[data-ofp-preview]');
+if (ofpDialog && ofpLink && navigator.pdfViewerEnabled && navigator.maxTouchPoints === 0) {
+    const frame = ofpDialog.querySelector('iframe');
+    ofpLink.addEventListener('click', event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        frame.src = ofpLink.href;
+        ofpDialog.showModal();
+    });
+    ofpDialog.querySelector('[data-ofp-external]').addEventListener('click', () => ofpDialog.close());
+    ofpDialog.addEventListener('close', () => frame.removeAttribute('src'));
+}
 const pilotRefresh = document.querySelector('[data-pilot-refresh]');
 const refreshMs = Number((pilotRefresh ?? opsNavigation)?.dataset.refreshSeconds) * 1000;
 if (refreshMs > 0) {
     let lastRefresh = Date.now();
     const pollPilot = () => {
-        if (document.hidden || Date.now() - lastRefresh < refreshMs) return;
+        if (document.hidden || ofpDialog?.open || Date.now() - lastRefresh < refreshMs) return;
         lastRefresh = Date.now();
         window.location.reload();
     };

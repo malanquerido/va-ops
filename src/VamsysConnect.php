@@ -180,7 +180,8 @@ function renderVamsysConnection(
     } elseif (!$connected && !$enabled) {
         http_response_code(404);
     }
-    beginPage('/', pilotOAuth: true, withNavigation: $connected);
+    beginPage('/', pilotOAuth: true, withNavigation: $connected,
+        simbriefFrame: $connected && $enabled && !empty($flight['has_ofp']) && NextLeg::canEmbedOfp($flight['pdf_url'] ?? null));
     if ($connected) {
         echo '<nav aria-label="Main navigation"><div class="session-controls">';
         renderWelcome($actor ?? ['name' => '', 'admin' => false]);
@@ -257,6 +258,7 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
     $network = $flight['network'] ?? '';
     $hasOfp = !empty($flight['has_ofp']);
     $pdfUrl = $hasOfp ? ($flight['pdf_url'] ?? null) : null;
+    $embedOfp = NextLeg::canEmbedOfp($pdfUrl);
     $fields = [
         'C/S' => $flight['callsign'] ?? '',
         'DEP/ARR' => (($flight['origin'] ?? '') ?: '—') . '/' . (($flight['destination'] ?? '') ?: '—'),
@@ -292,11 +294,19 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
         '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="', escape($bookingUrl), '">',
         $flight !== null ? 'Open booking' : ($enabled && !$previewUnavailable ? 'Create booking' : 'Open vAMSYS'), '</a>',
         '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="',
-        escape($pdfUrl ?: 'https://dispatch.simbrief.com/home'), '">', $pdfUrl ? 'SimBrief OFP' : 'SimBrief', '</a>';
+        escape($pdfUrl ?: 'https://dispatch.simbrief.com/home'), '"', $embedOfp ? ' data-ofp-preview' : '',
+        '>', $pdfUrl ? 'SimBrief OFP' : 'SimBrief', '</a>';
     if ($network === 'vatsim') {
         echo '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="https://vats.im/vdgs">VDGS</a>';
     }
     echo '</div>';
+    if ($embedOfp) {
+        echo '<dialog class="ops-dialog ofp-dialog" data-ofp-dialog aria-labelledby="ofp-title">',
+            '<header><h2 id="ofp-title" tabindex="-1" autofocus>SimBrief OFP</h2><div class="button-row">',
+            '<a class="button" target="_blank" rel="noopener noreferrer" data-ofp-external href="', escape($pdfUrl), '">Open in new tab</a>',
+            '<form method="dialog"><button class="dialog-close" aria-label="Close" title="Close">×</button></form></div></header>',
+            '<iframe title="SimBrief OFP PDF" referrerpolicy="no-referrer"></iframe></dialog>';
+    }
     if ($flight !== null) {
         echo '<p>', $hasOfp
             ? 'Open the vAMSYS booking to review your OFP and file your flight plan.'

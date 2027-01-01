@@ -105,7 +105,7 @@ function renderFlightInfo(
         echo '<button type="button" disabled title="', escape($telexDisabledReason), '" data-disabled-reason="',
             escape($telexDisabledReason), '">TELEX</button>';
     }
-    echo '<form method="dialog"><button>Close</button></form></div></header>',
+    echo '<form method="dialog"><button class="dialog-close" aria-label="Close" title="Close">×</button></form></div></header>',
         '<div class="flight-info-route"><div><small>Origin</small><strong>', escape($departure), '</strong></div>',
         '<span aria-hidden="true">→</span><div class="flight-info-destination"><small>Destination</small><strong>',
         flightDestination($vamsys, $arrival, true), '</strong></div>';
