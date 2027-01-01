@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.1.2 (Unreleased)
+## v1.1.2
 
 ### Before upgrading
 
@@ -22,7 +22,7 @@
 - **Browser sessions** — Signing in on another device no longer replaces an existing valid vAMSYS connection.
 - **Personal booking access** — Withdrawing next-flight booking access no longer signs the dispatcher out. Re-enabling requires explicit consent.
 
-## v1.1.1 (Beta)
+## v1.1.1
 
 ### Changed
 
