@@ -1440,7 +1440,7 @@ if (board) initMessageFilters(board.querySelector('[data-message-filters]'));
 if (acarsAlerts) showUnread(Number(acarsAlerts.dataset.unread));
 const pageHeader = document.querySelector('.page-header');
 const headerNav = pageHeader?.querySelector('nav');
-const welcome = headerNav?.querySelector('.welcome');
+const welcome = opsNavigation ? null : headerNav?.querySelector('.welcome');
 if (welcome) {
     const branding = pageHeader.querySelector('.branding');
     const fitNavigation = () => {
