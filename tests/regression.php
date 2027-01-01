@@ -1590,7 +1590,7 @@ function exerciseScheduledMatching(Cache $cache): void
                 "$source: keep the provisional tracker link and yellow question mark while awaiting a position update.");
             ob_start();
             renderFlightNetworks([$source => $badges[$source]], []);
-            expect(str_contains(ob_get_clean(), 'Waiting for another position update. Tracking link unavailable.'),
+            expect(str_contains(ob_get_clean(), 'Waiting for another position update. – Callsign: ' . $callsign . '. Tracking link unavailable.'),
                 "$source: use a single period in the tooltip if the tracker link is unavailable.");
             $live['progress']['groundSpeed'] = 0;
             $second = $publish([$live], $now + 240, $itinerary, true, $position, 70);
