@@ -1195,7 +1195,7 @@ function exerciseBookingBoard(Cache $cache): void
     $hoppie->refreshPresence('EXVOPS', ['EXV8701' => 'EXVOPS']);
     $panel = activeFlightsPanel($snapshot, $routes, $clients, $config, true);
     expect(str_contains($panel, '>Scheduled</td>')
-        && str_contains($panel, 'title="Flight is waiting for flight tracking via Pegasus."')
+        && str_contains($panel, 'title="Flight is waiting for flight tracking via Pegasus. – Callsign: EXV8701"')
         && str_contains($panel, 'disabled title="TELEX is unavailable until this flight starts."')
         && !str_contains($panel, 'data-composer'), 'A Scheduled booking always shows a disabled TELEX button.');
     $briefing = renderFlightInfo('EXV8701', $snapshot['flights'][$key], $snapshot['sources'], 'EXVOPS', null, $now, false);
