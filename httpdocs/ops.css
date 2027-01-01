@@ -256,7 +256,7 @@ button.message-callsign {
     border-radius: .35rem;
     font: 1.05rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
 }
-.next-flight-details > div { display: grid; grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr); gap: .5rem; padding-block: .1rem; }
+.next-flight-details > div { display: grid; grid-template-columns: minmax(0, 8.0rem) minmax(0, 1fr); gap: .5rem; padding-block: .1rem; }
 .next-flight-details dt { color: #b6c8ce; }
 .next-flight-details dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .button-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
