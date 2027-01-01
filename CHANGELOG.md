@@ -6,6 +6,7 @@
 
 - **Pilot briefing** — Keep compact departure weather, move the direct SimBrief OFP PDF into the SimBrief button, and tighten flight detail spacing.
 - **Navigation** — Place the navigation beside the airline branding where space permits and hide the welcome message when it would no longer fit.
+- **Dialogs** — Use a lighter backdrop and dismiss dialogs by clicking outside, except during a pending submission.
 
 ## v1.1.2
 

@@ -486,7 +486,7 @@ select option { font-weight: 400; }
     border: 1px solid #537782;
     border-radius: .65rem;
 }
-.ops-dialog::backdrop { background: rgb(5 12 16 / 78%); }
+.ops-dialog::backdrop { background: rgb(5 12 16 / 55%); }
 .ops-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .flight-info {
     /* Keep mobile browsers from enlarging only the full-width text blocks. */

@@ -972,7 +972,24 @@ function initPireps(dialog) {
     };
 }
 
+function backdropDialog(event) {
+    const dialog = event.target;
+    if (!dialog?.matches?.('.ops-dialog[open]')) return null;
+    const { top, right, bottom, left } = dialog.getBoundingClientRect();
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
+        ? dialog : null;
+}
+
+let pressedBackdrop;
+document.addEventListener('pointerdown', event => { pressedBackdrop = backdropDialog(event); });
 document.addEventListener('click', async event => {
+    const dialog = backdropDialog(event);
+    const dismiss = dialog && dialog === pressedBackdrop;
+    pressedBackdrop = null;
+    if (dismiss) {
+        if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+        return;
+    }
     showTappedTitle(event, pageActionNotice);
     const flightInfoButton = event.target.closest('[data-flight-info]');
     if (flightInfoButton) {
