@@ -202,7 +202,7 @@ function renderVamsysConnection(
     echo '<div class="access-options', $connected ? '' : ' access-options-single', '">';
     if ($connected) {
         echo '<div class="access-option">';
-        renderNextLegFlight($flight, $enabled, $previewUnavailable, !$reconnect && count($missingIds) < 2);
+        renderNextLegFlight($flight, $connected, $enabled, $previewUnavailable, !$reconnect && count($missingIds) < 2);
         echo '</div>';
     }
     echo '<div class="access-option"><h3>vAMSYS access</h3>';
@@ -248,8 +248,11 @@ function renderVamsysConnection(
     endPage(...($refresh ? ['ops-feedback.js', 'ops.js'] : []));
 }
 
-function renderNextLegFlight(?array $flight, bool $enabled, bool $previewUnavailable, bool $canRequestNext): void
+function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, bool $previewUnavailable, bool $canRequestNext = false): void
 {
+    if (!$connected) {
+        return;
+    }
     $flight = $enabled ? $flight : null;
     $network = $flight['network'] ?? '';
     $hasOfp = !empty($flight['has_ofp']);
