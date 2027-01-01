@@ -78,7 +78,7 @@ NETW      VATSIM
 
 - **Prepare the flight:** review the route, aircraft and UTC times. Departure ATIS, weather and confirmed vIFF slot or clearance details appear when available; these are advisory, not ATC clearances.
 - **Open booking:** review the vAMSYS booking, generate the SimBrief OFP, file the flight plan or cancel the booking. If no current booking is shown, use **Create booking**.
-- **SimBrief / VDGS:** open SimBrief, or select **SimBrief OFP** when vAMSYS supplies the PDF. Supported desktop browsers can preview a SimBrief-hosted PDF in OPS and open it in a new tab from the preview; other devices and PDF hosts use the direct link. For VATSIM bookings, VDGS opens in a new tab to update TOBT and report ready at supported airports.
+- **SimBrief / VDGS:** open SimBrief, or select **SimBrief OFP** when vAMSYS supplies the PDF. Supported desktop browsers can preview a vAMSYS- or SimBrief-hosted PDF in OPS and open it in a new tab from the preview; other devices and PDF hosts use the direct link. For VATSIM bookings, VDGS opens in a new tab to update TOBT and report ready at supported airports.
 
 The overview refreshes every minute while visible, pauses while the OFP preview is open, and catches up when you return to it. Your tracked ground flight stays visible until confirmed take-off, even during taxi or the take-off roll. OPS then shows the earliest remaining valid booking. Untracked scheduled bookings remain eligible for four hours after STD while still current in vAMSYS. Availability depends on the airline enabling `NEXT` and your [booking access](#booking-access).
 

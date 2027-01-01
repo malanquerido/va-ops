@@ -10,6 +10,7 @@ final class NextLeg
 {
     public const BOOKING_URL = 'https://vamsys.io/api/v3/pilot/bookings';
     public const NETWORK_SETTINGS_URL = 'https://vamsys.io/user/social';
+    public const VAMSYS_OFP_SOURCE = 'https://cdn.vamsys.xyz/sb_ofp/';
     public const SIMBRIEF_PDF_SOURCE = 'https://www.simbrief.com/ofp/flightplans/';
     private const NETWORK_CHECK_RETRY = 300;
     private int $remaining = 4;
@@ -442,8 +443,14 @@ final class NextLeg
 
     public static function canEmbedOfp(?string $url): bool
     {
-        return $url !== null && str_starts_with($url, self::SIMBRIEF_PDF_SOURCE)
-            && preg_match('~^/ofp/flightplans/[A-Za-z0-9._-]+\.pdf$~D', (string) parse_url($url, PHP_URL_PATH)) === 1;
+        if ($url === null) {
+            return false;
+        }
+        $path = (string) parse_url($url, PHP_URL_PATH);
+        return (str_starts_with($url, self::VAMSYS_OFP_SOURCE)
+                && preg_match('~^/sb_ofp/[A-Za-z0-9_-]+$~D', $path) === 1)
+            || (str_starts_with($url, self::SIMBRIEF_PDF_SOURCE)
+                && preg_match('~^/ofp/flightplans/[A-Za-z0-9._-]+\.pdf$~D', $path) === 1);
     }
 
     /** @return array{pdf_url: ?string}|null */

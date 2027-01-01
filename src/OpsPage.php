@@ -68,7 +68,7 @@ function beginPage(string $base = '', bool $pilotOAuth = false, bool $withNaviga
     $sources = array_unique(array_column(array_filter($branding), 'origin'));
     $imageSource = $sources === [] ? "'none'" : implode(' ', $sources);
     $formSources = $pilotOAuth ? "'self' https://vamsys.io" : "'self'";
-    $frameSource = $simbriefFrame ? ' frame-src ' . NextLeg::SIMBRIEF_PDF_SOURCE . ';' : '';
+    $frameSource = $simbriefFrame ? ' frame-src ' . NextLeg::VAMSYS_OFP_SOURCE . ' ' . NextLeg::SIMBRIEF_PDF_SOURCE . ';' : '';
     header("Content-Security-Policy: default-src 'none'; img-src {$imageSource}; style-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; form-action {$formSources};{$frameSource} base-uri 'none'; frame-ancestors 'none'");
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',

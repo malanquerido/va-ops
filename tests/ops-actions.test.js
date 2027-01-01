@@ -1048,7 +1048,7 @@ test('pilot overview uses the supplied default refresh interval only when visibl
     const ofpEvents = {};
     const pdf = { removeAttribute: name => { delete pdf[name]; } };
     const external = { addEventListener: (event, listener) => { ofpEvents.external = listener; } };
-    const ofpLink = { href: 'https://www.simbrief.com/ofp/flightplans/example.pdf',
+    const ofpLink = { href: 'https://cdn.vamsys.xyz/sb_ofp/1234567890-1234567',
         addEventListener: (event, listener) => { ofpEvents.preview = listener; } };
     const ofpDialog = {
         open: false, querySelector: selector => selector === 'iframe' ? pdf : external,

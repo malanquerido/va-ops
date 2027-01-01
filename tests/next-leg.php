@@ -429,15 +429,18 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
         && !str_contains($vatsim, 'https://my.vatsim.net/pilots/flightplan')
         && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://vats.im/vdgs"') && !str_contains($vatsim, 'https://fpl.ivao.aero'),
         'Show compact UTC times and relevant tools without an unpopulated filing link.');
-    $pdfUrl = NextLeg::SIMBRIEF_PDF_SOURCE . 'EDDHEDDM_PDF_123456.pdf';
+    $pdfUrl = NextLeg::VAMSYS_OFP_SOURCE . '1234567890-1234567';
     $embedded = $render(['pdf_url' => $pdfUrl] + $flight);
     expect(str_contains($embedded, 'href="' . $pdfUrl . '" data-ofp-preview>SimBrief OFP</a>')
         && str_contains($embedded, 'data-ofp-external href="' . $pdfUrl . '">Open in new tab</a>')
         && str_contains($embedded, '<iframe title="SimBrief OFP PDF" referrerpolicy="no-referrer">')
         && !str_contains($vatsim, 'data-ofp-preview')
+        && NextLeg::canEmbedOfp(NextLeg::SIMBRIEF_PDF_SOURCE . 'EDDHEDDM_PDF_123456.pdf')
+        && !NextLeg::canEmbedOfp(NextLeg::VAMSYS_OFP_SOURCE . '../outside')
+        && !NextLeg::canEmbedOfp('https://cdn.vamsys.xyz.example.com/sb_ofp/test')
         && !NextLeg::canEmbedOfp(NextLeg::SIMBRIEF_PDF_SOURCE . '../outside.pdf')
         && !NextLeg::canEmbedOfp('https://www.simbrief.com.example.com/ofp/flightplans/test.pdf'),
-        'Embed only direct SimBrief PDF paths, without preloading the frame; other hosts retain the external link.');
+        'Embed only known vAMSYS and SimBrief PDF paths, without preloading the frame; other hosts retain the external link.');
     $ivao = $render(['network' => 'ivao'] + $flight);
     expect(!str_contains($ivao, 'https://fpl.ivao.aero') && !str_contains($ivao, 'https://vats.im/vdgs')
         && !str_contains($ivao, 'https://my.vatsim.net/pilots/flightplan'), 'Omit VATSIM-only tools and filing links on IVAO.');
