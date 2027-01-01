@@ -12,6 +12,7 @@ final class PublicEvents
     private const REFRESH_SECONDS = 900;
     private const STALE_SECONDS = 3600;
     private const FILE = '/events.json';
+    private const PERSONAL_ROSTER_TYPE = 'PersonalRoster';
 
     public function __construct(private string $directory, private string $clientId)
     {
@@ -29,6 +30,9 @@ final class PublicEvents
         try {
             $events = [];
             foreach ($vamsys->activities() as $activity) {
+                if (($activity['type'] ?? null) === self::PERSONAL_ROSTER_TYPE) {
+                    continue;
+                }
                 $id = $activity['id'] ?? null;
                 $title = $activity['name'] ?? null;
                 if (!is_int($id) || $id < 1 || !is_string($title) || trim($title) === '') {
@@ -60,7 +64,7 @@ final class PublicEvents
             ?: (($left['start'] ?? PHP_INT_MAX) <=> ($right['start'] ?? PHP_INT_MAX)));
         $events = [];
         foreach ($activities as $event) {
-            if ($event['end'] !== null && $event['end'] < $now) {
+            if (($event['type'] ?? null) === self::PERSONAL_ROSTER_TYPE || ($event['end'] !== null && $event['end'] < $now)) {
                 continue;
             }
             $events[] = [

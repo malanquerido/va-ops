@@ -8,7 +8,7 @@
 
 ### Changed
 
-- **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a compact panel.
+- **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a shared layout with consistent page widths.
 - **Manual claims** — Prefill hours and minutes from claimed times when confirmed network observations are unavailable and link directly to the Orwell review.
 - **Pilot overview** — View the current ground booking until take-off, then the next booking (manual or TELEX), with OFP status and flight preparation links that open in new tabs. The overview refreshes every minute while visible.
 - **Scheduled flights** — Current bookings remain eligible for display for four hours after STD in OPS, the public widget and the pilot overview.
@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- **Events widget** — Exclude pilot-created personal rosters from the public feed.
 - **Incoming TELEX** — Empty or whitespace-only messages are ignored.
 - **Personal booking access** — Withdrawing next-flight booking access no longer signs the dispatcher out. Re-enabling requires explicit consent.
 

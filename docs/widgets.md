@@ -21,7 +21,7 @@ Enable each widget in the OPS installation’s `.env`. Both are disabled in the 
 
 The flight widget fetches data on load, every 60 seconds while visible, and when its tab becomes visible again. It uses the same gate times as the Flights list. The widget shows delays exceeding 15 minutes when a vAMSYS scheduled time is available. Callsigns link to VATSIM Radar or IVAO WebEye for live network flights, with vAMSYS as a fallback. Airports link to VATSIM Radar.
 
-Events list visible upcoming and ongoing vAMSYS activities and link to Phoenix. Cron refreshes `data/events.json` at most every 15 minutes. A failed refresh keeps the last successful list. Website requests read the local snapshots.
+Events list visible upcoming and ongoing vAMSYS airline activities and link to Phoenix. Pilot-created personal rosters are excluded. Cron refreshes `data/events.json` at most every 15 minutes. A failed refresh keeps the last successful list. Website requests read the local snapshots.
 
 ## Public API
 

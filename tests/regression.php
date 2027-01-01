@@ -3193,10 +3193,14 @@ function exercisePublicEvents(string $directory, Cache $cache): void
         'vAMSYS OAuth' => [['access_token' => 'events-token', 'expires_in' => 600]],
         'vAMSYS activities' => [
             ['data' => [['id' => 12, 'name' => 'Future flight', 'type' => 'Event',
-                'start' => '2026-02-01T15:00:00+02:00', 'description' => 'Private fixture']],
+                'start' => '2026-02-01T15:00:00+02:00', 'description' => 'Private fixture'],
+                ['id' => 13, 'name' => 'Private rotation', 'type' => 'PersonalRoster']],
                 'meta' => ['next_cursor' => 'page-two']],
             ['data' => [['id' => 7, 'name' => 'Morning tour', 'type' => 'Tour',
-                'start' => '2026-02-01T09:00:00Z', 'end' => '2026-02-01T10:15:00Z']]],
+                'start' => '2026-02-01T09:00:00Z', 'end' => '2026-02-01T10:15:00Z'],
+                ['id' => 8, 'name' => 'Another private rotation', 'type' => 'PersonalRoster'],
+                ['id' => 9, 'name' => 'Personal Rosters workshop', 'type' => 'Roster',
+                    'start' => '2026-02-01T09:00:00Z', 'end' => '2026-02-01T10:30:00Z']]],
             new ApiFailure('Simulated activities outage', 503, 'vAMSYS activities'),
             ['data' => []],
         ],
@@ -3211,10 +3215,16 @@ function exercisePublicEvents(string $directory, Cache $cache): void
         'Fetch all visible activity pages once per refresh interval.');
     $response = $events->response(true, $now);
     expect(is_file($directory . '/events.json') && $response['status'] === 'live'
-        && array_column($response['events'], 'title') === ['Morning tour', 'Future flight']
-        && $response['events'][1] === ['title' => 'Future flight', 'type' => 'Event',
+        && array_column($response['events'], 'title') === ['Morning tour', 'Personal Rosters workshop', 'Future flight']
+        && $response['events'][2] === ['title' => 'Future flight', 'type' => 'Event',
             'start' => '2026-02-01T13:00:00Z', 'end' => null, 'url' => 'https://vamsys.io/phoenix/events/12'],
-        'Read the JSON snapshot in chronological order with public fields and UTC dates.');
+        'Keep airline activities regardless of title and exclude personal roster types across pages.');
+    $snapshot = json_decode((string) file_get_contents($directory . '/events.json'), true, flags: JSON_THROW_ON_ERROR);
+    expect(count($snapshot['events']) === 3, 'Do not persist personal rosters in the public snapshot.');
+    $snapshot['events'][] = ['title' => 'Previously cached roster', 'type' => 'PersonalRoster',
+        'start' => null, 'end' => null, 'url' => 'https://vamsys.io/phoenix/events/14'];
+    file_put_contents($directory . '/events.json', json_encode($snapshot, JSON_THROW_ON_ERROR));
+    expect($events->response(true, $now) === $response, 'Exclude personal rosters from old snapshots before a new refresh.');
     try {
         $events->refresh($vamsys, $now + 900);
         throw new RuntimeException('An activities outage must reach cron reporting.');

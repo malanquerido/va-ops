@@ -6,6 +6,7 @@
     --status-error-background: #48262a;
     --control-height: 2.5rem;
     color-scheme: dark;
+    scrollbar-gutter: stable;
     font: 16px/1.5 system-ui, sans-serif;
     background: #10191e;
     color: #e7eef0;
@@ -15,7 +16,8 @@ main { max-width: 76rem; margin: auto; padding: 2rem clamp(1rem, 3vw, 3rem); }
 h1, h2 { line-height: 1.2; }
 h1 { font-size: 1.8em; }
 h2 { font-size: 1.25rem; }
-.branding { display: flex; align-items: center; gap: 1rem; }
+.branding { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.branding h1 { min-width: 0; overflow-wrap: anywhere; }
 .branding a { flex-shrink: 0; border-radius: .25rem; }
 .branding a:focus-visible { outline: 2px solid #85dec6; outline-offset: 4px; }
 .branding img { display: block; width: auto; height: auto; max-width: min(9rem, 32vw); max-height: 3.5rem; object-fit: contain; }
@@ -95,18 +97,12 @@ nav { justify-content: space-between; }
     accent-color: #85dec6;
 }
 section { background: #18262e; border: 1px solid #39515c; margin-top: 1rem; padding: 1rem; border-radius: .65rem; }
-/* Keep the sign-in form consistent with the shared OPS panels and controls. */
-main:has(.access-portal) { max-width: 46rem; }
-main:has(.access-options-single) { max-width: 30rem; }
-main:has(.access-portal) .branding { flex-wrap: wrap; }
-main:has(.access-portal) .branding h1 { min-width: 0; overflow-wrap: anywhere; }
-.access-portal { padding: clamp(1rem, 3vw, 1.5rem); }
 .access-portal h2 { margin: 0 0 1.25rem; }
 .access-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .access-options-single { grid-template-columns: minmax(0, 1fr); }
 .access-option { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; min-width: 0; }
 .access-option h3 { font-size: 1.05rem; line-height: 1.3; margin: 0; }
-.access-option p { margin: 0 0 .5rem; color: #b6c8ce; }
+.access-option p { max-width: 65ch; margin: 0 0 .5rem; color: #b6c8ce; }
 .access-option .access-button { margin-top: auto; }
 @media (width > 42rem) {
     .access-options:not(.access-options-single) .access-option:first-child { padding-inline-end: 1.25rem; }
