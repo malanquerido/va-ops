@@ -2,6 +2,8 @@
 
 Install ACARS & OPS and connect the services used by Flights, ACARS, PIREP review and `NEXT` bookings. For an existing installation, follow the [upgrade procedure](database-upgrades.md#deploying-a-release). For hosting options, security and the complete server configuration, see the [Technical Documentation](technical-documentation.md).
 
+See the [browser requirements](technical-documentation.md#browser-requirements) for pilot and dispatcher clients.
+
 ## Prepare the host
 
 1. Download the latest `va-ops.zip` from [GitHub Releases](https://github.com/malanquerido/va-ops/releases) and extract it to the application directory.

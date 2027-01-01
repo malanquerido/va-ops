@@ -180,7 +180,7 @@ function renderVamsysConnection(
     } elseif (!$connected && !$enabled) {
         http_response_code(404);
     }
-    beginPage('/', pilotOAuth: true);
+    beginPage('/', pilotOAuth: true, withNavigation: $connected);
     if ($connected) {
         echo '<nav aria-label="Main navigation"><div class="session-controls">';
         renderWelcome($actor ?? ['name' => '', 'admin' => false]);
@@ -188,7 +188,7 @@ function renderVamsysConnection(
             echo '<a class="button nav-button" href="/">', escape(opsConfig()->opsName()), '</a>';
         }
         renderSignOut($url, $csrf);
-        echo '</div></nav>';
+        echo '</div></nav></header>';
     }
     $refresh = $connected && $enabled && $error === '';
     echo '<section class="access-portal pilot-connection" aria-labelledby="page-title"',
@@ -245,7 +245,7 @@ function renderVamsysConnection(
         echo '<p>Once connected, send ', $example, ' by TELEX while airborne to book your next leg to EDDF.</p>';
     }
     echo '</div></div></section>';
-    endPage(...($refresh ? ['ops-feedback.js', 'ops.js'] : []));
+    endPage(...($connected ? ['ops-feedback.js', 'ops.js'] : []));
 }
 
 function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, bool $previewUnavailable, bool $canRequestNext = false): void
@@ -256,6 +256,7 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
     $flight = $enabled ? $flight : null;
     $network = $flight['network'] ?? '';
     $hasOfp = !empty($flight['has_ofp']);
+    $pdfUrl = $hasOfp ? ($flight['pdf_url'] ?? null) : null;
     $fields = [
         'C/S' => $flight['callsign'] ?? '',
         'DEP/ARR' => (($flight['origin'] ?? '') ?: '—') . '/' . (($flight['destination'] ?? '') ?: '—'),
@@ -270,23 +271,12 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
             'WX METAR' => $flight['weather'] ?? null,
         ]),
         'NETW' => strtoupper($network),
-        'OFP' => $flight === null ? '' : ($hasOfp ? 'AVAIL SIMBRIEF' : 'NOT CONFIRMED'),
     ];
     echo '<h3>Next flight</h3><dl class="next-flight-details">';
     foreach ($fields as $label => $value) {
-        echo '<div><dt>', escape($label), '</dt><dd>';
-        if ($label === 'OFP' && $hasOfp && !empty($flight['pdf_url'])) {
-            echo '<a target="_blank" rel="noopener noreferrer" href="', escape($flight['pdf_url']), '">', escape($value), '</a>';
-        } else {
-            echo escape($value !== '' ? $value : '—');
-        }
-        echo '</dd></div>';
+        echo '<div><dt>', escape($label), '</dt><dd>', escape($value !== '' ? $value : '—'), '</dd></div>';
     }
     echo '</dl>';
-    if (!empty($flight['metar'])) {
-        echo '<details><summary>METAR ', escape($flight['origin']), !empty($flight['metar_cached']) ? ' (cached)' : '',
-            '</summary><p>', escape($flight['metar']), '</p></details>';
-    }
     if ($flight === null) {
         echo '<p>', match (true) {
             !$enabled => 'Next flight booking is disabled.',
@@ -301,7 +291,8 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
     echo '<div class="button-row">',
         '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="', escape($bookingUrl), '">',
         $flight !== null ? 'Open booking' : ($enabled && !$previewUnavailable ? 'Create booking' : 'Open vAMSYS'), '</a>',
-        '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home">SimBrief</a>';
+        '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="',
+        escape($pdfUrl ?: 'https://dispatch.simbrief.com/home'), '">', $pdfUrl ? 'SimBrief OFP' : 'SimBrief', '</a>';
     if ($network === 'vatsim') {
         echo '<a class="button nav-button" target="_blank" rel="noopener noreferrer" href="https://vats.im/vdgs">VDGS</a>';
     }

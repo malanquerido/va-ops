@@ -10,6 +10,19 @@ Reference for people installing, operating, or troubleshooting an ACARS & OPS de
 | [Flight matching and callsign changes](flight-matching.md) | Provisional matches, feed outages, reconnections, and TELEX routing |
 | [Public API and widgets](widgets.md) | Public endpoints, publishing controls, and website integration |
 
+## Browser requirements
+
+Use an up-to-date browser with JavaScript enabled. The minimum versions for the OPS dashboard and pilot briefing are:
+
+| Browser | Minimum | Limiting feature |
+| --- | --- | --- |
+| Google Chrome | 112 | Form submission with a submitter |
+| Microsoft Edge | 112 | Form submission with a submitter |
+| Mozilla Firefox | 121 | CSS `:has()` selectors |
+| Safari (macOS, iOS and iPadOS) | 16.4 | CSS media query range syntax and form submission with a submitter |
+
+These are compatibility minimums based on the CSS and JavaScript features in use, not a guarantee of security updates or testing on every version. Older browsers may render incomplete layouts or fail to save settings correctly. Some cosmetic scrollbar properties require newer versions (Chrome/Edge 121 or Safari 18.2). Browser notifications additionally depend on the platform's permissions and notification support.
+
 ## Security and privacy
 
 Serve only `httpdocs/` over HTTPS. Store `.env`, `data/`, and `sessions/` outside the document root. OPS checks the signed-in pilot's staff access and protects browser form submissions with session-specific tokens. OPS encrypts saved vAMSYS tokens using the private key in `data/vamsys.key`. Preserve the key when moving an installation. Keep Operations and Pilot API credentials private and grant the scopes that each enabled feature needs. [Hosting protections](deployment.md#protect-private-files) · [Session and OAuth reference](configuration.md#sign-in-and-token-storage)

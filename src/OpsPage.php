@@ -62,7 +62,7 @@ function opsAsset(string $url): string
         . (isset($parts[1]) ? '#' . $parts[1] : '');
 }
 
-function beginPage(string $base = '', bool $pilotOAuth = false): void
+function beginPage(string $base = '', bool $pilotOAuth = false, bool $withNavigation = false): void
 {
     ['name' => $name, 'images' => $branding] = opsAppearance();
     $sources = array_unique(array_column(array_filter($branding), 'origin'));
@@ -77,12 +77,12 @@ function beginPage(string $base = '', bool $pilotOAuth = false): void
         $icon = escape(opsAsset($branding['icon']['url']));
         echo '<link rel="icon" href="', $icon, '"><link rel="apple-touch-icon" href="', $icon, '">';
     }
-    echo '</head><body data-notification-worker="', escape($base . opsAsset('ops-notifications.js')), '"><main><header class="branding">';
+    echo '</head><body data-notification-worker="', escape($base . opsAsset('ops-notifications.js')), '"><main><header class="page-header"><div class="branding">';
     if (isset($branding['logo'])) {
         echo '<a href="', escape($base ?: './'), '" aria-label="OPS home"><img src="', escape(opsAsset($branding['logo']['url'])),
             '" alt="" referrerpolicy="no-referrer"></a>';
     }
-    echo '<h1>', escape($name), '</h1></header>';
+    echo '<h1>', escape($name), '</h1></div>', $withNavigation ? '' : '</header>';
 }
 
 function renderHeading(string $title, ?int $updated = null, ?string $id = null): void
@@ -188,7 +188,7 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
     }
     echo '<a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>';
     renderSignOut($home, $csrf);
-    echo '</div></nav><div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',
+    echo '</div></nav></header><div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',
         '>Data shown may be outdated. If this message persists, please contact your system administrator to check if the cron is running.</p></div>';
     if ($actor['admin']) {
         $release = (new ReleaseUpdates(opsCache()))->available(opsVersion(), $actor['id']);

@@ -60,7 +60,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
             page(502, $message);
         }
         http_response_code(502);
-        beginPage();
+        beginPage(withNavigation: true);
         navigation($home, $csrf, $actor, false, 'PIREPs', refreshSeconds: $preferences['refresh_seconds']);
         renderHeading('PIREPs', null);
         renderPirepFilters($query);
@@ -94,7 +94,7 @@ function showPireps(Vamsys $vamsys, string $home, array $actor, string $csrf, ar
             + opsNavigationStatus(opsConfig(), true, $actor['id']));
     }
 
-    beginPage();
+    beginPage(withNavigation: true);
     navigation($home, $csrf, $actor, false, 'PIREPs', refreshSeconds: $preferences['refresh_seconds']);
     echo '<section id="pireps-dashboard" aria-label="Pilot reports" data-filter-panel>';
     renderHeading('PIREPs', $checkedAt);

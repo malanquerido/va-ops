@@ -421,11 +421,11 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
     expect(str_contains($vatsim, '<dt>C/S</dt><dd>EXV1234</dd>')
         && str_contains($vatsim, '<dt>DEP/ARR</dt><dd>EDDH/EDDM</dd>')
         && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="' . $bookingUrl . '">Open booking</a>')
-        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://cdn.example.com/ofp.pdf">AVAIL SIMBRIEF</a>')
-        && str_contains($vatsim, '<summary>METAR EDDH</summary>')
+        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://cdn.example.com/ofp.pdf">SimBrief OFP</a>')
+        && !str_contains($vatsim, '<summary>METAR') && !str_contains($vatsim, '<dt>OFP</dt>')
         && str_contains($vatsim, '<dt>STD</dt><dd>' . gmdate('Hi', $now + 1800) . 'Z</dd>')
         && str_contains($vatsim, '<dt>STA</dt><dd>' . gmdate('Hi', $now + 5400) . 'Z</dd>')
-        && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://dispatch.simbrief.com/home"')
+        && !str_contains($vatsim, 'https://dispatch.simbrief.com/home')
         && !str_contains($vatsim, 'https://my.vatsim.net/pilots/flightplan')
         && str_contains($vatsim, 'target="_blank" rel="noopener noreferrer" href="https://vats.im/vdgs"') && !str_contains($vatsim, 'https://fpl.ivao.aero'),
         'Show compact UTC times and relevant tools without an unpopulated filing link.');
@@ -439,7 +439,7 @@ function exerciseNextLegPreview(Config $config, Settings $settings, Cache $cache
     $delayed = $preview->flight($identity, $now + 1800 + 14400);
     expect(is_array($delayed) && $delayed['callsign'] === 'EXV1234'
         && $delayed['has_ofp'] && $delayed['pdf_url'] === null && !isset($delayed['runway'], $delayed['tobt'])
-        && str_contains($render($delayed), '<dd>AVAIL SIMBRIEF</dd>'), 'Keep delayed bookings, omitting stale traffic data and unavailable PDF links.');
+        && str_contains($render($delayed), 'href="https://dispatch.simbrief.com/home">SimBrief</a>'), 'Keep delayed bookings, omitting stale traffic data and unavailable PDF links.');
     expect($preview->flight($identity, $now + 1800 + 14401) === null, 'Remove a scheduled booking after the shared grace period.');
     expect(str_contains($render(null), '<dt>C/S</dt><dd>—</dd>') && !str_contains($render(null), $bookingUrl)
         && str_contains($render(null), '>Create booking</a>') && $render($flight, false) === ''

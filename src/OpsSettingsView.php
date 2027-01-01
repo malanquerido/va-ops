@@ -8,7 +8,7 @@ function renderSettingsHeader(
     string $url, string $csrf, string $home, array $actor, bool $dataOutdated, string $notice, Settings $settings,
     ?bool $nextConnected, bool $nextEnabled,
 ): void {
-    beginPage(pilotOAuth: $nextConnected !== null && $nextEnabled);
+    beginPage(pilotOAuth: $nextConnected !== null && $nextEnabled, withNavigation: true);
     $preferences = $settings->preferences($actor['id']);
     navigation($home, $csrf, $actor, $dataOutdated, 'Settings', $notice, $preferences['refresh_seconds']);
     renderPersonalSettings($url, $csrf, $preferences, $nextConnected, $nextEnabled);

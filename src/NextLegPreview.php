@@ -113,9 +113,7 @@ final class NextLegPreview
         }
         try {
             $weather = (new Vatsim($this->http, $this->cache, $age, enabled: $networks['vatsim']))->briefingMetar($airport);
-            $briefing['metar'] = $weather['text'];
             $briefing['weather'] = compactWeather($weather['text']);
-            $briefing['metar_cached'] = !empty($weather['fallback']);
         } catch (ApiFailure) {
             // Weather is optional and cannot prevent a pilot from opening the booking.
         }

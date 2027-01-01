@@ -16,7 +16,8 @@ main { max-width: 76rem; margin: auto; padding: 2rem clamp(1rem, 3vw, 3rem); }
 h1, h2 { line-height: 1.2; }
 h1 { font-size: 1.8em; }
 h2 { font-size: 1.25rem; }
-.branding { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.page-header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.branding { max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 .branding h1 { min-width: 0; overflow-wrap: anywhere; }
 .branding a { flex-shrink: 0; border-radius: .25rem; }
 .branding a:focus-visible { outline: 2px solid #85dec6; outline-offset: 4px; }
@@ -33,6 +34,8 @@ a { color: #85dec6; }
 .ops-footer a { white-space: nowrap; }
 nav, .templates { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 nav { justify-content: space-between; }
+.page-header > nav { box-sizing: border-box; max-width: 100%; margin-inline-start: auto; margin-inline-end: -.25rem; padding: .25rem; flex-wrap: nowrap; overflow-x: auto; }
+.page-header > nav > div { flex: none; flex-wrap: nowrap; }
 .data-health-warning {
     margin: 1rem 0 0;
     padding: .65rem .85rem;
@@ -75,7 +78,7 @@ nav { justify-content: space-between; }
 .nav-badge-dot { min-width: 0; width: .5rem; height: .5rem; padding: 0; }
 .session-controls { margin-inline-start: auto; }
 .session-controls :is(button, .nav-button) { white-space: nowrap; }
-.welcome { overflow-wrap: anywhere; }
+.welcome { white-space: nowrap; }
 .fleet-options { display: grid; gap: .5rem; }
 .fleet-options > p { margin: 0; }
 .fleet-options:not(:empty) { margin-top: .5rem; }
@@ -103,7 +106,7 @@ section { background: #18262e; border: 1px solid #39515c; margin-top: 1rem; padd
 .heading h2:focus, .ops-dialog h2[tabindex="-1"]:focus { outline: none; }
 .heading time { flex: 0 0 auto; margin-inline-start: auto; font-size: .82rem; font-variant-numeric: tabular-nums; }
 main > .heading { margin-top: 1rem; }
-.access-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.access-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .5rem; }
 .access-options-single { grid-template-columns: minmax(0, 1fr); }
 .access-option { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; min-width: 0; }
 .access-role-icon { flex: none; color: var(--status-success); }
@@ -111,6 +114,7 @@ main > .heading { margin-top: 1rem; }
 .access-option p { max-width: 65ch; margin: 0 0 .5rem; color: #b6c8ce; }
 .access-option .access-button { margin-top: auto; }
 @media (width > 42rem) {
+    .access-options { column-gap: 0; }
     .access-options:not(.access-options-single) .access-option:first-child { padding-inline-end: 1.25rem; }
     .access-option + .access-option { padding-inline-start: 1.25rem; border-inline-start: 1px solid #39515c; }
 }
@@ -252,7 +256,7 @@ button.message-callsign {
     border-radius: .35rem;
     font: 1.05rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
 }
-.next-flight-details > div { display: grid; grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr); gap: .5rem; padding-block: .2rem; }
+.next-flight-details > div { display: grid; grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr); gap: .5rem; padding-block: .1rem; }
 .next-flight-details dt { color: #b6c8ce; }
 .next-flight-details dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .button-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
@@ -792,6 +796,7 @@ main:has(#telex-departure_info input:checked) #telex-DEPINFO .telex-text-setting
         border-radius: 0;
     }
     main { padding: 1rem; }
+    .page-header > nav { flex-basis: 100%; }
     nav:has(> .session-controls) {
         flex-wrap: nowrap;
         justify-content: flex-start;

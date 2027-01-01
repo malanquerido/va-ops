@@ -96,7 +96,7 @@ function renderOpsPage(
     string $telexWarning = '',
 ): never {
     $unread = $showTelex ? $log->unread($actor['id']) : ['count' => 0, 'latest' => 0];
-    beginPage();
+    beginPage(withNavigation: true);
     navigation($home, $csrf, $actor, $dataOutdated, $acarsView ? 'ACARS' : 'Flights', field($_GET, 'sent') === '1' ? 'TELEX sent.' : '',
         $preferences['refresh_seconds'], (int) $unread['count']);
     if ($showTelex) {

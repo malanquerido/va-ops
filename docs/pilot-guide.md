@@ -74,12 +74,11 @@ RWY       25C
 ATIS      INFO B
 WX METAR  T10 D09 Q1013
 NETW      VATSIM
-OFP       AVAIL SIMBRIEF
 ```
 
-- **Prepare the flight:** review the route, aircraft and UTC times. Select the METAR to expand the full report. Departure ATIS, weather and confirmed vIFF slot or clearance details appear when available; these are advisory, not ATC clearances.
-- **Open booking:** review the vAMSYS booking, generate the SimBrief OFP, file the flight plan or cancel the booking. **AVAIL SIMBRIEF** links to the OFP PDF when vAMSYS supplies it. If no current booking is shown, use **Create booking**.
-- **SimBrief / VDGS:** open SimBrief or, for VATSIM bookings, use VDGS to update TOBT and report ready at supported airports. External tools open in a new tab.
+- **Prepare the flight:** review the route, aircraft and UTC times. Departure ATIS, weather and confirmed vIFF slot or clearance details appear when available; these are advisory, not ATC clearances.
+- **Open booking:** review the vAMSYS booking, generate the SimBrief OFP, file the flight plan or cancel the booking. If no current booking is shown, use **Create booking**.
+- **SimBrief / VDGS:** open SimBrief (**SimBrief OFP** opens the PDF when vAMSYS supplies it) or, for VATSIM bookings, use VDGS to update TOBT and report ready at supported airports. External tools open in a new tab.
 
 The overview refreshes every minute while visible and catches up when you return to it. Your tracked ground flight stays visible until confirmed take-off, even during taxi or the take-off roll. OPS then shows the earliest remaining valid booking. Untracked scheduled bookings remain eligible for four hours after STD while still current in vAMSYS. Availability depends on the airline enabling `NEXT` and your [booking access](#booking-access).
 
