@@ -26,7 +26,7 @@ OPS distinguishes a booking, network session and Hoppie address. A provisional d
 
 ## `LOGON`
 
-An enabled `LOGON` acknowledgement can appear in a pending `DEPINFO` rather than a separate message. Standalone acknowledgements use `LINK ACTIVE.` if Hoppie presence was already confirmed when OPS received the request, and include a `HELP` hint when that command is enabled. The pilot initiates contact using company TELEX; see [First contact](pilot-guide.md#first-contact).
+An enabled `LOGON` acknowledgement is `LOGON OK.` and can appear in a pending `DEPINFO` rather than a separate message. Standalone acknowledgements use `LINK ACTIVE.` if Hoppie presence was already confirmed when OPS received the request, and include a `HELP` hint when that command is enabled. The pilot initiates contact using company TELEX; see [First contact](pilot-guide.md#first-contact).
 
 ## Pegasus reminder
 

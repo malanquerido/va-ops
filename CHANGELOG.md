@@ -13,10 +13,12 @@
 ### Changed
 
 - **OPS sign-in** — The home page offers separate entry points for dispatchers and pilots in a shared layout with consistent page widths.
+- **Pilot navigation** — Sign out without withdrawing booking consent and switch back to OPS if authorized as staff.
 - **Scheduled flights** — Current bookings remain eligible for display for four hours after STD in OPS, the public widget and the pilot overview.
 
 ### Fixed
 
+- **TELEX formatting** — Standardize logon acknowledgements and wrap overlong lines without changing intentional line breaks or single-line formats.
 - **Browser sessions** — Signing in on another device no longer replaces an existing valid vAMSYS connection.
 - **Personal booking access** — Withdrawing next-flight booking access no longer signs the dispatcher out. Re-enabling requires explicit consent.
 

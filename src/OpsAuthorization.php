@@ -57,6 +57,14 @@ function writeBrowserSessionCookie(string $name, string $value, int $expires): v
     setcookie($name, $value, ['expires' => $expires] + $options);
 }
 
+function endOpsBrowserSession(string $cookie, string $url): never
+{
+    $_SESSION = [];
+    session_destroy();
+    writeBrowserSessionCookie($cookie, '', 1);
+    redirect($url);
+}
+
 function startOpsBrowserSession(string $cookie, string $directory, int $lifetime): void
 {
     ensureStateDirectory($directory);
@@ -148,10 +156,7 @@ function authorizeOpsRequest(Config $config, OpsAccess $access, string $method, 
         page(403, 'Invalid request. Reload the page and try again.');
     }
     if ($method === 'POST' && field($_POST, 'action') === 'logout') {
-        $_SESSION = [];
-        session_destroy();
-        writeBrowserSessionCookie(OPS_LOGIN_COOKIE, '', 1);
-        redirect($access->redirectUri);
+        endOpsBrowserSession(OPS_LOGIN_COOKIE, $access->redirectUri);
     }
 
     try {

@@ -151,8 +151,9 @@ function exercise(string $directory): void
         && str_contains($admin, '<code class="telex-text">DLY <var>m REASON</var></code> Send delay report')
         && str_contains($admin, '<code class="telex-text">LOGON</code> / <code class="telex-text">START</code> ACARS sign-in'),
         'Use TELEX boxes and italic arguments for editable and disabled pilot requests.');
-    expect(!str_contains($admin, 'id="telex-START"') && !str_contains($adminText, 'Always available'),
-        'Show a single sign-in control and omit the extra METAR note.');
+    expect(!str_contains($admin, 'id="telex-START"') && !str_contains($adminText, 'Always available')
+        && !str_contains($adminText, 'Reply text'),
+        'Show a single sign-in toggle without a customizable acknowledgement and omit the extra METAR note.');
     exerciseBriefingWeather($cache);
     exerciseRouting($directory);
     file_put_contents($directory . '/.env', exampleEnv());
@@ -2209,7 +2210,10 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     $settings->setTelexEnabled('arrival_info', false);
     $settings->setTelexEnabled('departure_info', false);
     $settings->saveTelexText('HELP', 'Ops guide');
-    $settings->saveTelexText('LOGON', 'Grüße an Bord');
+    // A previous installation may still have the former editable reply in its settings.
+    $db = openDatabase($directory, 'settings.sqlite3');
+    $db->exec("UPDATE telex_settings SET text = 'LOGON ACCEPTED.' WHERE name = 'LOGON'");
+    $db->close();
     $settings->saveTelexText('dep_remark', 'Check the company briefing');
     $now = gmdate('dHi') . 'Z';
     $http = new FakeHttp([
@@ -2253,7 +2257,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
     $help = implode("\n", array_filter($packets, static fn (string $packet): bool =>
         str_starts_with($packet, "SYSINFO FROM EXV\n\nACARS COMMANDS")));
     expect(str_contains($help, 'OPS GUIDE') && str_contains($help, 'METAR ICAO') && !str_contains($help, 'LOGON')
-        && !str_contains($help, 'ONLINE') && !in_array("SYSINFO FROM EXV\n\nGRUESSE AN BORD\nSEND *HELP*\nFOR AVAIL COMMANDS.\n\nEND", $packets, true)
+        && !str_contains($help, 'ONLINE') && !str_contains($all, 'LOGON ACCEPTED.')
         && !in_array("SYSINFO FROM EXV\n\nLOGON OK. SEND *HELP*\nFOR AVAIL COMMANDS.\n\nEND", $packets, true),
         'HELP and request handling honor the enabled commands and their custom text.');
     expect(str_contains($all, "FLTINFO FROM EXV\n\nFLIGHT  DEP  ARR  NAME\nEXV401  EDDH EGLL MUELLE\nEXV401A EDDH EGLL\n")
@@ -2312,7 +2316,7 @@ function exercisePilotCommands(Settings $settings, Cache $cache, string $directo
         && !str_contains(implode('', $helpPages), '*')
         && max(array_map('strlen', $helpPages)) <= Hoppie::TELEX_MAX_LENGTH,
         'List enabled commands alphabetically, combine LOGON and START, and omit LOGIN.');
-    foreach (['HELP', 'LOGON', 'dep_remark'] as $name) {
+    foreach (['HELP', 'dep_remark'] as $name) {
         $settings->saveTelexText($name, Settings::TELEX_TEXT[$name]['text']);
     }
     $settings->setTelexEnabled('HELP', false);
@@ -4521,15 +4525,12 @@ function exerciseDepartureInfo(string $directory, Cache $cache, \Closure $report
         'Keep DEPINFO beyond ten minutes and refrain from sending when the aircraft position report is stale.');
     $pushback = [['booking' => ['callsign' => 'EXV921'], 'departureAirport' => ['icao' => 'EDDH'],
         'progress' => ['currentPhase' => 'Pushing Back']]];
-    $logonReply = $settings->telexText('LOGON');
     $logonEnabled = $settings->telexEnabled('LOGON');
     $settings->setTelexEnabled('LOGON', true);
-    $settings->saveTelexText('LOGON', Settings::TELEX_TEXT['LOGON']['text']);
     $requests = new Requests($lateHoppie, new Vatsim($lateHttp, $cache), ['EXV'], $report, $settings, $cache, $ops);
     $logonNotices = $requests->respond(['EXV' => $requests->receive('EXV') ?? []],
         sendDepartures: static fn (\Closure $combine): array => $runWithFreshFeed($now + 1800, $pushback, $combine));
     $settings->setTelexEnabled('LOGON', $logonEnabled);
-    $settings->saveTelexText('LOGON', $logonReply);
     $gateDeparture = $ops->deferredAutomatic($atGateKey);
     expect($logonNotices === ['EXV920' => true] && $gateDeparture['status'] === 'sent'
         && $ops->deferredAutomatic($pushbackKey)['status'] === 'expired',

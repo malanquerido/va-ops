@@ -8,6 +8,7 @@ use Closure;
 
 final class Requests
 {
+    private const LOGON_ACKNOWLEDGEMENT = 'LOGON OK.';
     private const CPDLC_LOGON_NOTICE = "CPDLC LOGON TO COMPANY\nNOT POSSIBLE. INSTEAD\nSEND *START* VIA TELEX.";
     private const CPDLC_LOGON_COOLDOWN = 900;
     private const INVALID_COMMAND_NOTICE = "YOUR LAST MESSAGE COULD\nNOT BE AUTO-PROCESSED.\nPLS RESEND OR WAIT FOR\nMANUAL RPLY BY DISPATCH.";
@@ -178,7 +179,7 @@ final class Requests
         if ($waiting === [] || $sendDepartures === null || $ops === null) {
             return null;
         }
-        $text = $this->settings->telexText('LOGON');
+        $text = self::LOGON_ACKNOWLEDGEMENT;
         $notices = $sendDepartures(function (array $departure, Closure $buildBody, bool $singleLine) use ($ops, &$waiting, $text): ?string {
             $aircraft = $departure['aircraft'];
             $station = $departure['station'];
@@ -219,10 +220,9 @@ final class Requests
         $onlineText = 'LINK ACTIVE.';
         $alreadyOnline = $logon['already_online'] ?? str_starts_with($logon['body'] ?? '',
             telexHeading($station, 'SYSINFO') . "\n\n" . $onlineText);
-        $text = $alreadyOnline ? $onlineText : $this->settings->telexText('LOGON');
+        $text = $alreadyOnline ? $onlineText : self::LOGON_ACKNOWLEDGEMENT;
         if ($this->settings->telexEnabled('HELP')) {
-            $hint = 'SEND *HELP*';
-            $text .= (strlen($text . ' ' . $hint) <= Hoppie::TELEX_LINE_WIDTH ? ' ' : "\n") . $hint . "\nFOR AVAIL COMMANDS.";
+            $text .= " SEND *HELP*\nFOR AVAIL COMMANDS.";
         }
         $body = frameTelex($station, $text, 'SYSINFO');
         if (isset($logon['id'])) {
@@ -630,7 +630,7 @@ final class Requests
             : strlen(frameTelex($station, $title, $type)) + Hoppie::TELEX_LINE_WIDTH;
         $size = $pageOverhead;
         foreach ($lines as $line) {
-            $length = strlen($line) + 1;
+            $length = strlen(wrapTelexText($line)) + 1;
             if ($size + $length > Hoppie::TELEX_MAX_LENGTH) {
                 $pages[] = $page;
                 $page = [];

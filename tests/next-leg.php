@@ -137,6 +137,12 @@ ENV
     expect(telexSentence($full) === $full && telexSentence($full . '.') === $full
         && wrapTelexText(str_repeat('A', 24) . ".\nNEXT LINE.", 24) === str_repeat('A', 24) . "\nNEXT LINE.",
         'Never put a terminal period on a separate line.');
+    $formatted = "FLT   EXV1234\n\nA LONGER MESSAGE MUST BE WRAPPED.";
+    expect(frameTelex('EXVOPS', $formatted) === "COMPANY MSG FROM EXVOPS\n\nFLT   EXV1234\n\nA LONGER MESSAGE MUST BE\nWRAPPED.\n\nEND"
+        && frameTelex('EXVOPS', 'WX ' . str_repeat('A', 25), singleLine: true)
+            === 'COMPANY MSG FROM EXVOPS / WX ' . str_repeat('A', 25) . ' / END'
+        && wrapTelexText("FLT   EXV1234\n\n.\nEND") === "FLT   EXV1234\n\n.\nEND",
+        'Automatically wrap only long lines, retaining intentional column spacing, blank lines and single-line packets.');
 }
 
 function exercisePilotCommandFormats(Config $config, Settings $settings, Cache $cache, OpsLog $log): void

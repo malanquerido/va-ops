@@ -27,7 +27,6 @@ final class Settings
     ];
     public const TELEX_TEXT = [
         'HELP' => ['text' => '', 'limit' => Hoppie::TELEX_LINE_WIDTH],
-        'LOGON' => ['text' => 'LOGON OK.', 'limit' => Hoppie::TELEX_LINE_WIDTH],
         'arr_remark' => ['text' => 'THANKS FOR FLYING.', 'limit' => 2 * Hoppie::TELEX_LINE_WIDTH],
         'dep_remark' => ['text' => 'CHECK TRACKING.', 'limit' => 2 * Hoppie::TELEX_LINE_WIDTH],
     ];
@@ -128,8 +127,7 @@ final class Settings
     {
         $option = self::TELEX_TEXT[$name] ?? null;
         $text = normalizeTelex(trim($text, ' '));
-        if ($option === null || strlen($text) > $option['limit'] || preg_match('/[^\x20-\x7e]/', $text)
-            || ($text === '' && $name === 'LOGON')) {
+        if ($option === null || strlen($text) > $option['limit'] || preg_match('/[^\x20-\x7e]/', $text)) {
             throw new \InvalidArgumentException('Enter a single line of plain ASCII within the field limit.');
         }
         $this->query('INSERT INTO telex_settings (name, text) VALUES (?, ?)

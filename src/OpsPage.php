@@ -181,17 +181,14 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
         }
         echo '</a>';
     }
-    echo '</div><div class="session-controls"><span class="welcome">Welcome',
-        $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
-        $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '', '</span>';
+    echo '</div><div class="session-controls">';
+    renderWelcome($actor);
     if (pilotAccessMode($config, $settings) !== null) {
         echo '<a class="button nav-button" href="', escape($config->vamsysConnectionUrl()), '" title="Pilot access and next flight">Pilot</a>';
     }
-    echo '<a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>',
-        '<form method="post" action="', escape($home),
-        '"><input type="hidden" name="csrf" value="', escape($csrf),
-        '"><button class="button nav-button" name="action" value="logout">Sign out</button></form></div></nav>',
-        '<div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',
+    echo '<a class="button nav-button" href="./settings"', $current === 'Settings' ? ' aria-current="page"' : '', '>Settings</a>';
+    renderSignOut($home, $csrf);
+    echo '</div></nav><div role="status"><p class="data-health-warning" data-data-health', $dataOutdated ? '' : ' hidden',
         '>Data shown may be outdated. If this message persists, please contact your system administrator to check if the cron is running.</p></div>';
     if ($actor['admin']) {
         $release = (new ReleaseUpdates(opsCache()))->available(opsVersion(), $actor['id']);
@@ -200,6 +197,20 @@ function navigation(string $home, string $csrf, array $actor, bool $dataOutdated
         }
     }
     renderActionNotice($notice);
+}
+
+function renderWelcome(array $actor): void
+{
+    echo '<span class="welcome">Welcome',
+        $actor['name'] === '' ? '' : ', ' . escape($actor['name']),
+        $actor['admin'] ? ' <span class="muted">(Admin)</span>' : '', '</span>';
+}
+
+function renderSignOut(string $url, string $csrf): void
+{
+    echo '<form method="post" action="', escape($url),
+        '"><input type="hidden" name="csrf" value="', escape($csrf),
+        '"><button class="button nav-button" name="action" value="logout">Sign out</button></form>';
 }
 
 function renderReleaseNotice(string $release, string $home, string $csrf, string $current): void

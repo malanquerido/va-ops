@@ -72,6 +72,9 @@ function connectVamsys(Config $config, Http $http, string $method, bool $callbac
             page(403, 'Invalid request. Reload the page and try again.');
         }
         $action = field($_POST, 'action');
+        if ($action === 'logout') {
+            endOpsBrowserSession(VAMSYS_CONNECTION_COOKIE, $enabled ? $url : $config->opsRedirectUri());
+        }
         if ($action === 'disconnect' && $identity !== null) {
             $connections->stopBookings($identity['pilot'], $identity['airline']);
             unset($_SESSION['connection'], $_SESSION['oauth']);
@@ -116,25 +119,48 @@ function connectVamsys(Config $config, Http $http, string $method, bool $callbac
     $previewUnavailable = false;
     $networkIds = null;
     $reconnect = false;
-    if ($identity !== null && $enabled) {
+    $actor = null;
+    if ($identity !== null) {
         $cache = opsCache();
         $operations = new Vamsys($http, $cache, $config->get('VAMSYS_CLIENT_ID'),
             $config->get('VAMSYS_CLIENT_SECRET'), $config->operationsScope());
-        $next = new NextLeg($config, $http, $operations, $settings, static function (): void {});
-        try {
-            $networkIds = $next->networkIds($identity, time());
-            $reconnect = $networkIds === null;
-            $previewUnavailable = $reconnect;
-            if (!$reconnect) {
-                $flight = (new NextLegPreview($http, $cache, $operations, $next, $config))->flight($identity, time());
+        $actor = pilotNavigationActor($config, $operations, $cache, $identity);
+        if ($enabled) {
+            $next = new NextLeg($config, $http, $operations, $settings, static function (): void {});
+            try {
+                $networkIds = $next->networkIds($identity, time());
+                $reconnect = $networkIds === null;
+                $previewUnavailable = $reconnect;
+                if (!$reconnect) {
+                    $flight = (new NextLegPreview($http, $cache, $operations, $next, $config))->flight($identity, time());
+                }
+            } catch (ApiFailure) {
+                $previewUnavailable = true;
             }
-        } catch (ApiFailure) {
-            $previewUnavailable = true;
+            $connected = $connections->connected($connection);
         }
-        $connected = $connections->connected($connection);
     }
     renderVamsysConnection($url, $csrf, $connected, $enabled, flight: $flight, previewUnavailable: $previewUnavailable,
-        networkIds: $networkIds, reconnect: $reconnect);
+        networkIds: $networkIds, reconnect: $reconnect, actor: $actor);
+}
+
+/** Display only; opening OPS still requires its own authenticated, authorized session. */
+function pilotNavigationActor(Config $config, Vamsys $operations, Cache $cache, array $identity): array
+{
+    $key = 'vamsys-pilot-navigation:' . $config->get('VAMSYS_CLIENT_ID') . ':' . $identity['pilot'] . ':' . $identity['airline'];
+    $record = $cache->cached($key);
+    if ($record === null) {
+        try {
+            $record = $operations->pilot($identity['pilot']) ?? [];
+            $record = array_intersect_key($record, array_fill_keys(
+                ['id', 'pilot_id', 'name', 'username', 'deleted_at', 'permanent_remove', 'airline_ban', 'platform_ban'], true));
+            $cache->store($key, $record, OpsAccess::ACTOR_CACHE_SECONDS);
+        } catch (ApiFailure) {
+            $record = [];
+        }
+    }
+    return ($record === [] ? null : OpsAccess::pilotActor($config, $identity['pilot'], $record, $identity['airline']))
+        ?? ['name' => '', 'admin' => false, 'dispatcher' => false];
 }
 
 function rejectVamsysConsent(bool $fromSettings, string $url, string $csrf, bool $connected, bool $enabled, string $message): never
@@ -147,7 +173,7 @@ function rejectVamsysConsent(bool $fromSettings, string $url, string $csrf, bool
 
 function renderVamsysConnection(
     string $url, string $csrf, bool $connected, bool $enabled, string $error = '',
-    ?array $flight = null, bool $previewUnavailable = false, ?array $networkIds = null, bool $reconnect = false,
+    ?array $flight = null, bool $previewUnavailable = false, ?array $networkIds = null, bool $reconnect = false, ?array $actor = null,
 ): never {
     if ($error !== '') {
         http_response_code(403);
@@ -155,6 +181,15 @@ function renderVamsysConnection(
         http_response_code(404);
     }
     beginPage('/', pilotOAuth: true);
+    if ($connected) {
+        echo '<nav aria-label="Main navigation"><div class="session-controls">';
+        renderWelcome($actor ?? ['name' => '', 'admin' => false]);
+        if (!empty($actor['dispatcher'])) {
+            echo '<a class="button nav-button" href="/">', escape(opsConfig()->opsName()), '</a>';
+        }
+        renderSignOut($url, $csrf);
+        echo '</div></nav>';
+    }
     $refresh = $connected && $enabled && $error === '';
     echo '<section class="access-portal pilot-connection" aria-labelledby="page-title"',
         $refresh ? ' data-pilot-refresh data-refresh-seconds="' . Settings::DEFAULT_REFRESH_SECONDS . '"' : '', '>';
@@ -167,7 +202,7 @@ function renderVamsysConnection(
     echo '<div class="access-options', $connected ? '' : ' access-options-single', '">';
     if ($connected) {
         echo '<div class="access-option">';
-        renderNextLegFlight($flight, $connected, $enabled, $previewUnavailable);
+        renderNextLegFlight($flight, $enabled, $previewUnavailable, !$reconnect && count($missingIds) < 2);
         echo '</div>';
     }
     echo '<div class="access-option"><h3>vAMSYS access</h3>';
@@ -179,8 +214,6 @@ function renderVamsysConnection(
             echo '<p>Reconnect to vAMSYS to allow OPS to read your network IDs for NEXT.</p>';
         } elseif ($previewUnavailable) {
             echo '<p role="status">Could not load your vAMSYS details. Try again shortly.</p>';
-        } elseif ($flight === null && count($missingIds) < 2) {
-            echo '<p>While airborne, send ', $example, ' by TELEX to book your next leg to EDDF.</p>';
         }
         if ($missingIds !== []) {
             $missing = implode(' or ', array_map(strtoupper(...), $missingIds));
@@ -211,15 +244,12 @@ function renderVamsysConnection(
     if (!$connected && $enabled) {
         echo '<p>Once connected, send ', $example, ' by TELEX while airborne to book your next leg to EDDF.</p>';
     }
-    echo '<p class="access-back"><a href="/">Back to OPS home</a></p></div></div></section>';
+    echo '</div></div></section>';
     endPage(...($refresh ? ['ops-feedback.js', 'ops.js'] : []));
 }
 
-function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, bool $previewUnavailable): void
+function renderNextLegFlight(?array $flight, bool $enabled, bool $previewUnavailable, bool $canRequestNext): void
 {
-    if (!$connected) {
-        return;
-    }
     $flight = $enabled ? $flight : null;
     $network = $flight['network'] ?? '';
     $hasOfp = !empty($flight['has_ofp']);
@@ -260,6 +290,9 @@ function renderNextLegFlight(?array $flight, bool $connected, bool $enabled, boo
             $previewUnavailable => 'Booking details are temporarily unavailable.',
             default => 'Your next booking will appear here once created.',
         }, '</p>';
+        if ($enabled && !$previewUnavailable && $canRequestNext) {
+            echo '<p>While airborne, send <code class="telex-text">NEXT EDDF</code> by TELEX to book your next leg to EDDF.</p>';
+        }
     }
     $bookingUrl = $flight['booking_url'] ?? 'https://vamsys.io/phoenix/flight-center/book';
     echo '<div class="button-row">',

@@ -31,7 +31,7 @@ Free-text company messages go to dispatch. Do not send passwords, account detail
 | Before landing | Receive or request `ARRINFO`, check your stand with `STANDINFO`, request `CONX` or `NEXT ICAO` while airborne. |
 | Turnaround | Send fresh company TELEX, such as `LOGON` or `START`, when ready for the next departure. |
 
-Automatic messages depend on airline settings and eligibility. If requesting clearance from ATC, send a separate company TELEX to OPS. See [Automated Operations](automation-guide.md).
+Automatic messages depend on airline settings and eligibility. Use the [online booking and briefing](#booking-and-briefing) before departure as a companion to cockpit TELEX. If requesting clearance from ATC, send a separate company TELEX to OPS. See [Automated Operations](automation-guide.md).
 
 ## Commands
 
@@ -62,13 +62,41 @@ If enabled:
 1. Connect to Hoppie and fly on VATSIM or IVAO with the matching network ID in your vAMSYS profile. Send `NEXT ICAO` with the intended destination while airborne. If OPS asks you to verify your identity, open the airline's OPS home page, select **Sign in as pilot**, then **Authenticate** and grant access in vAMSYS. Resend the same command before landing.
 2. Once OPS has verified your network ID on this leg, `NEXT` can continue after logging off ATC while still airborne. Keep Hoppie online on the same route; the network feed must be available and the callsign unclaimed. If verification is missing, log on to VATSIM or IVAO and retry. If your ID is missing or differs, use **Set network ID** on the pilot access page. See [vAMSYS network settings](https://vamsys.io/user/social).
 3. Check the TELEX confirmation for the new callsign. OPS can book one flight per active leg. It uses the same aircraft and network, starting from your current destination 45 minutes after estimated gate arrival. vAMSYS assigns the callsign for the selected company route. If a request times out, check your bookings in vAMSYS before retrying.
-4. Open the pilot access page in the same browser to see your next current booking, whether created manually or by `NEXT`. The overview shows callsign, route, aircraft, scheduled times (UTC, e.g. 1435Z), network and OFP status. Available departure ATIS, METAR and confirmed vIFF slot or clearance details appear automatically. Select the METAR to expand the full report or **AVAIL SIMBRIEF** to open the PDF when supplied by vAMSYS. The tracked ground flight stays visible until confirmed take-off, even during taxi or the take-off roll. OPS then shows the earliest remaining valid booking. Untracked scheduled bookings stay eligible for four hours after STD, while still current in vAMSYS. Select **Open booking** to generate the SimBrief OFP, file the flight plan or cancel the booking. If no current booking is available, select **Create booking** to plan a flight in vAMSYS. For VATSIM bookings, **VDGS** opens the TOBT and ready controls at supported airports. External tools open in a new tab; the overview refreshes every minute while visible and catches up when you return to it. Log on with the new callsign for the next departure.
+4. Open the [booking and briefing](#booking-and-briefing) to prepare your new flight. Log on with the new callsign for the next departure.
 
 Book manually after touchdown or when OPS replies `PLS BOOK MANUALLY.` If there is no company route, try another destination.
 
+## Booking and briefing
+
+Open your airline's OPS website and select **Sign in as pilot** (or open `/vamsys` directly). Select **Authenticate** to connect your vAMSYS account if required. The **Booking, Briefing & Pilot Identity** page complements `DEPINFO` in the cockpit, even when your aircraft is not connected to Hoppie. It shows the next current booking, whether created manually in vAMSYS or by `NEXT`.
+
+Example departure briefing (illustrative data):
+
+```text
+C/S       EXV1234
+DEP/ARR   EDDF/EDDM
+REG       D-EXVA
+A/C       A320
+STD       1435Z
+STA       1530Z
+TOBT      1435Z
+TSAT      1440Z
+RWY       25C
+ATIS      INFO B
+WX METAR  T10 D09 Q1013
+NETW      VATSIM
+OFP       AVAIL SIMBRIEF
+```
+
+- **Prepare the flight:** review the route, aircraft and UTC times. Select the METAR to expand the full report. Departure ATIS, weather and confirmed vIFF slot or clearance details appear when available; these are advisory, not ATC clearances.
+- **Open booking:** review the vAMSYS booking, generate the SimBrief OFP, file the flight plan or cancel the booking. **AVAIL SIMBRIEF** links to the OFP PDF when vAMSYS supplies it. If no current booking is shown, use **Create booking**.
+- **SimBrief / VDGS:** open SimBrief or, for VATSIM bookings, use VDGS to update TOBT and report ready at supported airports. External tools open in a new tab.
+
+The overview refreshes every minute while visible and catches up when you return to it. Your tracked ground flight stays visible until confirmed take-off, even during taxi or the take-off roll. OPS then shows the earliest remaining valid booking. Untracked scheduled bookings remain eligible for four hours after STD while still current in vAMSYS. Availability depends on the airline enabling `NEXT` and your [booking access](#booking-access).
+
 ## Booking access
 
-OPS saves your grant when `NEXT` is enabled and **Sign in to dispatch** grants the required scopes, unless you previously opted out. Pilots can authorize without staff access: select **Sign in as pilot** on the OPS home page or open `/vamsys` directly. Already signed-in staff can select **Pilot** in the navigation. Select **Reconnect** there to renew an older grant. Signing out of OPS leaves the booking grant available.
+OPS saves your grant when `NEXT` is enabled and **Sign in to dispatch** grants the required scopes, unless you previously opted out. Pilots can authorize without staff access: select **Sign in as pilot** on the OPS home page or open `/vamsys` directly. Already signed-in staff can select **Pilot** in the navigation; authorized dispatchers and admins can return via the airline’s OPS button. Select **Reconnect** to renew an older grant. **Sign out** ends only the current pilot browser session, not the booking grant or any separate dispatcher session. Signing out of dispatch likewise leaves the booking grant available.
 
 Turn off **Allow creation of vAMSYS bookings for me** in Personal settings, or select **Disconnect** on the pilot access page, to stop future bookings. OPS removes the saved booking grant and remembers the choice across sign-ins. Unchecking the Personal setting keeps your current dispatcher session signed in. Turn the checkbox back on or use **Authenticate** to grant access again. Disconnecting from the separate pilot access page may end dispatcher sessions that still reference the removed grant.
 

@@ -16,6 +16,7 @@ cat >>"$dir/.env" <<'ENV'
 
 OPS_ENABLED=1
 OPS_REDIRECT_URI="https://ops.example.com/"
+OPS_NAME="Example ACARS & OPS"
 OPS_ADMINS="123"
 OPS_DISPATCHERS="456"
 VAMSYS_CLIENT_ID="fixture"
@@ -39,7 +40,7 @@ if (($_GET['code'] ?? null) === 'fixture-authorized' || isset($_GET['settings-fi
         {
             $pilot = isset($_GET['dispatcher']) ? 123 : 456;
             $recordId = $service === 'vAMSYS Operations pilot' ? (int) basename($url) : $pilot;
-            $name = $recordId === 123 ? 'Example Pilot' : 'Example Dispatcher';
+            $name = match ($recordId) { 123 => 'Example Pilot', 789 => 'Jörg Lévesque', default => 'Example Dispatcher' };
             $scopes = isset($_GET['partial-grant']) ? ['scope' => 'identity:basic pilot:read flights:read'] : [];
             $result = match ($service) {
                 'vAMSYS Pilot OAuth' => ($form['client_id'] ?? null) === 'fixture'
@@ -619,6 +620,8 @@ grep -q '^Location: https://ops.example.com/vamsys' "$dir/headers"
 pilot_cookie=$(sed -nE 's/^Set-Cookie: (vaops_vamsys=[^;]*);.*/\1/p' "$dir/headers")
 [[ $(request 'vamsys?secure' -b "$pilot_cookie") == 200 ]]
 grep -q 'Connection established' "$dir/body"
+grep -qF '<span class="welcome">Welcome, Example Dispatcher</span><a class="button nav-button" href="/">Example ACARS &amp; OPS</a>' "$dir/body"
+grep -qF 'name="action" value="logout">Sign out</button>' "$dir/body"
 grep -qF 'Your vAMSYS profile has no VATSIM or IVAO ID.' "$dir/body"
 grep -qF 'target="_blank" rel="noopener noreferrer" href="https://vamsys.io/user/social">Set network ID</a>' "$dir/body"
 if grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF' "$dir/body"; then exit 1; fi
@@ -656,7 +659,10 @@ grep -qF 'Connection established.' "$dir/body"
 grep -qF 'While airborne, send <code class="telex-text">NEXT EDDF</code> by TELEX to book your next leg to EDDF.' "$dir/body"
 grep -qF '<div class="access-options"><div class="access-option"><h3>Next flight</h3>' "$dir/body"
 grep -qF '<dt>C/S</dt><dd>—</dd>' "$dir/body"
-grep -qF 'Your next booking will appear here once created.' "$dir/body"
+grep -qF 'Your next booking will appear here once created.</p><p>While airborne, send <code class="telex-text">NEXT EDDF</code>' "$dir/body"
+grep -qF '<span class="welcome">Welcome, Jörg Lévesque</span><form' "$dir/body"
+if grep -qF 'href="/">Example ACARS &amp; OPS</a>' "$dir/body"; then exit 1; fi
+if grep -qF 'Back to OPS home' "$dir/body"; then exit 1; fi
 grep -qF 'data-pilot-refresh data-refresh-seconds="60"' "$dir/body"
 grep -qF 'src="ops.js?' "$dir/body"
 grep -qF 'Your vAMSYS profile has no IVAO ID.' "$dir/body"
@@ -721,7 +727,21 @@ ops_login
 for pilot_cookie in "$first_pilot_cookie" "$dispatcher_vamsys_cookie"; do
   [[ $(request 'vamsys?secure' -b "$pilot_cookie") == 200 ]]
   grep -qF 'Connection established.' "$dir/body"
+  grep -qF '<span class="welcome">Welcome, Example Pilot <span class="muted">(Admin)</span></span><a class="button nav-button" href="/">Example ACARS &amp; OPS</a>' "$dir/body"
 done
+# Pilot sign-out ends only that browser's pilot session, not the shared grant or dispatcher login.
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie") == 200 ]]
+pilot_csrf=$(csrf_from_body)
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie" -d 'action=logout&csrf=wrong') == 403 ]]
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie" -d "action=logout&csrf=$pilot_csrf") == 303 ]]
+grep -q '^Location: https://ops.example.com/vamsys' "$dir/headers"
+[[ ! -e "$dir/sessions/vamsys/sess_${first_pilot_cookie#vaops_vamsys=}" ]]
+[[ $(request 'vamsys?secure' -b "$first_pilot_cookie") == 200 ]]
+grep -qF 'value="allow">Authenticate' "$dir/body"
+[[ $(request 'vamsys?secure' -b "$dispatcher_vamsys_cookie") == 200 ]]
+grep -qF 'Connection established.' "$dir/body"
+[[ $(request "$settings_fixture" -b "$first_ops_cookie") == 200 ]]
+grep -qF 'name="setting" value="booking_access"><label class="filter-toggle"><input type="checkbox" name="enabled" value="1" checked' "$dir/body"
 [[ $(request 'index.php?secure' -b "$first_ops_cookie" -d "action=logout&csrf=$first_csrf") == 303 ]]
 [[ $(request 'index.php?secure' -b "$first_ops_cookie") == 401 ]]
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]

@@ -18,11 +18,9 @@ Provide pilots with their correct company ground station and Hoppie route. The d
 
 Open **Settings → Admin settings**. Changes apply to the entire airline. Disabled controls explain missing prerequisites. Configure provider credentials and API scopes on the server.
 
-![OPS settings showing personal preferences, shared templates and admin controls](images/ops-settings.png)
-
 ## Pilot requests
 
-Use **Pilot requests** to control commands and replies, such as `LOGON`, `DLY` or `STANDINFO`. Edit the logon acknowledgement and `DEPINFO` and `ARRINFO` remarks here; the latter apply to both automatic and requested briefings. `METAR` is available on configured TELEX routes.
+Use **Pilot requests** to control commands and replies, such as `LOGON`, `DLY` or `STANDINFO`. The logon acknowledgement is standardized; `DEPINFO` and `ARRINFO` remarks remain editable and apply to both automatic and requested briefings. `METAR` is available on configured TELEX routes.
 
 Network list commands require their feeds. `FRIENDS` includes traffic from feeds whose individual `VATSIM` or `IVAO` commands are enabled. Stand and slot features require the VATSIM feed and VATSIM Hoppie route.
 

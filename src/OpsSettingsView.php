@@ -273,11 +273,7 @@ function renderTelexSetting(string $url, string $csrf, Settings $settings, strin
         $settings->telexEnabled($name) ? ' checked' : '', '> ', settingLabel($label, isset(Settings::TELEX_REPLIES[$name]) ? $name : null), '</label>',
         '<noscript><button type="submit">Save</button></noscript></form>';
     if ($text !== null) {
-        $caption = match ($text) {
-            'HELP' => 'Intro text',
-            'arr_remark', 'dep_remark' => 'Remark',
-            default => 'Reply text',
-        };
+        $caption = $text === 'HELP' ? 'Intro text' : 'Remark';
         echo '<form method="post" class="telex-text-setting" data-save="inline" data-pending="Saving…" action="', escape($url), '">',
             $controls, '<input type="hidden" name="setting" value="telex_text">',
             '<input type="hidden" name="telex_name" value="', escape($text), '">',
