@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A private copy keeps these requests away from real configuration and runtime data.
-set -eu
+set -Eeu
+trap 'printf "Web check failed at line %s\n" "$LINENO" >&2' ERR
 dir=$(mktemp -d)
 pid=
 cleanup() {
@@ -714,7 +715,7 @@ ops_session_file="$dir/sessions/sess_${ops_cookie#vaops_login=}"
 grep -qF 'encrypted_tokens' "$ops_session_file"
 if grep -Eq 'pilot_connection|offline-shared-(access|refresh)' "$ops_session_file"; then exit 1; fi
 [[ $(request 'vamsys?secure' -b "$dispatcher_vamsys_cookie") == 200 ]]
-grep -qF 'value="allow">Allow' "$dir/body"
+grep -qF 'value="allow">Authenticate' "$dir/body"
 # Re-enabling requires a fresh booking grant, not a second dispatcher login.
 [[ $(request "$settings_fixture" -b "$ops_cookie") == 200 ]]
 ops_csrf=$(csrf_from_body)
