@@ -1251,7 +1251,7 @@ function exerciseBookingBoard(Cache $cache): void
         && !isset($cache->cached('ops-booking-progress')[8701]),
         'A completed or cancelled booking and its cached progress are removed when the bookings feed refreshes.');
 
-    $overnight = strtotime('2026-01-02T01:30:00Z');
+    $overnight = strtotime('2026-01-02T03:30:00Z');
     $clockBooking = array_replace($booking, ['id' => 8703, 'departure_time' => '23:30']);
     $bookingCacheKey = 'vamsys-current-bookings:booking-board-fixture';
     $cache->store($bookingCacheKey, ['checked' => $overnight, 'bookings' => [$clockBooking]], 300);
